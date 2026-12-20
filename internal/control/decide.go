@@ -1,0 +1,37 @@
+package control
+
+import (
+	"go.temporal.io/sdk/client"
+	"torveth/internal/fixture"
+)
+
+func (a *API) decide(q *request) (any, error) {
+	var d fixture.Decision
+	if q.decode(&d) != nil || len(d.ID) != 64 || (d.Action != "approve" && d.Action != "reject") {
+		return nil, invalid
+	}
+	id := q.PathValue("run")
+	state, rid, err := q.lockRun()
+	if err != nil {
+		return nil, err
+	}
+	if rid == "" || (state != "RUNNING" && state != "WAITING_APPROVAL") {
+		return nil, conflict
+	}
+	var allowed bool
+	err = q.tx.QueryRow(q, `SELECT approved FROM runs r JOIN trust t ON t.workspace=r.workspace AND t.component=(r.plan->>'Component')::uuid WHERE r.id=$1 FOR SHARE OF t`, id).Scan(&allowed)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed && d.Action == "approve" {
+		return nil, forbidden
+	}
+	h, err := a.Temporal.UpdateWorkflow(q, client.UpdateWorkflowOptions{WorkflowID: id, RunID: rid, UpdateID: d.ID + "/" + d.Action, UpdateName: fixture.Update, Args: []any{d}, WaitForStage: client.WorkflowUpdateStageCompleted})
+	if err != nil {
+		return nil, problem{503, "approval service unavailable"}
+	}
+	if err = h.Get(q, nil); err != nil {
+		return nil, conflict
+	}
+	return object{"decision": d.Action}, q.audit("run."+d.Action, id+"/"+d.ID)
+}
