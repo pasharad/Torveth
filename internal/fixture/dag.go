@@ -17,6 +17,7 @@ const RuntimeQueue = "torveth-runtime-v2"
 
 // Only the validated graph snapshot crosses the workflow boundary, never a file path.
 type DAGInput struct {
+	Route    *Route `json:",omitempty"`
 	Graph    graph.Workflow
 	Scenario string
 }
@@ -52,6 +53,7 @@ type NodeStatus struct {
 }
 
 type DAGReport struct {
+	Route       *Route `json:",omitempty"`
 	GraphDigest string
 	State       string
 	Nodes       map[string]*NodeStatus
@@ -89,6 +91,12 @@ func runDAG(ctx workflow.Context, in DAGInput, remoteTriage bool) (DAGReport, er
 		return DAGReport{}, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidGraph", nil)
 	}
 	report := DAGReport{GraphDigest: p.Digest, State: "RUNNING", Nodes: make(map[string]*NodeStatus)}
+	if in.Route != nil {
+		if !remoteTriage || in.Route.Queue() != workflow.GetInfo(ctx).TaskQueueName || in.Route.Digest == "" || (in.Route.Framework != "eino" && in.Route.Framework != "langgraph") {
+			return DAGReport{}, temporal.NewNonRetryableApplicationError("invalid runtime route", "InvalidConfig", nil)
+		}
+		report.Route = in.Route
+	}
 	byID := make(map[string]*step)
 	for _, n := range p.Workflow.Nodes {
 		s := &step{node: n, NodeStatus: &NodeStatus{State: "PENDING"}, inputs: make(map[string]*step)}
@@ -141,7 +149,7 @@ func runDAG(ctx workflow.Context, in DAGInput, remoteTriage bool) (DAGReport, er
 			if ctx.Err() != nil {
 				break
 			}
-			if err := s.advance(ctx, in.Scenario, runID, p.Digest, gates, remoteTriage); err != nil {
+			if err := s.advance(ctx, in, runID, p.Digest, gates, remoteTriage); err != nil {
 				s.State = "FAILED"
 				report.State = "FAILED"
 				stop(steps)
