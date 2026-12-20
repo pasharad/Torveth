@@ -1,0 +1,100 @@
+// Command control operates the local Torveth application database and API.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/worker"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+	pb "torveth/gen/platform/runtime/v1"
+	"torveth/internal/control"
+	"torveth/internal/fixture"
+)
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		slog.Error("control stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	usage := errors.New("usage: control migrate | provision NAME | serve | worker")
+	if len(args) == 0 {
+		return usage
+	}
+	store, err := control.Open(ctx, os.Getenv("TORVETH_DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	switch args[0] {
+	case "migrate":
+		return store.Migrate(ctx)
+	case "provision":
+		if len(args) != 2 {
+			return usage
+		}
+		id, token, err := store.Provision(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"id": id, "token": token})
+	case "serve", "worker":
+	default:
+		return usage
+	}
+	c, err := client.DialContext(ctx, client.Options{HostPort: "127.0.0.1:7233"})
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if args[0] == "worker" {
+		d := control.Dispatcher{Store: store, Clients: map[string]pb.RuntimeWorkerClient{}}
+		for name, env := range map[string]string{"eino": "TORVETH_EINO_PORT", "langgraph": "TORVETH_LANGGRAPH_PORT"} {
+			port := os.Getenv(env)
+			if port == "" {
+				continue
+			}
+			conn, err := fixture.DialRuntime(port)
+			if err != nil {
+				return err
+			}
+			defer conn.Close()
+			d.Clients[name] = pb.NewRuntimeWorkerClient(conn)
+		}
+		if len(d.Clients) == 0 {
+			return errors.New("configure at least one runtime port")
+		}
+		w := worker.New(c, fixture.ControlQueue, worker.Options{})
+		d.Register(w)
+		if err = w.Start(); err != nil {
+			return err
+		}
+		defer w.Stop()
+		<-ctx.Done()
+		return nil
+	}
+	api := control.API{Store: store, Temporal: c}
+	server := http.Server{Addr: "127.0.0.1:8080", Handler: api.Handler(), ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
+	go api.Monitor(ctx)
+	done := make(chan error, 1)
+	go func() { done <- server.ListenAndServe() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return server.Shutdown(shutdown)
+	}
+}
