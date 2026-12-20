@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
+	"torveth/contracts"
 	pb "torveth/gen/platform/runtime/v1"
 )
 
@@ -91,10 +92,20 @@ func TestWorkerConformance(t *testing.T) {
 			require.Contains(t, caps.Languages, language)
 			framework := map[string]string{"go": "eino", "python": "langgraph"}[language]
 			require.Contains(t, caps.Features, framework)
+			agent, err := contracts.Resolve(framework)
+			require.NoError(t, err)
+			manifest, err := client.GetManifest(ctx, agent.Manifest.Component)
+			require.NoError(t, err)
+			require.True(t, proto.Equal(manifest, agent.Manifest))
+			bad := proto.Clone(manifest.Component).(*pb.ComponentRef)
+			bad.Digest = "sha256:wrong"
+			_, err = client.GetManifest(ctx, bad)
+			require.Equal(t, codes.NotFound, status.Code(err))
 			require.Subset(t, caps.Features, []string{"cancellation", "structured-output", "event-replay"})
 			checkAdmission(t, ctx, client, proto.Clone(req).(*pb.ExecuteRequest))
 			checkCancellation(t, ctx, client, req)
 			req.Execution.ExecutionId = "healthy"
+			req.ComponentRef = manifest.Component
 			req.IdempotencyKey = "healthy"
 			req.RequiredFeatures = []string{framework}
 			req.Config.Content = &pb.Value_Json{Json: []byte(`{}`)}
@@ -104,6 +115,9 @@ func TestWorkerConformance(t *testing.T) {
 			require.Equal(t, pb.State_STATE_SUCCEEDED, result.State)
 			require.EqualValues(t, 1, result.Usage["model_calls"])
 			require.JSONEq(t, `{"summary":"Expected HTTP 200, received 200."}`, string(result.GetOutput().GetJson()))
+			req.RunId = "different-run"
+			_, err = client.Execute(ctx, req)
+			require.Equal(t, codes.AlreadyExists, status.Code(err))
 		})
 	}
 }

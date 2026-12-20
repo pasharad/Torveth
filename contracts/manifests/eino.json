@@ -1,0 +1,1 @@
+{"schema":"torveth.agent/v1","id":"triage","version":"1.0.0","language":"go","framework":"eino","required_features":["structured-output","eino"]}

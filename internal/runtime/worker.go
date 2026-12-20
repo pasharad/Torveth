@@ -26,12 +26,13 @@ const (
 )
 
 type Request struct {
-	WorkspaceID    string
-	ExecutionID    string
-	IdempotencyKey string
-	Component      string
-	Input          json.RawMessage
-	Config         json.RawMessage
+	WorkspaceID              string
+	ExecutionID              string
+	IdempotencyKey           string
+	Component                string
+	RunID, NodeRunID, Digest string
+	Input                    json.RawMessage
+	Config                   json.RawMessage
 }
 
 type Event struct {
@@ -255,9 +256,9 @@ func fingerprint(req Request) (string, error) {
 		return "", fmt.Errorf("config: %w", err)
 	}
 	semantic := struct {
-		Workspace, Component string
-		Input, Config        []byte
-	}{req.WorkspaceID, req.Component, input, config}
+		Workspace, Component, RunID, NodeRunID, Digest string
+		Input, Config                                  []byte
+	}{req.WorkspaceID, req.Component, req.RunID, req.NodeRunID, req.Digest, input, config}
 	b, err := json.Marshal(semantic)
 	if err != nil {
 		return "", err

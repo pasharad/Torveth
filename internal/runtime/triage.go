@@ -23,6 +23,7 @@ import (
 // cancellation. Synthetic time and usage match the recorded exchange.
 type triageServer struct {
 	pb.UnimplementedRuntimeWorkerServer
+	manifest *pb.Manifest
 	worker   *Worker
 	example  *pb.ExecuteRequest
 	model    triageModel
@@ -39,8 +40,19 @@ func NewTriageServer(ctx context.Context) (*grpc.Server, error) {
 		return nil, err
 	}
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(int(example.Limits.MaxOutputBytes)))
-	pb.RegisterRuntimeWorkerServer(server, &triageServer{worker: New(), example: example, model: model})
+	agent, err := contracts.Resolve("eino")
+	if err != nil {
+		return nil, err
+	}
+	pb.RegisterRuntimeWorkerServer(server, &triageServer{worker: New(), example: example, model: model, manifest: agent.Manifest})
 	return server, nil
+}
+
+func (s *triageServer) GetManifest(_ context.Context, ref *pb.ComponentRef) (*pb.Manifest, error) {
+	if !proto.Equal(ref, s.manifest.Component) {
+		return nil, status.Error(codes.NotFound, "unknown component")
+	}
+	return s.manifest, nil
 }
 
 func (s *triageServer) Capabilities(context.Context, *pb.CapabilitiesRequest) (*pb.CapabilitiesResponse, error) {
@@ -59,6 +71,10 @@ func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.E
 	}
 	// Pin target, policy, component, limits and all other fixed fields.
 	want := proto.Clone(s.example).(*pb.ExecuteRequest)
+	if proto.Equal(r.ComponentRef, s.manifest.Component) {
+		want.ComponentRef = s.manifest.Component
+	}
+	want.RunId, want.NodeRunId = r.RunId, r.NodeRunId
 	want.RequiredFeatures = r.RequiredFeatures
 	want.Execution.ExecutionId = r.Execution.GetExecutionId()
 	want.AttemptId, want.Traceparent, want.IdempotencyKey = r.AttemptId, r.Traceparent, r.IdempotencyKey
@@ -66,7 +82,7 @@ func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.E
 	input, err := canonicalJSON(r.Input.GetJson())
 	config, configErr := canonicalJSON(r.Config.GetJson())
 	held := string(config) == `{"hold":true}`
-	if !proto.Equal(want, r) || r.AttemptId == "" || err != nil || configErr != nil || (!held && string(config) != "{}") {
+	if !proto.Equal(want, r) || r.RunId == "" || r.NodeRunId == "" || r.AttemptId == "" || err != nil || configErr != nil || (!held && string(config) != "{}") {
 		return nil, status.Error(codes.InvalidArgument, "invalid demo request")
 	}
 	var fields map[string]json.RawMessage
@@ -88,6 +104,7 @@ func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.E
 	e, err := s.worker.Execute(Request{
 		WorkspaceID: ref.WorkspaceId, ExecutionID: ref.ExecutionId,
 		IdempotencyKey: r.IdempotencyKey, Component: r.ComponentRef.Id,
+		RunID: r.RunId, NodeRunID: r.NodeRunId, Digest: r.ComponentRef.Digest,
 		Input: input, Config: config,
 	})
 	if errors.Is(err, ErrConflict) || (err == nil && e.Request.ExecutionID != ref.ExecutionId) {
