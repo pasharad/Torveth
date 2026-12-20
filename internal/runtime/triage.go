@@ -106,8 +106,7 @@ func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.E
 	if !proto.Equal(want, r) || r.RunId == "" || r.NodeRunId == "" || r.AttemptId == "" || err != nil || configErr != nil || (!held && string(config) != "{}") {
 		return nil, status.Error(codes.InvalidArgument, "invalid demo request")
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(input, &fields) != nil || len(fields) != 3 || fields["actual"] == nil || fields["expected"] == nil || fields["verdict"] == nil {
+	if !contracts.Valid("input", input) || !contracts.Valid("config", config) || !r.Limits.Deadline.AsTime().After(time.Now()) {
 		return nil, status.Error(codes.InvalidArgument, "expected actual, expected and verdict")
 	}
 	var in struct {
@@ -149,7 +148,7 @@ func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.E
 	}
 	if !held && e.State == Running {
 		out, modelErr := s.model(ctx, input)
-		if modelErr != nil || uint64(len(out)) > r.Limits.MaxOutputBytes {
+		if modelErr != nil || uint64(len(out)) > r.Limits.MaxOutputBytes || !contracts.Valid("output", out) {
 			return wireExecution(s.worker.failModel(ref.WorkspaceId, ref.ExecutionId))
 		}
 		e, err = s.worker.Complete(ref.WorkspaceId, ref.ExecutionId, out)

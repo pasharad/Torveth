@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import grpc
@@ -254,6 +255,12 @@ class Triage(rpc.RuntimeWorkerServicer):
             raise ValueError
         data = parse(request.input.json)
         config = parse(request.config.json)
+        if (
+            not self.schemas["input"].is_valid(data)
+            or not self.schemas["config"].is_valid(config)
+            or request.limits.deadline.ToNanoseconds() <= time.time_ns()
+        ):
+            raise ValueError
         if config != {} and not (
             isinstance(config, dict) and len(config) == 1 and config.get("hold") is True
         ):
@@ -311,7 +318,10 @@ class Triage(rpc.RuntimeWorkerServicer):
             try:
                 output = langgraph_triage.invoke(data)
                 encoded = json.dumps(output, separators=(",", ":")).encode()
-                if len(encoded) > request.limits.max_output_bytes:
+                if (
+                    not self.schemas["output"].is_valid(output)
+                    or len(encoded) > request.limits.max_output_bytes
+                ):
                     raise ValueError("output exceeds fixture budget")
             except Exception:  # noqa: BLE001 - isolate all adapter failures at the RPC boundary
                 # Keep framework exceptions and raw inputs out of RPC responses.

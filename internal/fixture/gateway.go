@@ -140,7 +140,7 @@ func (g Gateway) Triage(ctx context.Context, in TriageInput) (string, error) {
 		Summary string `json:"summary"`
 	}
 	raw := result.GetOutput().GetJson()
-	if uint64(len(raw)) > req.Limits.MaxOutputBytes || json.Unmarshal(raw, &output) != nil || output.Summary != fmt.Sprintf("Expected HTTP %d, received %d.", in.Check.Expected, in.Check.Actual) {
+	if result.LastSequence < 2 || result.StartedAt.CheckValid() != nil || result.EndedAt.CheckValid() != nil || result.EndedAt.AsTime().Before(result.StartedAt.AsTime()) || result.Usage["model_calls"] > uint64(req.Limits.MaxCalls) || !contracts.Valid("output", raw) || uint64(len(raw)) > req.Limits.MaxOutputBytes || json.Unmarshal(raw, &output) != nil || output.Summary != fmt.Sprintf("Expected HTTP %d, received %d.", in.Check.Expected, in.Check.Actual) {
 		return "", temporal.NewNonRetryableApplicationError("invalid fixture summary", "InvalidOutput", nil)
 	}
 	return output.Summary, nil
