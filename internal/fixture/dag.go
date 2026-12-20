@@ -13,6 +13,7 @@ import (
 )
 
 const StatusQuery = "dag-status"
+const RuntimeQueue = "torveth-runtime-v2"
 
 // Only the validated graph snapshot crosses the workflow boundary, never a file path.
 type DAGInput struct {
@@ -43,10 +44,11 @@ func compileDAG(r io.Reader, scenario string) (graph.Plan, error) {
 }
 
 type NodeStatus struct {
-	State    string
-	Approval *Approval `json:",omitempty"`
-	Evidence *Evidence `json:",omitempty"`
-	Summary  string    `json:",omitempty"`
+	ExecutionID string `json:",omitempty"`
+	State       string
+	Approval    *Approval `json:",omitempty"`
+	Evidence    *Evidence `json:",omitempty"`
+	Summary     string    `json:",omitempty"`
 }
 
 type DAGReport struct {
@@ -68,6 +70,14 @@ type step struct {
 }
 
 func RunDAGV1(ctx workflow.Context, in DAGInput) (DAGReport, error) {
+	return runDAG(ctx, in, false)
+}
+
+func RunDAGV2(ctx workflow.Context, in DAGInput) (DAGReport, error) {
+	return runDAG(ctx, in, true)
+}
+
+func runDAG(ctx workflow.Context, in DAGInput, remoteTriage bool) (DAGReport, error) {
 	// Revalidate even when started directly through Temporal. Use the canonical
 	// node ordering, not map iteration, for all activity scheduling and replay.
 	b, err := json.Marshal(in.Graph)
@@ -131,7 +141,7 @@ func RunDAGV1(ctx workflow.Context, in DAGInput) (DAGReport, error) {
 			if ctx.Err() != nil {
 				break
 			}
-			if err := s.advance(ctx, in.Scenario, runID, p.Digest, gates); err != nil {
+			if err := s.advance(ctx, in.Scenario, runID, p.Digest, gates, remoteTriage); err != nil {
 				s.State = "FAILED"
 				report.State = "FAILED"
 				stop(steps)

@@ -52,6 +52,30 @@ The Go client runs the same conformance suite against Go and Python gRPC workers
 
 Both test workers are unauthenticated and default to in-memory state. They implement Capabilities, Execute, GetExecution, StreamEvents and Cancel. Regenerate the checked-in bindings with `sh contracts/generate.sh` in the same environment. Regular Go tests need neither Python nor a system `protoc`.
 
+### Run the Temporal DAG with Python triage
+
+With the Python environment active and `temporal server start-dev` running, start these two processes in separate terminals from the repository root:
+
+```sh
+python3 -IB contracts/interop_worker.py --port 50051 --database bin/triage.sqlite
+go run ./cmd/torveth fixture runtime-worker 50051
+```
+
+In a third terminal:
+
+```sh
+go build -o torveth ./cmd/torveth
+./torveth fixture runtime-run demo-python unavailable examples/api-qa.json
+./torveth fixture status demo-python
+# Review the test and substitute Nodes.review.Approval.ID below.
+./torveth fixture approve demo-python APPROVAL_ID
+./torveth fixture result demo-python
+```
+
+`RunDAGV2` uses a dedicated queue. After approval the Go HTTP check supplies the verdict, expected status and actual status to a Temporal activity. Its gateway calls the loopback Python fixture over gRPC. Look for `Nodes.triage.ExecutionID`, a report summary of `Expected HTTP 200, received 503.` and the original `FAIL` evidence. Use `healthy` and a fresh ID to exercise `PASS`. Python produces a deterministic summary without a model call. The original `fixture run` stays on v1.
+
+Keep the same SQLite file across restarts. On activity retry the gateway looks up the run/node execution before dispatching again. An unknown outcome stops the activity. There is no fallback to local triage. Run `go test -tags 'interop integration' ./internal/runtime -run TestLiveTemporalTriage -count=1` for an isolated live run and replay.
+
 ### Lost acknowledgements and recovery
 
 Run `go test -tags interop ./internal/runtime -run TestLostAcknowledgement -count=1 -v` in the same environment. The Go client starts the Python worker with `--database` pointing to a temporary SQLite file. The worker commits each state change and its events together, then exits at a selected commit before replying. The test restarts it on the same file, queries the original execution before retrying, and checks replay from every event cursor.

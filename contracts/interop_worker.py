@@ -184,6 +184,8 @@ class Triage(rpc.RuntimeWorkerServicer):
         expected = pb.ExecuteRequest()
         expected.CopyFrom(self.example)
         expected.execution.execution_id = request.execution.execution_id
+        expected.run_id = request.run_id
+        expected.node_run_id = request.node_run_id
         expected.attempt_id = request.attempt_id
         expected.traceparent = request.traceparent
         expected.idempotency_key = request.idempotency_key
@@ -193,6 +195,8 @@ class Triage(rpc.RuntimeWorkerServicer):
         if expected != request or not all(
             (
                 request.execution.execution_id,
+                request.run_id,
+                request.node_run_id,
                 request.attempt_id,
                 request.idempotency_key,
             )
@@ -210,8 +214,8 @@ class Triage(rpc.RuntimeWorkerServicer):
             type(data["expected"]) is not int
             or data["expected"] != 200
             or type(data["actual"]) is not int
-            or not 400 <= data["actual"] <= 599
-            or data["verdict"] != "FAIL"
+            or not (data["actual"] == 200 or 400 <= data["actual"] <= 599)
+            or data["verdict"] != ("PASS" if data["actual"] == 200 else "FAIL")
         ):
             raise ValueError
         return data, config
@@ -294,6 +298,7 @@ class Triage(rpc.RuntimeWorkerServicer):
 
 async def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--database", default=":memory:")
     parser.add_argument(
         "--crash-at", choices=("admission", "completion", "cancellation")
@@ -302,11 +307,14 @@ async def main():
     raw = (ROOT / "testdata/execute.textproto").read_text()
     example = text_format.Parse(raw, pb.ExecuteRequest())
     server = grpc.aio.server(
-        options=[("grpc.max_receive_message_length", example.limits.max_output_bytes)]
+        options=[
+            ("grpc.so_reuseport", 0),
+            ("grpc.max_receive_message_length", example.limits.max_output_bytes),
+        ]
     )
     worker = Triage(example, Journal(args.database), args.crash_at)
     rpc.add_RuntimeWorkerServicer_to_server(worker, server)
-    port = server.add_insecure_port("127.0.0.1:0")
+    port = server.add_insecure_port(f"127.0.0.1:{args.port}")
     await server.start()
     print(port, flush=True)
     await server.wait_for_termination()
