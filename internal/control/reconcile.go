@@ -1,0 +1,124 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/jackc/pgx/v5"
+	"go.temporal.io/api/enums/v1"
+	"log/slog"
+	"time"
+	"torveth/internal/fixture"
+)
+
+// Serialize transitions per run. Never launch from a missing projection.
+func (a *API) Reconcile(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return pgx.BeginFunc(ctx, a.Store.Pool, func(tx pgx.Tx) error {
+		var p plan
+		var state, rid, digest string
+		var old json.RawMessage
+		err := tx.QueryRow(ctx, `SELECT plan,digest,state,coalesce(temporal_run,''),report FROM runs JOIN projections ON run=id WHERE id=$1 FOR UPDATE OF projections SKIP LOCKED`, id).Scan(&p, &digest, &state, &rid, &old)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if digest != p.hash() {
+			return errors.New("plan digest mismatch")
+		}
+		next := state
+		raw := old
+		switch state {
+		case "PENDING_START":
+			rid, err = a.dispatch(ctx, id, p)
+			if err != nil {
+				return err
+			}
+			next = "RUNNING"
+		case "RUNNING", "WAITING_APPROVAL", "CANCELLING":
+			desc, err := a.Temporal.DescribeWorkflowExecution(ctx, id, rid)
+			if err != nil {
+				return err
+			}
+			switch desc.WorkflowExecutionInfo.Status {
+			case enums.WORKFLOW_EXECUTION_STATUS_RUNNING:
+				if state == "CANCELLING" {
+					if err = a.Temporal.CancelWorkflow(ctx, id, rid); err != nil {
+						return err
+					}
+					break
+				}
+				result, err := a.Temporal.QueryWorkflow(ctx, id, rid, fixture.StatusQuery)
+				if err != nil {
+					return err
+				}
+				var report fixture.DAGReport
+				if err = result.Get(&report); err != nil {
+					return err
+				}
+				next = report.State
+				raw, err = json.Marshal(report)
+				if err != nil {
+					return err
+				}
+			case enums.WORKFLOW_EXECUTION_STATUS_COMPLETED:
+				var report fixture.DAGReport
+				if err = a.Temporal.GetWorkflow(ctx, id, rid).Get(ctx, &report); err != nil {
+					return err
+				}
+				next = "COMPLETED"
+				raw, err = json.Marshal(report)
+				if err != nil {
+					return err
+				}
+			case enums.WORKFLOW_EXECUTION_STATUS_CANCELED:
+				next = "CANCELLED"
+				raw = nil
+			default:
+				next = "FAILED"
+				raw = nil
+			}
+		default:
+			return nil
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO run_events(run,state,report) SELECT run,$2,$3 FROM projections WHERE run=$1 AND (state<>$2 OR report IS DISTINCT FROM $3::jsonb)`, id, next, raw)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE projections SET state=$2,temporal_run=$3,report=$4,updated_at=now() WHERE run=$1`, id, next, rid, raw)
+		return err
+	})
+}
+
+func (a *API) Monitor(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		rows, err := a.Store.Query(ctx, `SELECT run::text FROM projections WHERE state IN ('PENDING_START','RUNNING','WAITING_APPROVAL','CANCELLING') ORDER BY updated_at LIMIT 100`)
+		if err != nil {
+			slog.Warn("projection scan failed")
+			continue
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			continue
+		}
+		for _, id := range ids {
+			if ctx.Err() != nil {
+				return
+			}
+			if err = a.Reconcile(ctx, id); err != nil {
+				slog.Warn("reconciliation deferred", "run", id)
+				_, _ = a.Store.Exec(ctx, `UPDATE projections SET updated_at=now() WHERE run=$1`, id)
+			}
+		}
+	}
+}
