@@ -30,9 +30,10 @@ func (r *Route) activityName() string {
 }
 
 type TriageInput struct {
-	Route *Route `json:",omitempty"`
-	Node  string
-	Check TriageCheck
+	Binding *Binding `json:",omitempty"`
+	Route   *Route   `json:",omitempty"`
+	Node    string
+	Check   TriageCheck
 }
 
 type TriageCheck struct {

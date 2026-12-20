@@ -17,7 +17,8 @@ const RuntimeQueue = "torveth-runtime-v2"
 
 // Only the validated graph snapshot crosses the workflow boundary, never a file path.
 type DAGInput struct {
-	Route    *Route `json:",omitempty"`
+	Binding  *Binding `json:",omitempty"`
+	Route    *Route   `json:",omitempty"`
 	Graph    graph.Workflow
 	Scenario string
 }
@@ -72,14 +73,29 @@ type step struct {
 }
 
 func RunDAGV1(ctx workflow.Context, in DAGInput) (DAGReport, error) {
-	return runDAG(ctx, in, false)
+	return runDAG(ctx, in, 1)
 }
 
 func RunDAGV2(ctx workflow.Context, in DAGInput) (DAGReport, error) {
-	return runDAG(ctx, in, true)
+	return runDAG(ctx, in, 2)
 }
 
-func runDAG(ctx workflow.Context, in DAGInput, remoteTriage bool) (DAGReport, error) {
+const ControlQueue = "torveth-control-v3"
+const RegistryActivity = "fixture.registered.triage.v1"
+
+// Binding is opaque to the interpreter. Resolution belongs to the activity.
+type Binding struct{ Run, Component, Digest, Plan string }
+
+func RunDAGV3(ctx workflow.Context, in DAGInput) (DAGReport, error) { return runDAG(ctx, in, 3) }
+
+func runDAG(ctx workflow.Context, in DAGInput, version int) (DAGReport, error) {
+	if version == 3 {
+		if in.Route != nil || in.Binding == nil || in.Binding.Plan == "" || in.Binding.Run != workflow.GetInfo(ctx).WorkflowExecution.ID || workflow.GetInfo(ctx).TaskQueueName != ControlQueue {
+			return DAGReport{}, temporal.NewNonRetryableApplicationError("invalid execution binding", "InvalidConfig", nil)
+		}
+	} else if in.Binding != nil {
+		return DAGReport{}, temporal.NewNonRetryableApplicationError("unexpected binding", "InvalidConfig", nil)
+	}
 	// Revalidate even when started directly through Temporal. Use the canonical
 	// node ordering, not map iteration, for all activity scheduling and replay.
 	b, err := json.Marshal(in.Graph)
@@ -92,7 +108,7 @@ func runDAG(ctx workflow.Context, in DAGInput, remoteTriage bool) (DAGReport, er
 	}
 	report := DAGReport{GraphDigest: p.Digest, State: "RUNNING", Nodes: make(map[string]*NodeStatus)}
 	if in.Route != nil {
-		if !remoteTriage || in.Route.Queue() != workflow.GetInfo(ctx).TaskQueueName || in.Route.Digest == "" || (in.Route.Framework != "eino" && in.Route.Framework != "langgraph") {
+		if version != 2 || in.Route.Queue() != workflow.GetInfo(ctx).TaskQueueName || in.Route.Digest == "" || (in.Route.Framework != "eino" && in.Route.Framework != "langgraph") {
 			return DAGReport{}, temporal.NewNonRetryableApplicationError("invalid runtime route", "InvalidConfig", nil)
 		}
 		report.Route = in.Route
@@ -149,7 +165,7 @@ func runDAG(ctx workflow.Context, in DAGInput, remoteTriage bool) (DAGReport, er
 			if ctx.Err() != nil {
 				break
 			}
-			if err := s.advance(ctx, in, runID, p.Digest, gates, remoteTriage); err != nil {
+			if err := s.advance(ctx, in, runID, p.Digest, gates, version > 1); err != nil {
 				s.State = "FAILED"
 				report.State = "FAILED"
 				stop(steps)
