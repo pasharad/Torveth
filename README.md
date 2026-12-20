@@ -52,6 +52,12 @@ The Go client runs the same conformance suite against Go and Python gRPC workers
 
 Both test workers are unauthenticated and default to in-memory state. They implement Capabilities, Execute, GetExecution, StreamEvents and Cancel. Regenerate the checked-in bindings with `sh contracts/generate.sh` in the same environment. Regular Go tests need neither Python nor a system `protoc`.
 
+### Offline framework adapters
+
+The Go worker runs a compiled Eino chat model chain. The Python worker runs a compiled LangGraph state graph with a LangChain fake chat model and tracing disabled. Both return the same structured summary for validated HTTP evidence. Neither requires model credentials. The test suite checks both adapters against the same success, failure, cancellation and replay cases. Refresh `contracts/requirements-interop.txt` in existing virtual environments before running the tests.
+
+To try Eino separately, run `go run ./cmd/eino-fixture` and pass the printed loopback address to `python3 -IB contracts/interop.py HOST:PORT` in the activated environment. The Go worker is in-memory only. The Temporal v2 queue continues to target Python explicitly.
+
 ### Run the Temporal DAG with Python triage
 
 With the Python environment active and `temporal server start-dev` running, start these two processes in separate terminals from the repository root:
@@ -72,7 +78,7 @@ go build -o torveth ./cmd/torveth
 ./torveth fixture result demo-python
 ```
 
-`RunDAGV2` uses a dedicated queue. After approval the Go HTTP check supplies the verdict, expected status and actual status to a Temporal activity. Its gateway calls the loopback Python fixture over gRPC. Look for `Nodes.triage.ExecutionID`, a report summary of `Expected HTTP 200, received 503.` and the original `FAIL` evidence. Use `healthy` and a fresh ID to exercise `PASS`. Python produces a deterministic summary without a model call. The original `fixture run` stays on v1.
+`RunDAGV2` uses a dedicated queue. After approval the Go HTTP check supplies the verdict, expected status and actual status to a Temporal activity. Its gateway calls the loopback Python fixture over gRPC. Look for `Nodes.triage.ExecutionID`, a report summary of `Expected HTTP 200, received 503.` and the original `FAIL` evidence. Use `healthy` and a fresh ID to exercise `PASS`. LangGraph produces a deterministic summary with one offline model invocation. The original `fixture run` stays on v1.
 
 Keep the same SQLite file across restarts. On activity retry the gateway looks up the run/node execution before dispatching again. An unknown outcome stops the activity. There is no fallback to local triage. Run `go test -tags 'interop integration' ./internal/runtime -run TestLiveTemporalTriage -count=1` for an isolated live run and replay.
 
