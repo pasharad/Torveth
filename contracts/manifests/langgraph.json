@@ -1,1 +1,5 @@
-{"schema":"torveth.agent/v1","id":"triage","version":"1.0.0","language":"python","framework":"langgraph","required_features":["structured-output","langgraph"]}
+{"schema":"torveth.agent/v1","id":"triage","version":"1.0.0","language":"python","framework":"langgraph","required_features":["structured-output","langgraph"],
+ "name":"Offline HTTP triage","kind":"agent","entrypoint":"triage","sdk_compatibility":"fixture-v1",
+ "schemas":{"input":"triage-v1.json#/$defs/input","output":"triage-v1.json#/$defs/output","config":"triage-v1.json#/$defs/config"},
+ "schema_digest":"sha256:79f21f1c454293f6872a0d006c51e3f02cf61d5c5b456613201f0c887866623d",
+ "permissions":[],"resources":{"max_calls":2,"max_output_bytes":8192,"max_memory_bytes":268435456}}

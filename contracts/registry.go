@@ -15,13 +15,19 @@ var descriptors embed.FS
 
 // Agent identifies an immutable fixture descriptor, not a signed executable.
 type Agent struct {
-	Schema    string       `json:"schema"`
-	ID        string       `json:"id"`
-	Version   string       `json:"version"`
-	Language  string       `json:"language"`
-	Framework string       `json:"framework"`
-	Required  []string     `json:"required_features"`
-	Manifest  *pb.Manifest `json:"-"`
+	SchemaDigest           string            `json:"schema_digest"`
+	Schemas                map[string]string `json:"schemas"`
+	Permissions            []string          `json:"permissions"`
+	Resources              map[string]int    `json:"resources"`
+	Name, Kind, Entrypoint string
+	SDK                    string       `json:"sdk_compatibility"`
+	Schema                 string       `json:"schema"`
+	ID                     string       `json:"id"`
+	Version                string       `json:"version"`
+	Language               string       `json:"language"`
+	Framework              string       `json:"framework"`
+	Required               []string     `json:"required_features"`
+	Manifest               *pb.Manifest `json:"-"`
 }
 
 func Resolve(framework string) (Agent, error) {
@@ -36,6 +42,14 @@ func Resolve(framework string) (Agent, error) {
 	var a Agent
 	if json.Unmarshal(raw, &a) != nil || a.Schema != "torveth.agent/v1" || a.ID != "triage" || a.Version != "1.0.0" || a.Language != language || a.Framework != framework || !slices.Equal(a.Required, []string{"structured-output", framework}) {
 		return Agent{}, fmt.Errorf("invalid %s fixture manifest", framework)
+	}
+	if a.Name == "" || a.Kind != "agent" || a.SDK != "fixture-v1" || a.Entrypoint != "triage" || a.Permissions == nil || len(a.Permissions) != 0 || a.Resources["max_calls"] != 2 || a.Resources["max_output_bytes"] != 8192 || a.Resources["max_memory_bytes"] != 268435456 || a.SchemaDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(schemaBytes)) {
+		return Agent{}, fmt.Errorf("invalid fixture metadata")
+	}
+	for _, name := range []string{"input", "config", "output"} {
+		if a.Schemas[name] != "triage-v1.json#/$defs/"+name {
+			return Agent{}, fmt.Errorf("invalid schema reference")
+		}
 	}
 	ref := &pb.ComponentRef{Id: a.ID, Version: a.Version, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(raw))}
 	a.Manifest = &pb.Manifest{Component: ref, DescriptorJson: raw}

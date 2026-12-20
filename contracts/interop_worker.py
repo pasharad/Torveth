@@ -160,6 +160,9 @@ class Triage(rpc.RuntimeWorkerServicer):
         self.example = example
         descriptor = (ROOT / "manifests/langgraph.json").read_bytes()
         metadata = parse(descriptor)
+        schema = (ROOT / "triage-v1.json").read_bytes()
+        if metadata["schema_digest"] != "sha256:" + hashlib.sha256(schema).hexdigest():
+            raise ValueError("schema digest mismatch")
         if (
             metadata["schema"] != "torveth.agent/v1"
             or metadata["framework"] != "langgraph"
