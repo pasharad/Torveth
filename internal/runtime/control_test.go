@@ -176,6 +176,12 @@ func TestControlPlane(t *testing.T) {
 		current = check(owner, "GET", run, "", "", 200)
 		require.Equal(t, version, current["version"])
 		require.Contains(t, fmt.Sprint(current["report"]), "received 503")
+		ref := &pb.ExecutionRef{WorkspaceId: strings.TrimPrefix(ws, "/v1/workspaces/"), ExecutionId: original.(string) + "/triage/1"}
+		_, err = d.Clients[framework].GetExecution(ctx, ref)
+		require.NoError(t, err)
+		ref.WorkspaceId = "demo"
+		_, err = d.Clients[framework].GetExecution(ctx, ref)
+		require.Error(t, err)
 		require.Greater(t, check(owner, "GET", run+"/events", "", "", 200)["count"].(int), 2)
 		second := check(owner, "POST", runs, body, framework+"-cancel", 200)["id"].(string)
 		wait(second, "WAITING_APPROVAL")

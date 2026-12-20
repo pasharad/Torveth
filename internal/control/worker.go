@@ -32,10 +32,11 @@ func (d Dispatcher) Triage(ctx context.Context, in fixture.TriageInput) (string,
 	var approved bool
 	var digest string
 	err := d.Store.QueryRow(ctx, `SELECT r.plan,t.approved,c.digest FROM runs r
+ JOIN projections x ON x.run=r.id AND x.temporal_run=$4 AND x.state IN ('RUNNING','WAITING_APPROVAL')
  JOIN versions v ON (v.workspace,v.project,v.id)=(r.workspace,r.project,r.version)
  JOIN components c ON c.workspace=r.workspace AND c.id=v.component
  JOIN trust t ON t.workspace=c.workspace AND t.component=c.id
- WHERE r.id=$1 AND c.id=$2 AND r.digest=$3`, b.Run, b.Component, b.Plan).Scan(&p, &approved, &digest)
+ WHERE r.id=$1 AND c.id=$2 AND r.digest=$3`, b.Run, b.Component, b.Plan, info.WorkflowExecution.RunID).Scan(&p, &approved, &digest)
 	if err != nil || !approved || p.hash() != b.Plan || digest != b.Digest || p.Digest != digest || p.Policy != "demo-policy/rev1" || p.Target != "fixture/v1/"+p.Scenario {
 		return "", denied
 	}
@@ -48,5 +49,6 @@ func (d Dispatcher) Triage(ctx context.Context, in fixture.TriageInput) (string,
 		return "", temporal.NewNonRetryableApplicationError("runtime unavailable", "UnsupportedCapability", nil)
 	}
 	in.Route = &fixture.Route{Framework: agent.Framework, Digest: digest}
+	in.Workspace, in.Project = p.Workspace, p.Project
 	return (fixture.Gateway{Client: client, Route: in.Route}).Triage(ctx, in)
 }

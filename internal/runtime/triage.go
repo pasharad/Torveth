@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -94,6 +95,10 @@ func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.E
 	want := proto.Clone(s.example).(*pb.ExecuteRequest)
 	if proto.Equal(r.ComponentRef, s.manifest.Component) {
 		want.ComponentRef = s.manifest.Component
+		if uuid.Validate(r.Execution.GetWorkspaceId()) == nil && uuid.Validate(r.ProjectId) == nil {
+			want.Execution.WorkspaceId = r.Execution.WorkspaceId
+			want.ProjectId = r.ProjectId
+		}
 	}
 	want.RunId, want.NodeRunId = r.RunId, r.NodeRunId
 	want.RequiredFeatures = r.RequiredFeatures

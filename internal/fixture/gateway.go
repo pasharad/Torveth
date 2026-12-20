@@ -30,10 +30,12 @@ func (r *Route) activityName() string {
 }
 
 type TriageInput struct {
-	Binding *Binding `json:",omitempty"`
-	Route   *Route   `json:",omitempty"`
-	Node    string
-	Check   TriageCheck
+	Workspace string   `json:",omitempty"`
+	Project   string   `json:",omitempty"`
+	Binding   *Binding `json:",omitempty"`
+	Route     *Route   `json:",omitempty"`
+	Node      string
+	Check     TriageCheck
 }
 
 type TriageCheck struct {
@@ -109,6 +111,10 @@ func (g Gateway) Triage(ctx context.Context, in TriageInput) (string, error) {
 		return "", temporal.NewNonRetryableApplicationError("invalid triage template", "InvalidConfig", nil)
 	}
 	req.RunId = info.WorkflowExecution.RunID
+	if in.Binding != nil {
+		req.Execution.WorkspaceId = in.Workspace
+		req.ProjectId = in.Project
+	}
 	req.NodeRunId = in.Node
 	req.Execution.ExecutionId = req.RunId + "/" + in.Node + "/1"
 	req.IdempotencyKey = req.Execution.ExecutionId
