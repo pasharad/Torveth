@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import grpc
+from jsonschema import Draft202012Validator
 from google.protobuf import text_format
 
 ROOT = Path(__file__).resolve().parent
@@ -161,6 +162,10 @@ class Triage(rpc.RuntimeWorkerServicer):
         descriptor = (ROOT / "manifests/langgraph.json").read_bytes()
         metadata = parse(descriptor)
         schema = (ROOT / "triage-v1.json").read_bytes()
+        self.schemas = {
+            key: Draft202012Validator(value)
+            for key, value in parse(schema)["$defs"].items()
+        }
         if metadata["schema_digest"] != "sha256:" + hashlib.sha256(schema).hexdigest():
             raise ValueError("schema digest mismatch")
         if (
@@ -198,6 +203,19 @@ class Triage(rpc.RuntimeWorkerServicer):
         if request != self.manifest.component:
             await context.abort(grpc.StatusCode.NOT_FOUND, "unknown component")
         return self.manifest
+
+    async def ValidateConfig(self, request, context):
+        await self.GetManifest(request.component, context)
+        try:
+            if self.schemas["config"].is_valid(parse(request.config.json)):
+                return pb.ConfigValidation()
+        except (ValueError, RecursionError):
+            pass
+        return pb.ConfigValidation(
+            errors=[
+                pb.FieldError(path="config", message="invalid triage configuration")
+            ]
+        )
 
     async def Health(self, request, context):
         return pb.HealthResponse(ready=True)  # Serving starts after journal recovery.

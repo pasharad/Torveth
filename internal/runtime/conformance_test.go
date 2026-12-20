@@ -104,6 +104,11 @@ func TestWorkerConformance(t *testing.T) {
 			manifest, err := client.GetManifest(ctx, agent.Manifest.Component)
 			require.NoError(t, err)
 			require.True(t, proto.Equal(manifest, agent.Manifest))
+			for _, raw := range []string{`{}`, `{"hold":false}`, `{"hold":true,"hold":true}`} {
+				validation, err := client.ValidateConfig(ctx, &pb.ConfigRequest{Component: manifest.Component, Config: &pb.Value{Content: &pb.Value_Json{Json: []byte(raw)}}})
+				require.NoError(t, err)
+				require.Equal(t, raw == `{}`, len(validation.Errors) == 0)
+			}
 			bad := proto.Clone(manifest.Component).(*pb.ComponentRef)
 			bad.Digest = "sha256:wrong"
 			_, err = client.GetManifest(ctx, bad)

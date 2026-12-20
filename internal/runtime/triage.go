@@ -60,6 +60,18 @@ func (s *triageServer) GetManifest(_ context.Context, ref *pb.ComponentRef) (*pb
 	return s.manifest, nil
 }
 
+func (s *triageServer) ValidateConfig(ctx context.Context, r *pb.ConfigRequest) (*pb.ConfigValidation, error) {
+	if _, err := s.GetManifest(ctx, r.Component); err != nil {
+		return nil, err
+	}
+	raw, err := canonicalJSON(r.Config.GetJson())
+	result := &pb.ConfigValidation{}
+	if err != nil || !contracts.Valid("config", raw) {
+		result.Errors = []*pb.FieldError{{Path: "config", Message: "invalid triage configuration"}}
+	}
+	return result, nil
+}
+
 func (s *triageServer) Health(context.Context, *pb.HealthRequest) (*pb.HealthResponse, error) {
 	return &pb.HealthResponse{Ready: s.model != nil && s.manifest != nil}, nil
 }
