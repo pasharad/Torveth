@@ -60,6 +60,10 @@ func (s *triageServer) GetManifest(_ context.Context, ref *pb.ComponentRef) (*pb
 	return s.manifest, nil
 }
 
+func (s *triageServer) Health(context.Context, *pb.HealthRequest) (*pb.HealthResponse, error) {
+	return &pb.HealthResponse{Ready: s.model != nil && s.manifest != nil}, nil
+}
+
 func (s *triageServer) Capabilities(context.Context, *pb.CapabilitiesRequest) (*pb.CapabilitiesResponse, error) {
 	return &pb.CapabilitiesResponse{Versions: []*pb.ProtocolVersion{{Major: 1}}, Languages: []string{"go"}, Features: []string{"structured-output", "cancellation", "event-replay", "eino"}}, nil
 }

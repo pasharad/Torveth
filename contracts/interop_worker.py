@@ -199,6 +199,9 @@ class Triage(rpc.RuntimeWorkerServicer):
             await context.abort(grpc.StatusCode.NOT_FOUND, "unknown component")
         return self.manifest
 
+    async def Health(self, request, context):
+        return pb.HealthResponse(ready=True)  # Serving starts after journal recovery.
+
     async def Capabilities(self, request, context):
         return pb.CapabilitiesResponse(
             versions=[self.example.protocol_version],
