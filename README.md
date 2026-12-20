@@ -29,6 +29,8 @@ Expect `Nodes.report.Evidence.Verdict` to be `FAIL` with HTTP 503 versus expecte
 
 `fixture run` snapshots a validated graph of up to 128 nodes in Temporal. Each node runs once all its named inputs are available. The fixture catalog uses deterministic stand-ins for retrieval, planning and triage. Each HTTP activity checks an in-memory handler. Graphs cannot select a network target. `fixture start` and `fixture approval` still operate the original fixed scenario.
 
+The local runtime fixture in `internal/runtime` covers the protocol's admission rules without a server: duplicate execution keys return the original segment, changed semantics conflict, event streams replay by sequence, cancellation is acknowledged with lifecycle events, and a suspended segment can be resumed once with a new identity. It also rejects duplicate JSON keys before fingerprinting.
+
 - `fixture status ID` shows every graph node. Independent branches can run while a gate waits. The run enters `WAITING_APPROVAL` only when nothing else can run.
 - `fixture reject ID APPROVAL_ID` skips that gate and its dependent nodes. `fixture cancel ID` requests cancellation of the whole run.
 - The local development server at `127.0.0.1:7233` has no Torveth user authentication. Approval IDs bind decisions to the run, graph, node and test. The default development server loses history when stopped.
