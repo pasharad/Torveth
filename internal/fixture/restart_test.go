@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 	"torveth/internal/fixture"
 )
 
@@ -28,6 +29,7 @@ func TestRestartAtApproval(t *testing.T) {
 	start := func() worker.Worker {
 		w := worker.New(c, fixture.Queue, worker.Options{})
 		w.RegisterWorkflow(fixture.RunV1)
+		w.RegisterWorkflow(fixture.RunDAGV1)
 		w.RegisterActivity(fixture.CheckV1)
 		require.NoError(t, w.Start())
 		return w
@@ -55,16 +57,16 @@ func TestRestartAtApproval(t *testing.T) {
 	w = nil
 	w = start()
 	require.Equal(t, gate, query())
-	decide := func(id string) error {
+	decide := func(run client.WorkflowRun, id string) error {
 		h, err := c.UpdateWorkflow(ctx, client.UpdateWorkflowOptions{WorkflowID: run.GetID(), RunID: run.GetRunID(), UpdateID: id + "/approve", UpdateName: fixture.Update, WaitForStage: client.WorkflowUpdateStageCompleted, Args: []any{fixture.Decision{ID: id, Action: "approve"}}})
 		if err != nil {
 			return err
 		}
 		return h.Get(ctx, nil)
 	}
-	require.ErrorContains(t, decide("stale"), "stale")
-	require.NoError(t, decide(gate.ID))
-	require.NoError(t, decide(gate.ID))
+	require.ErrorContains(t, decide(run, "stale"), "stale")
+	require.NoError(t, decide(run, gate.ID))
+	require.NoError(t, decide(run, gate.ID))
 	var r fixture.Report
 	require.NoError(t, run.Get(ctx, &r))
 	require.NotNil(t, r.Evidence)
@@ -80,4 +82,33 @@ func TestRestartAtApproval(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, scheduled)
+
+	t.Run("graph replay", func(t *testing.T) {
+		run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: "graph-restart", TaskQueue: fixture.Queue}, fixture.RunDAGV1, dagInput(t))
+		require.NoError(t, err)
+		read := func() fixture.DAGReport {
+			v, err := c.QueryWorkflow(ctx, run.GetID(), run.GetRunID(), fixture.StatusQuery)
+			require.NoError(t, err)
+			var r fixture.DAGReport
+			require.NoError(t, v.Get(&r))
+			return r
+		}
+		before := read()
+		require.Equal(t, "WAITING_APPROVAL", before.State)
+		w.Stop()
+		w = nil
+		w = start()
+		require.Equal(t, before, read())
+		require.ErrorContains(t, decide(run, gate.ID), "stale")
+		id := before.Nodes["review"].Approval.ID
+		require.NoError(t, decide(run, id))
+		require.NoError(t, decide(run, id))
+		var result fixture.DAGReport
+		require.NoError(t, run.Get(ctx, &result))
+		require.Equal(t, "COMPLETED", result.State)
+		require.Equal(t, "FAIL", result.Nodes["report"].Evidence.Verdict)
+		replayer := worker.NewWorkflowReplayer()
+		replayer.RegisterWorkflow(fixture.RunDAGV1)
+		require.NoError(t, replayer.ReplayWorkflowExecution(ctx, c.WorkflowService(), nil, "default", workflow.Execution{ID: run.GetID(), RunID: run.GetRunID()}))
+	})
 }

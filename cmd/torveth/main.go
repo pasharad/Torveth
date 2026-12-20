@@ -16,7 +16,7 @@ func main() {
 	case len(os.Args) > 2 && os.Args[1] == "fixture":
 		err = fixtureCommand(os.Args[2:])
 	default:
-		fmt.Fprintln(os.Stderr, "usage: torveth plan WORKFLOW.json | fixture {worker|start|approval|approve|reject|result}")
+		fmt.Fprintln(os.Stderr, "usage: torveth plan WORKFLOW.json | fixture {worker|start|run|status|approval|approve|reject|cancel|result}")
 		os.Exit(2)
 	}
 	if err != nil {

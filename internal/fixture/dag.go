@@ -1,0 +1,182 @@
+package fixture
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"time"
+
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+	"torveth/internal/graph"
+)
+
+const StatusQuery = "dag-status"
+
+// Only the validated graph snapshot crosses the workflow boundary, never a file path.
+type DAGInput struct {
+	Graph    graph.Workflow
+	Scenario string
+}
+
+func PrepareDAG(r io.Reader, scenario string) (DAGInput, error) {
+	p, err := compileDAG(r, scenario)
+	if err != nil {
+		return DAGInput{}, err
+	}
+	return DAGInput{Graph: p.Workflow, Scenario: scenario}, nil
+}
+
+func compileDAG(r io.Reader, scenario string) (graph.Plan, error) {
+	if scenario != "healthy" && scenario != "unavailable" {
+		return graph.Plan{}, errors.New("expected healthy or unavailable")
+	}
+	p, err := graph.Compile(r)
+	if err != nil {
+		return graph.Plan{}, err
+	}
+	if len(p.Workflow.Nodes) > 128 {
+		return graph.Plan{}, errors.New("fixture runs support at most 128 nodes")
+	}
+	return p, nil
+}
+
+type NodeStatus struct {
+	State    string
+	Approval *Approval `json:",omitempty"`
+	Evidence *Evidence `json:",omitempty"`
+	Summary  string    `json:",omitempty"`
+}
+
+type DAGReport struct {
+	GraphDigest string
+	State       string
+	Nodes       map[string]*NodeStatus
+}
+
+// Each v1 component has at most one output. Compile checks the source port and
+// its nominal type before we bind a destination input to its producer.
+type step struct {
+	*NodeStatus
+	node    graph.Node
+	inputs  map[string]*step
+	parents []*step
+	test    TestCase
+	context string
+	future  workflow.Future
+}
+
+func RunDAGV1(ctx workflow.Context, in DAGInput) (DAGReport, error) {
+	// Revalidate even when started directly through Temporal. Use the canonical
+	// node ordering, not map iteration, for all activity scheduling and replay.
+	b, err := json.Marshal(in.Graph)
+	if err != nil {
+		return DAGReport{}, err
+	}
+	p, err := compileDAG(bytes.NewReader(b), in.Scenario)
+	if err != nil {
+		return DAGReport{}, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidGraph", nil)
+	}
+	report := DAGReport{GraphDigest: p.Digest, State: "RUNNING", Nodes: make(map[string]*NodeStatus)}
+	byID := make(map[string]*step)
+	for _, n := range p.Workflow.Nodes {
+		s := &step{node: n, NodeStatus: &NodeStatus{State: "PENDING"}, inputs: make(map[string]*step)}
+		byID[n.ID] = s
+		report.Nodes[n.ID] = s.NodeStatus
+	}
+	for _, e := range p.Workflow.Edges {
+		s := byID[e.To]
+		s.inputs[e.Input] = byID[e.From]
+		s.parents = append(s.parents, byID[e.From])
+	}
+	var steps []*step
+	for _, level := range p.Levels {
+		for _, id := range level {
+			steps = append(steps, byID[id])
+		}
+	}
+	if err := workflow.SetQueryHandler(ctx, StatusQuery, func() (DAGReport, error) { return report, nil }); err != nil {
+		return DAGReport{}, err
+	}
+	gates := make(map[string]*Approval)
+	validate := func(d Decision) error {
+		a := gates[d.ID]
+		if a == nil || a.Decision != "" || ctx.Err() != nil {
+			return errors.New("stale or already decided approval")
+		}
+		if d.Action != "approve" && d.Action != "reject" {
+			return errors.New("expected approve or reject")
+		}
+		return nil
+	}
+	err = workflow.SetUpdateHandlerWithOptions(ctx, Update, func(_ workflow.Context, d Decision) error {
+		if err := validate(d); err != nil {
+			return err
+		}
+		gates[d.ID].Decision = d.Action
+		return nil
+	}, workflow.UpdateHandlerOptions{Validator: validate})
+	if err != nil {
+		return DAGReport{}, err
+	}
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: 5 * time.Second, ScheduleToCloseTimeout: 30 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 3},
+	})
+	runID := workflow.GetInfo(ctx).WorkflowExecution.RunID
+	for {
+		running, waiting := false, false
+		for _, s := range steps {
+			if ctx.Err() != nil {
+				break
+			}
+			if err := s.advance(ctx, in.Scenario, runID, p.Digest, gates); err != nil {
+				s.State = "FAILED"
+				report.State = "FAILED"
+				stop(steps)
+				return report, err
+			}
+			running = running || s.State == "RUNNING"
+			waiting = waiting || s.State == "WAITING_APPROVAL"
+		}
+		if ctx.Err() != nil {
+			report.State = "CANCELLED"
+			stop(steps)
+			return report, ctx.Err()
+		}
+		switch {
+		case running:
+			report.State = "RUNNING"
+		case waiting:
+			report.State = "WAITING_APPROVAL"
+		default:
+			report.State = "COMPLETED"
+			return report, nil
+		}
+		err := workflow.Await(ctx, func() bool {
+			for _, s := range steps {
+				if s.State == "RUNNING" && s.future.IsReady() || s.State == "WAITING_APPROVAL" && s.Approval.Decision != "" {
+					return true
+				}
+			}
+			return false
+		})
+		if err != nil {
+			report.State = "CANCELLED"
+			stop(steps)
+			return report, err
+		}
+	}
+}
+
+func stop(steps []*step) {
+	for _, s := range steps {
+		switch s.State {
+		case "WAITING_APPROVAL", "RUNNING":
+			s.State = "CANCELLED"
+		case "PENDING":
+			s.State = "BLOCKED"
+		}
+	}
+}
