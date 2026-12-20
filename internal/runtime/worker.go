@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	bolt "go.etcd.io/bbolt"
 	"io"
 	"sync"
 )
@@ -58,6 +59,8 @@ var (
 )
 
 type Worker struct {
+	db         *bolt.DB
+	committed  func(string)
 	mu         sync.Mutex
 	executions map[string]*Execution
 	keys       map[string]string
@@ -110,6 +113,7 @@ func (w *Worker) Execute(req Request) (Execution, error) {
 	if state == Suspended {
 		w.appendLocked(req.ExecutionID, "SUSPENDED", map[string]string{"checkpoint": checkpoint})
 	}
+	w.commitLocked("admission", req.ExecutionID)
 	return clone(*exec), nil
 }
 
@@ -154,6 +158,7 @@ func (w *Worker) Complete(workspace, executionID string, output json.RawMessage)
 		exec.Output = bytes.Clone(output)
 		exec.State = Succeeded
 		w.appendLocked(executionID, "COMPLETED", nil)
+		w.commitLocked("completion", executionID)
 	}
 	return clone(*exec), nil
 }
@@ -169,6 +174,7 @@ func (w *Worker) failModel(workspace, executionID string) (Execution, error) {
 	if exec.State == Running {
 		exec.State = Failed
 		w.appendLocked(executionID, "FAILED", nil)
+		w.commitLocked("completion", executionID)
 	}
 	return clone(*exec), nil
 }
@@ -185,6 +191,7 @@ func (w *Worker) Cancel(workspace, executionID string) (Execution, error) {
 		w.appendLocked(executionID, "CANCEL_REQUESTED", nil)
 		exec.State = Cancelled
 		w.appendLocked(executionID, "CANCELLED", nil)
+		w.commitLocked("cancellation", executionID)
 	}
 	return clone(*exec), nil
 }
@@ -222,6 +229,7 @@ func (w *Worker) Resume(workspace, priorID, approval string, next Request) (Exec
 	w.keys[workspace+"/"+next.IdempotencyKey] = next.ExecutionID
 	w.resumed[priorID] = true
 	w.appendLocked(next.ExecutionID, "RESUMED", map[string]string{"prior_execution_id": priorID, "approval_ref": approval})
+	w.commitLocked("resume", priorID, next.ExecutionID)
 	return clone(*exec), nil
 }
 
