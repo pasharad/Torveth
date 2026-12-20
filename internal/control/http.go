@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type API struct {
@@ -41,12 +43,47 @@ type request struct {
 type endpoint func(*request) (any, error)
 
 func (q *request) decode(dst any) error {
-	d := json.NewDecoder(q.Body)
+	raw, err := io.ReadAll(q.Body)
+	if err != nil || !utf8.Valid(raw) || !uniqueFields(json.NewDecoder(bytes.NewReader(raw)), 0) {
+		return invalid
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if d.Decode(dst) != nil || d.Decode(new(any)) != io.EOF {
 		return invalid
 	}
 	return nil
+}
+
+// Check before JSONB or struct decoding can silently replace an earlier value.
+func uniqueFields(d *json.Decoder, depth int) bool {
+	if depth > 64 {
+		return false
+	}
+	t, err := d.Token()
+	if err != nil {
+		return false
+	}
+	if t != json.Delim('{') && t != json.Delim('[') {
+		return true
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		if t == json.Delim('{') {
+			key, err := d.Token()
+			s, ok := key.(string)
+			s = strings.ToLower(s)
+			if err != nil || !ok || seen[s] {
+				return false
+			}
+			seen[s] = true
+		}
+		if !uniqueFields(d, depth+1) {
+			return false
+		}
+	}
+	_, err = d.Token()
+	return err == nil
 }
 func validID(id string) bool  { v, err := uuid.Parse(id); return err == nil && v.String() == id }
 func validName(s string) bool { return len(s) <= 128 && strings.TrimSpace(s) != "" }
@@ -93,7 +130,7 @@ func (a *API) wrap(role string, fn endpoint) http.HandlerFunc {
 		q := &request{Context: ctx, Request: r, requestID: id, workspace: r.PathValue("workspace"), project: r.PathValue("project")}
 		var response any
 		actor, err := a.Store.authenticate(ctx, r.Header.Get("Authorization"))
-		if err != nil {
+		if err != nil || len(r.Header.Values("Authorization")) != 1 {
 			err = problem{401, "authentication required"}
 		} else {
 			q.actor = actor
