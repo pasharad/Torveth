@@ -1,0 +1,89 @@
+package graph_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"torveth/internal/graph"
+)
+
+func example(t *testing.T) graph.Workflow {
+	t.Helper()
+	data, err := os.ReadFile("../../examples/api-qa.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w graph.Workflow
+	if err := json.Unmarshal(data, &w); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func compile(t *testing.T, w graph.Workflow) (graph.Plan, error) {
+	t.Helper()
+	data, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return graph.Compile(bytes.NewReader(data))
+}
+
+func TestParallelPlanStableAcrossEditorReordering(t *testing.T) {
+	w := example(t)
+	w.Nodes = append(w.Nodes, graph.Node{ID: "docs", Component: "retrieve@1.0.0"})
+	w.Edges = append(w.Edges, graph.Edge{From: "spec", Output: "spec", To: "docs", Input: "spec"})
+	p, err := compile(t, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"spec"}, {"docs", "knowledge"}, {"plan"}, {"review"}, {"generate"}, {"execute"}, {"triage"}, {"report"}}
+	if !reflect.DeepEqual(p.Levels, want) {
+		t.Fatalf("levels: %v", p.Levels)
+	}
+	slices.Reverse(w.Nodes)
+	slices.Reverse(w.Edges)
+	q, err := compile(t, w)
+	if err != nil || !reflect.DeepEqual(p, q) {
+		t.Fatalf("reordering changed plan: %v", err)
+	}
+	for i, e := range w.Edges {
+		if e.To == "plan" && e.Input == "context" {
+			w.Edges[i].From = "docs"
+		}
+	}
+	changed, err := compile(t, w)
+	if err != nil || changed.Digest == p.Digest {
+		t.Fatalf("rewiring must change digest: %v", err)
+	}
+}
+
+func TestRejectInvalidWorkflow(t *testing.T) {
+	cases := map[string]func(*graph.Workflow){
+		"unsupported graph version": func(w *graph.Workflow) { w.Version = "v2" },
+		"unknown component":         func(w *graph.Workflow) { w.Nodes[1].Component = "retrieve@latest" },
+		"duplicate node":            func(w *graph.Workflow) { w.Nodes = append(w.Nodes, w.Nodes[0]) },
+		"unknown node or port":      func(w *graph.Workflow) { w.Edges[0].Output = "missing" },
+		"multiple writers":          func(w *graph.Workflow) { w.Edges = append(w.Edges, w.Edges[0]) },
+		"missing required":          func(w *graph.Workflow) { w.Edges = w.Edges[:len(w.Edges)-1] },
+		"incompatible ports":        func(w *graph.Workflow) { w.Edges[4].From = "plan"; w.Edges[4].Output = "plan" },
+		"cycle": func(w *graph.Workflow) {
+			w.Nodes = append(w.Nodes, graph.Node{ID: "loop", Component: "filter@1.0.0"})
+			w.Edges = append(w.Edges, graph.Edge{From: "loop", Output: "context", To: "loop", Input: "context"})
+		},
+	}
+	for reason, mutate := range cases {
+		t.Run(reason, func(t *testing.T) {
+			w := example(t)
+			mutate(&w)
+			if _, err := compile(t, w); err == nil || !strings.Contains(err.Error(), reason) {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}

@@ -1,0 +1,23 @@
+protocol_version { major: 1 }
+execution { workspace_id: "demo" execution_id: "segment-1" }
+project_id: "api-qa"
+run_id: "run-1"
+node_run_id: "analysis-1"
+attempt_id: "dispatch-1"
+idempotency_key: "run-1/analysis-1/1"
+component_ref {
+  id: "triage"
+  version: "1.0.0"
+  digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+input { json: '{"verdict":"FAIL","expected":200,"actual":503}' }
+config { json: '{}' }
+model_profile_ref: "demo-model/rev1"
+target_ref: "local/dev/rev1"
+policy_context_ref: "demo-policy/rev1"
+limits {
+  deadline { seconds: 1893456000 }
+  max_calls: 2
+  max_output_bytes: 8192
+  max_memory_bytes: 268435456
+}
