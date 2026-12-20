@@ -68,6 +68,28 @@ func TestSuspensionCanResumeOnlyOnce(t *testing.T) {
 	}
 }
 
+func TestCompletionPreservesIdentityAndFirstOutcome(t *testing.T) {
+	w := New()
+	req := Request{WorkspaceID: "ws", ExecutionID: "id", IdempotencyKey: "key"}
+	if _, err := w.Execute(req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Complete("ws", "id", []byte(`{`)); err == nil {
+		t.Fatal("accepted malformed output")
+	}
+	if _, err := w.Complete("ws", "id", []byte(`42`)); err != nil {
+		t.Fatal(err)
+	}
+	req.IdempotencyKey = "other"
+	if _, err := w.Execute(req); !errors.Is(err, ErrConflict) {
+		t.Fatalf("overwrite: %v", err)
+	}
+	got, err := w.Cancel("ws", "id")
+	if err != nil || got.State != Succeeded || got.LastEvent != 2 || string(got.Output) != "42" {
+		t.Fatalf("terminal outcome changed: %+v, %v", got, err)
+	}
+}
+
 func TestDuplicateJSONKeysAreRejected(t *testing.T) {
 	_, err := New().Execute(Request{WorkspaceID: "ws", ExecutionID: "exec-1", IdempotencyKey: "key-1", Input: []byte(`{"a":1,"a":2}`)})
 	if err == nil {

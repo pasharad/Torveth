@@ -50,7 +50,7 @@ type Execution struct {
 }
 
 var (
-	ErrConflict       = errors.New("idempotency key has conflicting semantics")
+	ErrConflict       = errors.New("conflicting execution identity or idempotency key")
 	ErrNotFound       = errors.New("execution not found")
 	ErrNotSuspended   = errors.New("execution is not suspended")
 	ErrAlreadyResumed = errors.New("suspended execution was already resumed")
@@ -73,7 +73,7 @@ func New() *Worker {
 	}
 }
 
-// Execute durably admits one logical segment. Repeating the same key and
+// Execute admits one logical segment in memory. Repeating the same key and
 // semantic request returns the original segment without appending an event.
 func (w *Worker) Execute(req Request) (Execution, error) {
 	fingerprint, err := fingerprint(req)
@@ -92,6 +92,9 @@ func (w *Worker) Execute(req Request) (Execution, error) {
 	}
 	if req.WorkspaceID == "" || req.ExecutionID == "" || req.IdempotencyKey == "" {
 		return Execution{}, errors.New("workspace, execution and idempotency key are required")
+	}
+	if w.executions[req.ExecutionID] != nil {
+		return Execution{}, ErrConflict
 	}
 	state := Running
 	checkpoint := ""
@@ -135,6 +138,25 @@ func (w *Worker) EventsAfter(workspace, executionID string, after uint64) ([]Eve
 	return out, nil
 }
 
+// Complete preserves the first terminal outcome if cancellation or a retry wins.
+func (w *Worker) Complete(workspace, executionID string, output json.RawMessage) (Execution, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	exec, err := w.lookupLocked(workspace, executionID)
+	if err != nil {
+		return Execution{}, err
+	}
+	if exec.State == Running {
+		if !json.Valid(output) {
+			return Execution{}, errors.New("invalid result JSON")
+		}
+		exec.Output = bytes.Clone(output)
+		exec.State = Succeeded
+		w.appendLocked(executionID, "COMPLETED", nil)
+	}
+	return clone(*exec), nil
+}
+
 func (w *Worker) Cancel(workspace, executionID string) (Execution, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -176,7 +198,7 @@ func (w *Worker) Resume(workspace, priorID, approval string, next Request) (Exec
 	if _, err := fingerprint(next); err != nil {
 		return Execution{}, err
 	}
-	if _, exists := w.keys[workspace+"/"+next.IdempotencyKey]; exists {
+	if _, exists := w.keys[workspace+"/"+next.IdempotencyKey]; exists || w.executions[next.ExecutionID] != nil {
 		return Execution{}, ErrConflict
 	}
 	exec := &Execution{Request: next, State: Running}

@@ -1,0 +1,181 @@
+//go:build interop
+
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"slices"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+	pb "torveth/gen/platform/runtime/v1"
+)
+
+// Closed fixture: only the canonical demo envelope and a held variant for
+// cancellation. Synthetic time and usage match the recorded exchange.
+type triageServer struct {
+	pb.UnimplementedRuntimeWorkerServer
+	worker  *Worker
+	example *pb.ExecuteRequest
+}
+
+func (s *triageServer) Capabilities(context.Context, *pb.CapabilitiesRequest) (*pb.CapabilitiesResponse, error) {
+	return &pb.CapabilitiesResponse{Versions: []*pb.ProtocolVersion{{Major: 1}}, Languages: []string{"go"}, Features: []string{"structured-output", "cancellation", "event-replay"}}, nil
+}
+
+func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.Execution, error) {
+	if !proto.Equal(r.ProtocolVersion, s.example.ProtocolVersion) {
+		return nil, status.Error(codes.FailedPrecondition, "expected fixture protocol 1.0")
+	}
+	caps, _ := s.Capabilities(ctx, nil)
+	for _, feature := range r.RequiredFeatures {
+		if !slices.Contains(caps.Features, feature) {
+			return nil, status.Error(codes.FailedPrecondition, "unsupported feature")
+		}
+	}
+	// Pin target, policy, component, limits and all other fixed fields.
+	want := proto.Clone(s.example).(*pb.ExecuteRequest)
+	want.RequiredFeatures = r.RequiredFeatures
+	want.Execution.ExecutionId = r.Execution.GetExecutionId()
+	want.AttemptId, want.Traceparent, want.IdempotencyKey = r.AttemptId, r.Traceparent, r.IdempotencyKey
+	want.Input, want.Config = r.Input, r.Config
+	input, err := canonicalJSON(r.Input.GetJson())
+	config, configErr := canonicalJSON(r.Config.GetJson())
+	held := string(config) == `{"hold":true}`
+	if !proto.Equal(want, r) || r.AttemptId == "" || err != nil || configErr != nil || (!held && string(config) != "{}") {
+		return nil, status.Error(codes.InvalidArgument, "invalid demo request")
+	}
+	var in struct {
+		Actual, Expected int
+		Verdict          string
+	}
+	if json.Unmarshal(input, &in) != nil || in.Expected != 200 || in.Actual < 400 || in.Actual > 599 || in.Verdict != "FAIL" {
+		return nil, status.Error(codes.InvalidArgument, "expected failed HTTP check")
+	}
+	ref := r.Execution
+	e, err := s.worker.Execute(Request{
+		WorkspaceID: ref.WorkspaceId, ExecutionID: ref.ExecutionId,
+		IdempotencyKey: r.IdempotencyKey, Component: r.ComponentRef.Id,
+		Input: input, Config: config,
+	})
+	if errors.Is(err, ErrConflict) || (err == nil && e.Request.ExecutionID != ref.ExecutionId) {
+		return nil, status.Error(codes.AlreadyExists, "execution conflict")
+	}
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid admission")
+	}
+	if !held && e.State == Running {
+		out, _ := json.Marshal(map[string]string{"summary": fmt.Sprintf("Expected HTTP %d, received %d.", in.Expected, in.Actual)})
+		e, err = s.worker.Complete(ref.WorkspaceId, ref.ExecutionId, out)
+	}
+	return wireExecution(e, err)
+}
+
+func fixtureTime(offset uint64) *timestamppb.Timestamp {
+	return &timestamppb.Timestamp{Seconds: 1893455900 + int64(offset)}
+}
+
+func wireExecution(e Execution, err error) (*pb.Execution, error) {
+	if err != nil {
+		return nil, status.Error(codes.NotFound, "execution not found")
+	}
+	out := &pb.Execution{Execution: &pb.ExecutionRef{WorkspaceId: e.Request.WorkspaceID, ExecutionId: e.Request.ExecutionID}, LastSequence: e.LastEvent, StartedAt: fixtureTime(0)}
+	switch e.State {
+	case Running:
+		out.State = pb.State_STATE_RUNNING
+	case Cancelled:
+		out.State = pb.State_STATE_CANCELLED
+		out.EndedAt = fixtureTime(e.LastEvent)
+	case Succeeded:
+		out.State = pb.State_STATE_SUCCEEDED
+		out.EndedAt = fixtureTime(e.LastEvent)
+		out.Usage = map[string]uint64{"model_calls": 1}
+		out.Outcome = &pb.Execution_Output{Output: &pb.Value{Content: &pb.Value_Json{Json: e.Output}}}
+	default:
+		return nil, status.Error(codes.Internal, "unexpected fixture state")
+	}
+	return out, nil
+}
+
+func (s *triageServer) GetExecution(_ context.Context, r *pb.ExecutionRef) (*pb.Execution, error) {
+	return wireExecution(s.worker.Get(r.WorkspaceId, r.ExecutionId))
+}
+
+func (s *triageServer) Cancel(_ context.Context, r *pb.ExecutionRef) (*pb.Execution, error) {
+	return wireExecution(s.worker.Cancel(r.WorkspaceId, r.ExecutionId))
+}
+
+func (s *triageServer) StreamEvents(r *pb.StreamRequest, stream grpc.ServerStreamingServer[pb.StreamItem]) error {
+	ref := r.Execution
+	after := r.AfterSequence
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		snapshot, err := s.worker.Get(ref.GetWorkspaceId(), ref.GetExecutionId())
+		if err != nil {
+			return status.Error(codes.NotFound, "execution not found")
+		}
+		events, err := s.worker.EventsAfter(ref.WorkspaceId, ref.ExecutionId, after)
+		if err != nil {
+			return status.Error(codes.NotFound, "execution not found")
+		}
+		for _, event := range events {
+			wire := &pb.Event{
+				Execution: ref, EventId: fmt.Sprintf("%s:%d", event.ExecutionID, event.Sequence),
+				Sequence: event.Sequence, Type: event.Type,
+				OccurredAt: fixtureTime(event.Sequence), PayloadSchemaVersion: "1",
+			}
+			if err := stream.Send(&pb.StreamItem{Item: &pb.StreamItem_Event{Event: wire}}); err != nil {
+				return err
+			}
+			after = event.Sequence
+		}
+		if snapshot.State != Running {
+			return nil
+		}
+		select {
+		case <-stream.Context().Done():
+			return stream.Context().Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestPythonClient(t *testing.T) {
+	raw, err := os.ReadFile("../../contracts/testdata/execute.textproto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	example := new(pb.ExecuteRequest)
+	if err := prototext.Unmarshal(raw, example); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer(grpc.MaxRecvMsgSize(int(example.Limits.MaxOutputBytes)))
+	pb.RegisterRuntimeWorkerServer(server, &triageServer{worker: New(), example: example})
+	defer server.Stop()
+	go server.Serve(listener)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "-IB", "../../contracts/interop.py", listener.Addr().String())
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Python client: %v\n%s", err, bytes.TrimSpace(output))
+	}
+}
