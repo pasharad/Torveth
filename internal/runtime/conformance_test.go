@@ -30,19 +30,24 @@ func readDemo(t *testing.T, name string, msg proto.Message) {
 	require.NoError(t, prototext.Unmarshal(data, msg))
 }
 
-func pythonWorker(t *testing.T, ctx context.Context) string {
-	cmd := exec.CommandContext(ctx, "python3", "-IB", "../../contracts/interop_worker.py")
+func pythonWorker(t *testing.T, ctx context.Context, options ...string) (string, *exec.Cmd) {
+	cmd := exec.CommandContext(ctx, "python3", append([]string{"-IB", "../../contracts/interop_worker.py"}, options...)...)
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
 	scanner := bufio.NewScanner(stdout)
 	require.True(t, scanner.Scan(), "Python worker exited before reporting its port")
 	port, err := strconv.ParseUint(scanner.Text(), 10, 16)
 	require.NoError(t, err)
 	require.NotZero(t, port)
-	return net.JoinHostPort("127.0.0.1", scanner.Text())
+	return net.JoinHostPort("127.0.0.1", scanner.Text()), cmd
 }
 
 func TestWorkerConformance(t *testing.T) {
@@ -54,7 +59,7 @@ func TestWorkerConformance(t *testing.T) {
 			readDemo(t, "execute", req)
 			var address string
 			if language == "python" {
-				address = pythonWorker(t, ctx)
+				address, _ = pythonWorker(t, ctx)
 			} else {
 				address = goWorker(t, proto.Clone(req).(*pb.ExecuteRequest))
 			}

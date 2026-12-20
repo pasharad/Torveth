@@ -50,7 +50,15 @@ go test -tags interop ./internal/runtime -count=1
 
 The Go client runs the same conformance suite against Go and Python gRPC workers on `127.0.0.1`. A Python client also calls the Go worker. Both directions use the shared textproto examples to check capability negotiation, structured triage output, retries and conflicts, event replay, disconnect and cancellation. Timestamps and usage are synthetic. `{"hold":true}` keeps a request running for cancellation tests.
 
-Both test workers keep state in memory without authentication. They implement Capabilities, Execute, GetExecution, StreamEvents and Cancel. Worker restart recovery and gRPC resume remain open. Regenerate the checked-in bindings with `sh contracts/generate.sh` in the same environment. Regular Go tests need neither Python nor a system `protoc`.
+Both test workers are unauthenticated and default to in-memory state. They implement Capabilities, Execute, GetExecution, StreamEvents and Cancel. Regenerate the checked-in bindings with `sh contracts/generate.sh` in the same environment. Regular Go tests need neither Python nor a system `protoc`.
+
+### Lost acknowledgements and recovery
+
+Run `go test -tags interop ./internal/runtime -run TestLostAcknowledgement -count=1 -v` in the same environment. The Go client starts the Python worker with `--database` pointing to a temporary SQLite file. The worker commits each state change and its events together, then exits at a selected commit before replying. The test restarts it on the same file, queries the original execution before retrying, and checks replay from every event cursor.
+
+- Completed and cancelled executions retain their outcomes. A retry with changed input conflicts.
+- A held request has no effect to reconcile and remains cancellable. Other interrupted requests become `OUTCOME_UNKNOWN` and cannot be retried automatically.
+- This fixture assumes a single worker with exclusive access to a trusted local database. The Go worker remains in memory. Multi-worker ownership, external effect reconciliation and gRPC resume remain open.
 
 ## Contract scope
 
