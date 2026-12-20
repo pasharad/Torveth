@@ -50,28 +50,43 @@ go test -tags interop ./internal/runtime -count=1
 
 The Go client runs the same conformance suite against Go and Python gRPC workers on `127.0.0.1`. A Python client also calls the Go worker. Both directions use the shared textproto examples to check capability negotiation, structured triage output, retries and conflicts, event replay, disconnect and cancellation. Timestamps and usage are synthetic. `{"hold":true}` keeps a request running for cancellation tests.
 
-Both test workers are unauthenticated and default to in-memory state. They implement Capabilities, Execute, GetExecution, StreamEvents and Cancel. Regenerate the checked-in bindings with `sh contracts/generate.sh` in the same environment. Regular Go tests need neither Python nor a system `protoc`.
+Both test workers are unauthenticated and default to in-memory state. They implement Capabilities, GetManifest, Execute, GetExecution, StreamEvents and Cancel. Regenerate the checked-in bindings with `sh contracts/generate.sh` in the same environment. Regular Go tests need neither Python nor a system `protoc`.
 
 ### Offline framework adapters
 
 The Go worker runs a compiled Eino chat model chain. The Python worker runs a compiled LangGraph state graph with a LangChain fake chat model and tracing disabled. Both return the same structured summary for validated HTTP evidence. Neither requires model credentials. The test suite checks both adapters against the same success, failure, cancellation and replay cases. Refresh `contracts/requirements-interop.txt` in existing virtual environments before running the tests.
 
-To try Eino separately, run `go run ./cmd/eino-fixture` and pass the printed loopback address to `python3 -IB contracts/interop.py HOST:PORT` in the activated environment. The Go worker is in-memory only. The Temporal v2 queue continues to target Python explicitly.
+To try Eino separately, run `go run ./cmd/eino-fixture` and pass the printed loopback address to `python3 -IB contracts/interop.py HOST:PORT` in the activated environment. The Go worker is in-memory only.
 
-### Run the Temporal DAG with Python triage
+### Select a Temporal triage runtime
+
+Use the same selector on `runtime-worker` and `runtime-run`. Each selector has its own queue. Omitting both selectors preserves the original v2 Python queue. A queue without a matching Temporal worker waits for one; there is no automatic fallback.
+
+Explicit runs record `Route.Framework` and `Route.Digest` in the workflow input, approval scope and report. Before dispatch the gateway verifies the worker language, protocol, required features and exact [registered manifest](contracts/manifests). The SHA-256 digest covers the descriptor file bytes only. It does not authenticate a worker or verify executable code.
+
+For Eino, start `temporal server start-dev` and `go run ./cmd/eino-fixture` separately. Replace `PORT` with the numeric port it prints, then run these in separate terminals:
+
+```sh
+go run ./cmd/torveth fixture runtime-worker PORT eino
+go run ./cmd/torveth fixture runtime-run demo-go unavailable examples/api-qa.json eino
+```
+
+Use the status, approval and result commands below with `demo-go` as the ID.
+
+### Run the Temporal DAG with LangGraph
 
 With the Python environment active and `temporal server start-dev` running, start these two processes in separate terminals from the repository root:
 
 ```sh
 python3 -IB contracts/interop_worker.py --port 50051 --database bin/triage.sqlite
-go run ./cmd/torveth fixture runtime-worker 50051
+go run ./cmd/torveth fixture runtime-worker 50051 langgraph
 ```
 
 In a third terminal:
 
 ```sh
 go build -o torveth ./cmd/torveth
-./torveth fixture runtime-run demo-python unavailable examples/api-qa.json
+./torveth fixture runtime-run demo-python unavailable examples/api-qa.json langgraph
 ./torveth fixture status demo-python
 # Review the test and substitute Nodes.review.Approval.ID below.
 ./torveth fixture approve demo-python APPROVAL_ID

@@ -22,7 +22,15 @@ import (
 
 const TriageActivity = "fixture.python.triage.v1"
 
+func (r *Route) activityName() string {
+	if r == nil {
+		return TriageActivity
+	}
+	return "fixture." + r.Framework + ".triage.v1"
+}
+
 type TriageInput struct {
+	Route *Route `json:",omitempty"`
 	Node  string
 	Check TriageCheck
 }
@@ -33,13 +41,36 @@ type TriageCheck struct {
 	Verdict  string `json:"verdict"`
 }
 
-type Gateway struct{ Client pb.RuntimeWorkerClient }
+type Route struct {
+	Framework string
+	Digest    string
+}
+
+func ResolveRoute(framework string) (*Route, error) {
+	a, err := contracts.Resolve(framework)
+	if err != nil {
+		return nil, err
+	}
+	return &Route{Framework: framework, Digest: a.Manifest.Component.Digest}, nil
+}
+
+func (r *Route) Queue() string {
+	if r == nil {
+		return RuntimeQueue
+	}
+	return RuntimeQueue + "-" + r.Framework
+}
+
+type Gateway struct {
+	Client pb.RuntimeWorkerClient
+	Route  *Route
+}
 
 // RegisterRuntime pins the destination to loopback outside the graph.
-func RegisterRuntime(w worker.Worker, port string) (*grpc.ClientConn, error) {
+func RegisterRuntime(w worker.Worker, port string, route *Route) (*grpc.ClientConn, error) {
 	n, err := strconv.ParseUint(port, 10, 16)
 	if err != nil || n == 0 {
-		return nil, fmt.Errorf("expected a local Python worker port")
+		return nil, fmt.Errorf("expected a local runtime port")
 	}
 	conn, err := grpc.NewClient(fmt.Sprintf("passthrough:///127.0.0.1:%d", n),
 		grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(),
@@ -47,10 +78,10 @@ func RegisterRuntime(w worker.Worker, port string) (*grpc.ClientConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	gateway := Gateway{Client: pb.NewRuntimeWorkerClient(conn)}
+	gateway := Gateway{Client: pb.NewRuntimeWorkerClient(conn), Route: route}
 	w.RegisterWorkflow(RunDAGV2)
 	w.RegisterActivity(CheckV1)
-	w.RegisterActivityWithOptions(gateway.Triage, activity.RegisterOptions{Name: TriageActivity})
+	w.RegisterActivityWithOptions(gateway.Triage, activity.RegisterOptions{Name: route.activityName()})
 	return conn, nil
 }
 
@@ -79,13 +110,8 @@ func (g Gateway) Triage(ctx context.Context, in TriageInput) (string, error) {
 		return "", err
 	}
 	req.Input.Content = &pb.Value_Json{Json: data}
-	caps, err := g.Client.Capabilities(ctx, &pb.CapabilitiesRequest{})
-	if err != nil {
-		return "", dispatchError(err)
-	}
-	if !slices.Contains(caps.Languages, "python") || !slices.Contains(caps.Features, "structured-output") ||
-		!slices.ContainsFunc(caps.Versions, func(v *pb.ProtocolVersion) bool { return proto.Equal(v, req.ProtocolVersion) }) {
-		return "", temporal.NewNonRetryableApplicationError("incompatible Python runtime", "UnsupportedCapability", nil)
+	if err := g.negotiate(ctx, in.Route, req); err != nil {
+		return "", err
 	}
 	// Reconcile a lost acknowledgement before attempting another dispatch.
 	var result *pb.Execution
@@ -118,4 +144,47 @@ func (g Gateway) Triage(ctx context.Context, in TriageInput) (string, error) {
 		return "", temporal.NewNonRetryableApplicationError("invalid fixture summary", "InvalidOutput", nil)
 	}
 	return output.Summary, nil
+}
+
+func (g Gateway) negotiate(ctx context.Context, route *Route, req *pb.ExecuteRequest) error {
+	invalid := func() error {
+		return temporal.NewNonRetryableApplicationError("incompatible runtime or manifest", "UnsupportedCapability", nil)
+	}
+	if (route == nil) != (g.Route == nil) || route != nil && *route != *g.Route {
+		return invalid()
+	}
+	language := "python" // Preserve the original v2 queue and component reference.
+	var expected *pb.Manifest
+	if route != nil {
+		agent, err := contracts.Resolve(route.Framework)
+		if err != nil || agent.Manifest.Component.Digest != route.Digest {
+			return invalid()
+		}
+		expected = agent.Manifest
+		language = agent.Language
+		req.ComponentRef = expected.Component
+		req.RequiredFeatures = agent.Required
+	}
+	caps, err := g.Client.Capabilities(ctx, &pb.CapabilitiesRequest{})
+	if err != nil {
+		return dispatchError(err)
+	}
+	if !slices.Contains(caps.Languages, language) || !slices.ContainsFunc(caps.Versions, func(v *pb.ProtocolVersion) bool { return proto.Equal(v, req.ProtocolVersion) }) {
+		return invalid()
+	}
+	for _, feature := range req.RequiredFeatures {
+		if !slices.Contains(caps.Features, feature) {
+			return invalid()
+		}
+	}
+	if expected != nil {
+		remote, err := g.Client.GetManifest(ctx, req.ComponentRef)
+		if err != nil {
+			return dispatchError(err)
+		}
+		if !proto.Equal(remote, expected) {
+			return invalid()
+		}
+	}
+	return nil
 }

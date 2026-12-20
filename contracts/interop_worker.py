@@ -158,6 +158,23 @@ class Journal:
 class Triage(rpc.RuntimeWorkerServicer):
     def __init__(self, example, journal, crash_at):
         self.example = example
+        descriptor = (ROOT / "manifests/langgraph.json").read_bytes()
+        metadata = parse(descriptor)
+        if (
+            metadata["schema"] != "torveth.agent/v1"
+            or metadata["framework"] != "langgraph"
+            or metadata["language"] != "python"
+            or metadata["id"] != example.component_ref.id
+            or metadata["version"] != example.component_ref.version
+            or metadata["required_features"] != ["structured-output", "langgraph"]
+        ):
+            raise ValueError("invalid LangGraph fixture manifest")
+        self.manifest = pb.Manifest(
+            component=example.component_ref, descriptor_json=descriptor
+        )
+        self.manifest.component.digest = (
+            "sha256:" + hashlib.sha256(descriptor).hexdigest()
+        )
         self.journal = journal
         self.crash_at = crash_at
         self.by_id = {}
@@ -174,6 +191,11 @@ class Triage(rpc.RuntimeWorkerServicer):
         if self.crash_at == phase:
             os._exit(75)  # Test-only lost acknowledgement, before the RPC returns.
 
+    async def GetManifest(self, request, context):
+        if request != self.manifest.component:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "unknown component")
+        return self.manifest
+
     async def Capabilities(self, request, context):
         return pb.CapabilitiesResponse(
             versions=[self.example.protocol_version],
@@ -185,6 +207,8 @@ class Triage(rpc.RuntimeWorkerServicer):
         # All authority, component and budget fields stay pinned to the demo.
         expected = pb.ExecuteRequest()
         expected.CopyFrom(self.example)
+        if request.component_ref == self.manifest.component:
+            expected.component_ref.CopyFrom(self.manifest.component)
         expected.execution.execution_id = request.execution.execution_id
         expected.run_id = request.run_id
         expected.node_run_id = request.node_run_id

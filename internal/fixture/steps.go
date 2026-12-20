@@ -10,7 +10,7 @@ import (
 
 // advance never waits for an activity or decision. A later step may be ready
 // even if an earlier step at the same depth is still waiting.
-func (s *step) advance(ctx workflow.Context, scenario, runID, digest string, gates map[string]*Approval, remoteTriage bool) error {
+func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, gates map[string]*Approval, remoteTriage bool) error {
 	switch s.State {
 	case "PENDING":
 		for _, parent := range s.parents {
@@ -57,7 +57,7 @@ func (s *step) advance(ctx workflow.Context, scenario, runID, digest string, gat
 
 	switch s.node.Component {
 	case "spec@1.0.0":
-		s.test = plan(scenario)
+		s.test = plan(in.Scenario)
 	case "retrieve@1.0.0":
 		s.context = s.inputs["spec"].test.Target
 	case "filter@1.0.0":
@@ -70,6 +70,9 @@ func (s *step) advance(ctx workflow.Context, scenario, runID, digest string, gat
 	case "approval@1.0.0":
 		s.test = s.inputs["plan"].test
 		key := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%d", runID, digest, s.node.ID, s.test.Target, s.test.Method, s.test.Path, s.test.Expected)
+		if in.Route != nil {
+			key += "|" + in.Route.Framework + "|" + in.Route.Digest
+		}
 		s.Approval = &Approval{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Test: s.test}
 		gates[s.Approval.ID] = s.Approval
 		s.State = "WAITING_APPROVAL"
@@ -85,8 +88,9 @@ func (s *step) advance(ctx workflow.Context, scenario, runID, digest string, gat
 		source := s.inputs["result"]
 		if remoteTriage {
 			s.ExecutionID = runID + "/" + s.node.ID + "/1"
-			s.future = workflow.ExecuteActivity(ctx, TriageActivity, TriageInput{
-				Node: s.node.ID, Check: TriageCheck{Actual: source.Evidence.Actual, Expected: source.test.Expected, Verdict: source.Evidence.Verdict},
+			s.future = workflow.ExecuteActivity(ctx, in.Route.activityName(), TriageInput{
+				Route: in.Route,
+				Node:  s.node.ID, Check: TriageCheck{Actual: source.Evidence.Actual, Expected: source.test.Expected, Verdict: source.Evidence.Verdict},
 			})
 			s.State = "RUNNING"
 			return nil
