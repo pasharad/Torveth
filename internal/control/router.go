@@ -16,6 +16,7 @@ func (a *API) Handler() http.Handler {
 	a.workspaces(m)
 	a.members(m)
 	a.projects(m)
+	a.components(m)
 	m.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { send(w, uuid.NewString(), object{"healthy": true}, nil) })
 	m.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
