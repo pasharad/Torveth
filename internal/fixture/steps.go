@@ -1,0 +1,88 @@
+package fixture
+
+import (
+	"crypto/sha256"
+	"fmt"
+
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+)
+
+// advance never waits for an activity or decision. A later step may be ready
+// even if an earlier step at the same depth is still waiting.
+func (s *step) advance(ctx workflow.Context, scenario, runID, digest string, gates map[string]*Approval) error {
+	switch s.State {
+	case "PENDING":
+		for _, parent := range s.parents {
+			if parent.State == "SKIPPED" {
+				s.State = "SKIPPED"
+				return nil
+			}
+			if parent.State != "SUCCEEDED" {
+				return nil
+			}
+		}
+	case "RUNNING":
+		if !s.future.IsReady() {
+			return nil
+		}
+		var result Evidence
+		if err := s.future.Get(ctx, &result); err != nil {
+			return err
+		}
+		if result.BodyDigest == "" || (result.Verdict != "PASS" && result.Verdict != "FAIL") || (result.Actual == s.test.Expected) != (result.Verdict == "PASS") {
+			return temporal.NewNonRetryableApplicationError("invalid HTTP evidence", "InvalidOutput", nil)
+		}
+		s.Evidence = &result
+		s.State = "SUCCEEDED"
+		return nil
+	case "WAITING_APPROVAL":
+		switch s.Approval.Decision {
+		case "approve":
+			s.State = "SUCCEEDED"
+		case "reject":
+			s.State = "SKIPPED"
+		}
+		return nil
+	default:
+		return nil
+	}
+
+	switch s.node.Component {
+	case "spec@1.0.0":
+		s.test = plan(scenario)
+	case "retrieve@1.0.0":
+		s.context = s.inputs["spec"].test.Target
+	case "filter@1.0.0":
+		s.context = s.inputs["context"].context
+	case "planner@1.0.0":
+		s.test = s.inputs["spec"].test
+		if s.inputs["context"].context != s.test.Target {
+			return temporal.NewNonRetryableApplicationError("context target mismatch", "InvalidInput", nil)
+		}
+	case "approval@1.0.0":
+		s.test = s.inputs["plan"].test
+		key := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%d", runID, digest, s.node.ID, s.test.Target, s.test.Method, s.test.Path, s.test.Expected)
+		s.Approval = &Approval{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Test: s.test}
+		gates[s.Approval.ID] = s.Approval
+		s.State = "WAITING_APPROVAL"
+		return nil
+	case "generate@1.0.0":
+		s.test = s.inputs["plan"].test
+	case "http@1.0.0":
+		s.test = s.inputs["tests"].test
+		s.future = workflow.ExecuteActivity(ctx, CheckV1, s.test)
+		s.State = "RUNNING"
+		return nil
+	case "triage@1.0.0":
+		source := s.inputs["result"]
+		s.Summary = fmt.Sprintf("%s: %s %s expected HTTP %d, received %d", source.node.ID, source.test.Method, source.test.Path, source.test.Expected, source.Evidence.Actual)
+	case "report@1.0.0":
+		s.Evidence = s.inputs["result"].Evidence
+		s.Summary = s.inputs["analysis"].Summary
+	default:
+		return temporal.NewNonRetryableApplicationError("unknown fixture component", "InvalidGraph", nil)
+	}
+	s.State = "SUCCEEDED"
+	return nil
+}

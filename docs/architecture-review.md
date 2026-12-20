@@ -17,4 +17,6 @@ G0 is **partial**. The graph example and draft wire messages validate structural
 
 ## G1 proof of concept
 
-The [restart test](../internal/fixture/restart_test.go) replaces the worker while waiting for approval, disables sticky caching and checks that duplicate approval delivery schedules a single activity. A 503 reaches the report as a failed assertion. SDK tests cover rejection, success and exhausted infrastructure retries. This proves recovery at the gate, not exactly-once external effects. The next step is a versioned interpreter over resolved nodes and edges, backed by durable admission records for external operations.
+The [restart test](../internal/fixture/restart_test.go) replaces the worker while waiting for approval, disables sticky caching and checks that duplicate approval delivery schedules a single activity. It also replays a completed graph history. A 503 reaches the report as a failed assertion. SDK tests cover rejection, success and exhausted infrastructure retries.
+
+`RunDAGV1` records the graph and scenario as workflow input and uses a bounded, deterministic scan in topological order on each wake-up. The 128-node fixture cap bounds that scan and the number of outstanding activities. Preserve the v1 compiler, catalog and scheduling semantics for replay when adding new workflow versions. External operations still need durable admission and reconciliation before they can be retried safely.
