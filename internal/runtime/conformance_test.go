@@ -33,6 +33,10 @@ func readDemo(t *testing.T, name string, msg proto.Message) {
 
 func pythonWorker(t *testing.T, ctx context.Context, options ...string) (string, *exec.Cmd) {
 	cmd := exec.CommandContext(ctx, "python3", append([]string{"-IB", "../../contracts/interop_worker.py"}, options...)...)
+	return startProcess(t, cmd)
+}
+
+func startProcess(t *testing.T, cmd *exec.Cmd) (string, *exec.Cmd) {
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
 	require.NoError(t, err)
@@ -44,7 +48,7 @@ func pythonWorker(t *testing.T, ctx context.Context, options ...string) (string,
 		}
 	})
 	scanner := bufio.NewScanner(stdout)
-	require.True(t, scanner.Scan(), "Python worker exited before reporting its port")
+	require.True(t, scanner.Scan(), "worker exited before reporting its port")
 	port, err := strconv.ParseUint(scanner.Text(), 10, 16)
 	require.NoError(t, err)
 	require.NotZero(t, port)
