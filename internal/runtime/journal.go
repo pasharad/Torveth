@@ -42,7 +42,7 @@ func OpenWorker(path string) (*Worker, error) {
 					return errors.New("invalid event journal")
 				}
 			}
-			w.keys[req.WorkspaceID+"/"+req.IdempotencyKey] = id
+			w.keys[[2]string{req.WorkspaceID, req.IdempotencyKey}] = id
 			w.executions[id] = &r.Execution
 			w.events[id] = r.Events
 			w.resumed[id] = r.Resumed

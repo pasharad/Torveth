@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,12 +102,25 @@ func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.E
 		!(in.Actual == 200 && in.Verdict == "PASS" || in.Actual >= 400 && in.Actual <= 599 && in.Verdict == "FAIL") {
 		return nil, status.Error(codes.InvalidArgument, "expected consistent HTTP check")
 	}
+	// Match Python's sorted JSON and deterministic protobuf for this closed domain.
+	semantic := proto.Clone(r).(*pb.ExecuteRequest)
+	semantic.AttemptId, semantic.Traceparent, semantic.RequiredFeatures = "", "", nil
+	semantic.Input.Content = &pb.Value_Json{Json: []byte(fmt.Sprintf(`{"actual": %d, "expected": %d, "verdict": %q}`, in.Actual, in.Expected, in.Verdict))}
+	if held {
+		config = []byte(`{"hold": true}`)
+	}
+	semantic.Config.Content = &pb.Value_Json{Json: config}
+	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(semantic)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid semantic request")
+	}
 	// Serialize short offline invocations so concurrent retries see the first result.
 	s.dispatch.Lock()
 	defer s.dispatch.Unlock()
 	ref := r.Execution
 	e, err := s.worker.Execute(Request{
-		WorkspaceID: ref.WorkspaceId, ExecutionID: ref.ExecutionId,
+		WireFingerprint: fmt.Sprintf("%x", sha256.Sum256(raw)),
+		WorkspaceID:     ref.WorkspaceId, ExecutionID: ref.ExecutionId,
 		IdempotencyKey: r.IdempotencyKey, Component: r.ComponentRef.Id,
 		RunID: r.RunId, NodeRunID: r.NodeRunId, Digest: r.ComponentRef.Digest,
 		Input: input, Config: config,

@@ -28,6 +28,7 @@ const (
 )
 
 type Request struct {
+	WireFingerprint          string `json:",omitempty"`
 	WorkspaceID              string
 	ExecutionID              string
 	IdempotencyKey           string
@@ -64,7 +65,7 @@ type Worker struct {
 	committed  func(string)
 	mu         sync.Mutex
 	executions map[string]*Execution
-	keys       map[string]string
+	keys       map[[2]string]string
 	events     map[string][]Event
 	resumed    map[string]bool
 }
@@ -72,7 +73,7 @@ type Worker struct {
 func New() *Worker {
 	return &Worker{
 		executions: make(map[string]*Execution),
-		keys:       make(map[string]string),
+		keys:       make(map[[2]string]string),
 		events:     make(map[string][]Event),
 		resumed:    make(map[string]bool),
 	}
@@ -87,7 +88,7 @@ func (w *Worker) Execute(req Request) (Execution, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if priorID, ok := w.keys[req.WorkspaceID+"/"+req.IdempotencyKey]; ok {
+	if priorID, ok := w.keys[[2]string{req.WorkspaceID, req.IdempotencyKey}]; ok {
 		if prior := w.executions[priorID]; prior != nil {
 			if w.fingerprintLocked(prior.Request) != fingerprint {
 				return Execution{}, ErrConflict
@@ -109,7 +110,7 @@ func (w *Worker) Execute(req Request) (Execution, error) {
 	}
 	exec := &Execution{Request: req, State: state, Checkpoint: checkpoint}
 	w.executions[req.ExecutionID] = exec
-	w.keys[req.WorkspaceID+"/"+req.IdempotencyKey] = req.ExecutionID
+	w.keys[[2]string{req.WorkspaceID, req.IdempotencyKey}] = req.ExecutionID
 	w.appendLocked(req.ExecutionID, "STARTED", nil)
 	if state == Suspended {
 		w.appendLocked(req.ExecutionID, "SUSPENDED", map[string]string{"checkpoint": checkpoint})
@@ -222,12 +223,12 @@ func (w *Worker) Resume(workspace, priorID, approval string, next Request) (Exec
 	if _, err := fingerprint(next); err != nil {
 		return Execution{}, err
 	}
-	if _, exists := w.keys[workspace+"/"+next.IdempotencyKey]; exists || w.executions[next.ExecutionID] != nil {
+	if _, exists := w.keys[[2]string{workspace, next.IdempotencyKey}]; exists || w.executions[next.ExecutionID] != nil {
 		return Execution{}, ErrConflict
 	}
 	exec := &Execution{Request: next, State: Running}
 	w.executions[next.ExecutionID] = exec
-	w.keys[workspace+"/"+next.IdempotencyKey] = next.ExecutionID
+	w.keys[[2]string{workspace, next.IdempotencyKey}] = next.ExecutionID
 	w.resumed[priorID] = true
 	w.appendLocked(next.ExecutionID, "RESUMED", map[string]string{"prior_execution_id": priorID, "approval_ref": approval})
 	w.commitLocked("resume", priorID, next.ExecutionID)
@@ -256,6 +257,9 @@ func (w *Worker) fingerprintLocked(req Request) string {
 }
 
 func fingerprint(req Request) (string, error) {
+	if req.WireFingerprint != "" {
+		return req.WireFingerprint, nil
+	}
 	input, err := canonicalJSON(req.Input)
 	if err != nil {
 		return "", fmt.Errorf("input: %w", err)
