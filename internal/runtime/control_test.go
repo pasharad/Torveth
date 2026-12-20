@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 	"torveth/examples"
 	pb "torveth/gen/platform/runtime/v1"
 	"torveth/internal/control"
@@ -57,7 +58,7 @@ func TestControlPlane(t *testing.T) {
 	w := worker.New(api.Temporal, fixture.ControlQueue, worker.Options{})
 	d.Register(w)
 	require.NoError(t, w.Start())
-	defer w.Stop()
+	defer func() { w.Stop() }()
 	httpServer := httptest.NewServer(api.Handler())
 	defer httpServer.Close()
 	_, owner, err := store.Provision(ctx, uuid.NewString())
@@ -157,6 +158,10 @@ func TestControlPlane(t *testing.T) {
 		require.Equal(t, original, current["temporal_run"])
 		require.Equal(t, "WAITING_APPROVAL", current["state"])
 		gate := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)["ID"].(string)
+		w.Stop()
+		w = worker.New(api.Temporal, fixture.ControlQueue, worker.Options{})
+		d.Register(w)
+		require.NoError(t, w.Start())
 		check(owner, "PUT", draft, fmt.Sprintf(`{"revision":%d,`, index+1)+draftBody[1:], "", 200)
 		decision := `{"id":"` + gate + `","action":"approve"}`
 		check(viewer, "POST", run+"/decisions", decision, "", 403)
@@ -173,6 +178,9 @@ func TestControlPlane(t *testing.T) {
 			}, 10*time.Second, 100*time.Millisecond)
 		}
 		wait(id, "COMPLETED")
+		replayer := worker.NewWorkflowReplayer()
+		replayer.RegisterWorkflow(fixture.RunDAGV3)
+		require.NoError(t, replayer.ReplayWorkflowExecution(ctx, api.Temporal.WorkflowService(), nil, "default", workflow.Execution{ID: id, RunID: original.(string)}))
 		current = check(owner, "GET", run, "", "", 200)
 		require.Equal(t, version, current["version"])
 		require.Contains(t, fmt.Sprint(current["report"]), "received 503")
