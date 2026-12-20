@@ -1,0 +1,140 @@
+syntax = "proto3";
+
+package platform.runtime.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "torveth/gen/platform/runtime/v1;runtimev1";
+
+// Draft contract. Admission acknowledges durable intent, not completion.
+service RuntimeWorker {
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse);
+  rpc GetManifest(ComponentRef) returns (Manifest);
+  rpc ValidateConfig(ConfigRequest) returns (ConfigValidation);
+  rpc Execute(ExecuteRequest) returns (Execution);
+  rpc GetExecution(ExecutionRef) returns (Execution);
+  rpc StreamEvents(StreamRequest) returns (stream StreamItem);
+  rpc Cancel(ExecutionRef) returns (Execution);
+  rpc Resume(ResumeRequest) returns (Execution);
+}
+
+message HealthRequest {}
+message HealthResponse { bool ready = 1; }
+message ProtocolVersion { uint32 major = 1; uint32 minor = 2; }
+message CapabilitiesRequest {}
+message CapabilitiesResponse {
+  repeated ProtocolVersion versions = 1;
+  repeated string features = 2;
+  repeated string languages = 3;
+  repeated string component_kinds = 4;
+  uint64 max_inline_bytes = 5;
+}
+message ComponentRef { string id = 1; string version = 2; string digest = 3; }
+message Manifest { ComponentRef component = 1; bytes descriptor_json = 2; }
+message ConfigRequest { ComponentRef component = 1; Value config = 2; }
+message FieldError { string path = 1; string message = 2; }
+message ConfigValidation { repeated FieldError errors = 1; }
+
+message ArtifactRef {
+  string artifact_id = 1;
+  string digest = 2;
+  string media_type = 3;
+  uint64 size_bytes = 4;
+  string location_ref = 5;
+}
+message Value {
+  oneof content {
+    bytes json = 1;
+    ArtifactRef artifact = 2;
+  }
+}
+message Limits {
+  google.protobuf.Timestamp deadline = 1;
+  uint32 max_calls = 2;
+  uint64 max_output_bytes = 3;
+  uint64 max_memory_bytes = 4;
+}
+message ExecutionRef { string workspace_id = 1; string execution_id = 2; }
+message ExecuteRequest {
+  ProtocolVersion protocol_version = 1;
+  ExecutionRef execution = 2;
+  string project_id = 3;
+  string run_id = 4;
+  string node_run_id = 5;
+  string attempt_id = 6;
+  string idempotency_key = 7;
+  ComponentRef component_ref = 8;
+  Value input = 9;
+  Value config = 10;
+  string model_profile_ref = 11;
+  string target_ref = 12;
+  string policy_context_ref = 13;
+  repeated string credential_refs = 14;
+  Limits limits = 15;
+  string traceparent = 16;
+  repeated string required_features = 17;
+}
+message CheckpointRef {
+  ArtifactRef artifact = 1;
+  string runtime_family = 2;
+  string runtime_build = 3;
+  string framework_version = 4;
+  string format = 5;
+  string component_digest = 6;
+  string input_fingerprint = 7;
+}
+message ResumeRequest {
+  ExecuteRequest next_segment = 1;
+  string prior_execution_id = 2;
+  CheckpointRef checkpoint = 3;
+  string approval_ref = 4;
+  Value decision = 5;
+}
+enum State {
+  STATE_UNSPECIFIED = 0;
+  STATE_ACCEPTED = 1;
+  STATE_RUNNING = 2;
+  STATE_CANCEL_REQUESTED = 3;
+  STATE_SUCCEEDED = 4;
+  STATE_SUSPENDED = 5;
+  STATE_FAILED = 6;
+  STATE_CANCELLED = 7;
+  STATE_OUTCOME_UNKNOWN = 8;
+}
+message Failure {
+  string code = 1;
+  string sanitized_message = 2;
+  bool retryable = 3;
+  string correlation_ref = 4;
+}
+message Execution {
+  ExecutionRef execution = 1;
+  State state = 2;
+  uint64 last_sequence = 3;
+  oneof outcome {
+    Value output = 4;
+    Failure error = 5;
+    CheckpointRef checkpoint = 6;
+  }
+  repeated ArtifactRef artifacts = 7;
+  google.protobuf.Timestamp started_at = 8;
+  google.protobuf.Timestamp ended_at = 9;
+  map<string, uint64> usage = 10;
+}
+message StreamRequest { ExecutionRef execution = 1; uint64 after_sequence = 2; }
+message StreamItem {
+  oneof item {
+    Event event = 1;
+    uint64 gap_min_available_sequence = 2;
+  }
+}
+message Event {
+  ExecutionRef execution = 1;
+  string event_id = 2;
+  uint64 sequence = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+  string type = 5;
+  string payload_schema_version = 6;
+  Value payload = 7;
+}

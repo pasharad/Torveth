@@ -1,0 +1,7 @@
+execution { workspace_id: "demo" execution_id: "segment-1" }
+state: STATE_SUCCEEDED
+last_sequence: 2
+output { json: '{"summary":"Expected HTTP 200, received 503."}' }
+started_at { seconds: 1893455900 }
+ended_at { seconds: 1893455902 }
+usage { key: "model_calls" value: 1 }
