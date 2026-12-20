@@ -19,6 +19,7 @@ func (a *API) Handler() http.Handler {
 	a.components(m)
 	m.HandleFunc("PUT "+root+"/components/{component}/trust", a.wrap("owner", changeTrust))
 	a.drafts(m)
+	a.runs(m)
 	m.HandleFunc("POST "+workflows+"/validate", a.wrap("editor", validate))
 	m.HandleFunc("POST "+workflows+"/{draft}/publish", a.wrap("editor", publish))
 	m.HandleFunc("GET "+project+"/versions", a.wrap("viewer", versions))
