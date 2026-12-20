@@ -14,10 +14,12 @@ from google.protobuf import text_format
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent / "gen/python"))
+sys.path.insert(0, str(ROOT))
+import langgraph_triage
 import runtime_pb2 as pb
 import runtime_pb2_grpc as rpc
 
-FEATURES = ("structured-output", "cancellation", "event-replay")
+FEATURES = ("structured-output", "cancellation", "event-replay", "langgraph")
 START = 1893455900  # Synthetic clock shared with result.textproto.
 
 
@@ -236,7 +238,7 @@ class Triage(rpc.RuntimeWorkerServicer):
 
         # One event loop owns admission. No await between lookup and insertion.
         ref = request.execution
-        actual, held = data["actual"], bool(config)
+        held = bool(config)
         key = (ref.workspace_id, request.idempotency_key)
         identity = (ref.workspace_id, ref.execution_id)
         semantic = pb.ExecuteRequest()
@@ -258,12 +260,19 @@ class Triage(rpc.RuntimeWorkerServicer):
         self.commit(segment, "admission", (request.idempotency_key, held))
         self.by_key[key] = self.by_id[identity] = segment
         if not held:
-            summary = f"Expected HTTP 200, received {actual}."
-            segment.result.output.json = json.dumps(
-                {"summary": summary}, separators=(",", ":")
-            ).encode()
-            segment.result.usage["model_calls"] = 1
-            segment.finish(pb.STATE_SUCCEEDED, "COMPLETED")
+            try:
+                output = langgraph_triage.invoke(data)
+                encoded = json.dumps(output, separators=(",", ":")).encode()
+                if len(encoded) > request.limits.max_output_bytes:
+                    raise ValueError("output exceeds fixture budget")
+            except Exception:  # noqa: BLE001 - isolate all adapter failures at the RPC boundary
+                # Keep framework exceptions and raw inputs out of RPC responses.
+                segment.result.error.code = "INTERNAL"
+                segment.finish(pb.STATE_FAILED, "FAILED")
+            else:
+                segment.result.output.json = encoded
+                segment.result.usage["model_calls"] = 1
+                segment.finish(pb.STATE_SUCCEEDED, "COMPLETED")
             self.commit(segment, "completion")
         return segment.result
 

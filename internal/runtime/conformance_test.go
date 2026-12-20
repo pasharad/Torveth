@@ -50,6 +50,25 @@ func pythonWorker(t *testing.T, ctx context.Context, options ...string) (string,
 	return net.JoinHostPort("127.0.0.1", scanner.Text()), cmd
 }
 
+func goWorker(t *testing.T) string {
+	t.Helper()
+	server, err := NewTriageServer(t.Context())
+	require.NoError(t, err)
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(server.Stop)
+	go server.Serve(listener)
+	return listener.Addr().String()
+}
+
+func TestPythonClient(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "-IB", "../../contracts/interop.py", goWorker(t))
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+}
+
 func TestWorkerConformance(t *testing.T) {
 	for _, language := range []string{"go", "python"} {
 		t.Run(language, func(t *testing.T) {
@@ -61,7 +80,7 @@ func TestWorkerConformance(t *testing.T) {
 			if language == "python" {
 				address, _ = pythonWorker(t, ctx)
 			} else {
-				address = goWorker(t, proto.Clone(req).(*pb.ExecuteRequest))
+				address = goWorker(t)
 			}
 			conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 			require.NoError(t, err)
@@ -70,9 +89,21 @@ func TestWorkerConformance(t *testing.T) {
 			caps, err := client.Capabilities(ctx, &pb.CapabilitiesRequest{})
 			require.NoError(t, err)
 			require.Contains(t, caps.Languages, language)
+			framework := map[string]string{"go": "eino", "python": "langgraph"}[language]
+			require.Contains(t, caps.Features, framework)
 			require.Subset(t, caps.Features, []string{"cancellation", "structured-output", "event-replay"})
 			checkAdmission(t, ctx, client, proto.Clone(req).(*pb.ExecuteRequest))
 			checkCancellation(t, ctx, client, req)
+			req.Execution.ExecutionId = "healthy"
+			req.IdempotencyKey = "healthy"
+			req.RequiredFeatures = []string{framework}
+			req.Config.Content = &pb.Value_Json{Json: []byte(`{}`)}
+			req.Input.Content = &pb.Value_Json{Json: []byte(`{"actual":200,"expected":200,"verdict":"PASS"}`)}
+			result, err := client.Execute(ctx, req)
+			require.NoError(t, err)
+			require.Equal(t, pb.State_STATE_SUCCEEDED, result.State)
+			require.EqualValues(t, 1, result.Usage["model_calls"])
+			require.JSONEq(t, `{"summary":"Expected HTTP 200, received 200."}`, string(result.GetOutput().GetJson()))
 		})
 	}
 }
@@ -85,6 +116,9 @@ func checkAdmission(t *testing.T, ctx context.Context, c pb.RuntimeWorkerClient,
 		{func(r *pb.ExecuteRequest) { r.RequiredFeatures = []string{"unknown"} }, codes.FailedPrecondition},
 		{func(r *pb.ExecuteRequest) { r.ProtocolVersion.Major++ }, codes.FailedPrecondition},
 		{func(r *pb.ExecuteRequest) { r.TargetRef = "other" }, codes.InvalidArgument},
+		{func(r *pb.ExecuteRequest) {
+			r.Input.Content = &pb.Value_Json{Json: []byte(`{"actual":503,"expected":200,"verdict":"PASS"}`)}
+		}, codes.InvalidArgument},
 		{func(r *pb.ExecuteRequest) {
 			r.Input.Content = &pb.Value_Json{Json: []byte(`{"actual":503,"actual":503,"expected":200,"verdict":"FAIL"}`)}
 		}, codes.InvalidArgument},

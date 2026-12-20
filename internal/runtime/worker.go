@@ -157,6 +157,21 @@ func (w *Worker) Complete(workspace, executionID string, output json.RawMessage)
 	return clone(*exec), nil
 }
 
+// failModel records a terminal outcome so a duplicate cannot rerun the model.
+func (w *Worker) failModel(workspace, executionID string) (Execution, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	exec, err := w.lookupLocked(workspace, executionID)
+	if err != nil {
+		return Execution{}, err
+	}
+	if exec.State == Running {
+		exec.State = Failed
+		w.appendLocked(executionID, "FAILED", nil)
+	}
+	return clone(*exec), nil
+}
+
 func (w *Worker) Cancel(workspace, executionID string) (Execution, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
