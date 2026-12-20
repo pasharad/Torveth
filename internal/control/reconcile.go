@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
 	"log/slog"
 	"time"
 	"torveth/internal/fixture"
@@ -39,6 +40,18 @@ func (a *API) Reconcile(ctx context.Context, id string) error {
 			}
 			next = "RUNNING"
 		case "RUNNING", "WAITING_APPROVAL", "CANCELLING":
+			// A start acknowledgement may have been lost before the projection committed.
+			if state == "CANCELLING" && rid == "" {
+				_, lookupErr := a.Temporal.DescribeWorkflowExecution(ctx, id, "")
+				var absent *serviceerror.NotFound
+				if errors.As(lookupErr, &absent) {
+					next = "CANCELLED"
+					break
+				}
+				if lookupErr != nil {
+					return lookupErr
+				}
+			}
 			desc, err := a.Temporal.DescribeWorkflowExecution(ctx, id, rid)
 			if err != nil {
 				return err
