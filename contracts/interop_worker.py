@@ -1,7 +1,11 @@
 """Loopback triage worker for the Go interoperability suite."""
 
+import argparse
 import asyncio
+import hashlib
 import json
+import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -34,6 +38,7 @@ class Segment:
         self.result = pb.Execution(execution=ref, state=pb.STATE_RUNNING)
         self.result.started_at.seconds = START
         self.events = []
+        self.saved = 0
         self.done = asyncio.Event()
         self.emit("STARTED")
 
@@ -57,11 +62,115 @@ class Segment:
         self.done.set()
 
 
+class Journal:
+    """Single-owner fixture journal. Commit each state with its new events."""
+
+    def __init__(self, path):
+        self.db = sqlite3.connect(path, timeout=0)
+        self.db.executescript("""
+            PRAGMA locking_mode=EXCLUSIVE;
+            PRAGMA synchronous=FULL;
+            PRAGMA foreign_keys=ON;
+            BEGIN EXCLUSIVE;
+            CREATE TABLE IF NOT EXISTS segments (
+                workspace TEXT NOT NULL, id TEXT NOT NULL, key TEXT NOT NULL,
+                fingerprint BLOB NOT NULL, held INTEGER NOT NULL, result BLOB NOT NULL,
+                PRIMARY KEY(workspace, id), UNIQUE(workspace, key)
+            );
+            CREATE TABLE IF NOT EXISTS events (
+                workspace TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL,
+                item BLOB NOT NULL, PRIMARY KEY(workspace, id, seq),
+                FOREIGN KEY(workspace, id) REFERENCES segments(workspace, id)
+            );
+            COMMIT;
+        """)
+
+    def save(self, segment, *, admission=None):
+        result = segment.result
+        identity = (result.execution.workspace_id, result.execution.execution_id)
+        with self.db:
+            if admission is not None:
+                key, held = admission
+                self.db.execute(
+                    "INSERT INTO segments VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        *identity,
+                        key,
+                        segment.fingerprint,
+                        held,
+                        result.SerializeToString(),
+                    ),
+                )
+            else:
+                self.db.execute(
+                    "UPDATE segments SET result=? WHERE workspace=? AND id=?",
+                    (result.SerializeToString(), *identity),
+                )
+            self.db.executemany(
+                "INSERT INTO events VALUES (?, ?, ?, ?)",
+                [
+                    (*identity, item.event.sequence, item.SerializeToString())
+                    for item in segment.events[segment.saved :]
+                ],
+            )
+        segment.saved = len(segment.events)
+
+    def restore(self):
+        rows = self.db.execute(
+            "SELECT workspace, id, key, fingerprint, held, result FROM segments"
+        ).fetchall()
+        for workspace, identity, key, fingerprint, held, raw in rows:
+            ref = pb.ExecutionRef(workspace_id=workspace, execution_id=identity)
+            segment = Segment(ref, fingerprint)
+            segment.result = pb.Execution.FromString(raw)
+            segment.events = []
+            for seq, blob in self.db.execute(
+                "SELECT seq, item FROM events WHERE workspace=? AND id=? ORDER BY seq",
+                (workspace, identity),
+            ):
+                item = pb.StreamItem.FromString(blob)
+                if (
+                    seq != len(segment.events) + 1
+                    or item.event.sequence != seq
+                    or item.event.execution != ref
+                ):
+                    raise ValueError("invalid event history")
+                segment.events.append(item)
+            segment.saved = len(segment.events)
+            if (
+                segment.result.execution != ref
+                or not segment.saved
+                or segment.result.last_sequence != segment.saved
+            ):
+                raise ValueError("invalid execution history")
+            if segment.result.state != pb.STATE_RUNNING:
+                segment.done.set()
+            elif not held:
+                # There is no evidence that an interrupted effect is safe to repeat.
+                segment.result.error.code = "OUTCOME_UNKNOWN"
+                segment.finish(pb.STATE_OUTCOME_UNKNOWN, "OUTCOME_UNKNOWN")
+                self.save(segment)
+            yield (workspace, identity), (workspace, key), segment
+
+
 class Triage(rpc.RuntimeWorkerServicer):
-    def __init__(self, example):
+    def __init__(self, example, journal, crash_at):
         self.example = example
+        self.journal = journal
+        self.crash_at = crash_at
         self.by_id = {}
         self.by_key = {}
+        for identity, key, segment in journal.restore():
+            self.by_id[identity] = self.by_key[key] = segment
+
+    def commit(self, segment, phase, admission=None):
+        try:
+            self.journal.save(segment, admission=admission)
+        except sqlite3.Error:
+            # Never serve an in-memory transition that failed to commit.
+            os._exit(1)
+        if self.crash_at == phase:
+            os._exit(75)  # Test-only lost acknowledgement, before the RPC returns.
 
     async def Capabilities(self, request, context):
         return pb.CapabilitiesResponse(
@@ -75,6 +184,8 @@ class Triage(rpc.RuntimeWorkerServicer):
         expected = pb.ExecuteRequest()
         expected.CopyFrom(self.example)
         expected.execution.execution_id = request.execution.execution_id
+        expected.run_id = request.run_id
+        expected.node_run_id = request.node_run_id
         expected.attempt_id = request.attempt_id
         expected.traceparent = request.traceparent
         expected.idempotency_key = request.idempotency_key
@@ -84,6 +195,8 @@ class Triage(rpc.RuntimeWorkerServicer):
         if expected != request or not all(
             (
                 request.execution.execution_id,
+                request.run_id,
+                request.node_run_id,
                 request.attempt_id,
                 request.idempotency_key,
             )
@@ -101,11 +214,11 @@ class Triage(rpc.RuntimeWorkerServicer):
             type(data["expected"]) is not int
             or data["expected"] != 200
             or type(data["actual"]) is not int
-            or not 400 <= data["actual"] <= 599
-            or data["verdict"] != "FAIL"
+            or not (data["actual"] == 200 or 400 <= data["actual"] <= 599)
+            or data["verdict"] != ("PASS" if data["actual"] == 200 else "FAIL")
         ):
             raise ValueError
-        return data["actual"], bool(config)
+        return data, config
 
     async def Execute(self, request, context):
         if request.protocol_version != self.example.protocol_version or not set(
@@ -115,7 +228,7 @@ class Triage(rpc.RuntimeWorkerServicer):
                 grpc.StatusCode.FAILED_PRECONDITION, "unsupported protocol or feature"
             )
         try:
-            actual, held = self.validate(request)
+            data, config = self.validate(request)
         except (ValueError, RecursionError):
             await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT, "invalid demo request"
@@ -123,15 +236,26 @@ class Triage(rpc.RuntimeWorkerServicer):
 
         # One event loop owns admission. No await between lookup and insertion.
         ref = request.execution
+        actual, held = data["actual"], bool(config)
         key = (ref.workspace_id, request.idempotency_key)
         identity = (ref.workspace_id, ref.execution_id)
-        fingerprint = (ref.execution_id, actual, held)
+        semantic = pb.ExecuteRequest()
+        semantic.CopyFrom(request)
+        semantic.ClearField("attempt_id")
+        semantic.ClearField("traceparent")
+        semantic.ClearField("required_features")  # Already negotiated.
+        semantic.input.json = json.dumps(data, sort_keys=True).encode()
+        semantic.config.json = json.dumps(config, sort_keys=True).encode()
+        fingerprint = hashlib.sha256(
+            semantic.SerializeToString(deterministic=True)
+        ).digest()
         prior = self.by_key.get(key)
         if prior and prior.fingerprint == fingerprint:
             return prior.result
         if prior or identity in self.by_id:
             await context.abort(grpc.StatusCode.ALREADY_EXISTS, "execution conflict")
         segment = Segment(ref, fingerprint)
+        self.commit(segment, "admission", (request.idempotency_key, held))
         self.by_key[key] = self.by_id[identity] = segment
         if not held:
             summary = f"Expected HTTP 200, received {actual}."
@@ -140,6 +264,7 @@ class Triage(rpc.RuntimeWorkerServicer):
             ).encode()
             segment.result.usage["model_calls"] = 1
             segment.finish(pb.STATE_SUCCEEDED, "COMPLETED")
+            self.commit(segment, "completion")
         return segment.result
 
     async def lookup(self, ref, context):
@@ -156,6 +281,7 @@ class Triage(rpc.RuntimeWorkerServicer):
         if not segment.done.is_set():
             segment.emit("CANCEL_REQUESTED")
             segment.finish(pb.STATE_CANCELLED, "CANCELLED")
+            self.commit(segment, "cancellation")
         return segment.result
 
     async def StreamEvents(self, request, context):
@@ -171,13 +297,24 @@ class Triage(rpc.RuntimeWorkerServicer):
 
 
 async def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--database", default=":memory:")
+    parser.add_argument(
+        "--crash-at", choices=("admission", "completion", "cancellation")
+    )
+    args = parser.parse_args()
     raw = (ROOT / "testdata/execute.textproto").read_text()
     example = text_format.Parse(raw, pb.ExecuteRequest())
     server = grpc.aio.server(
-        options=[("grpc.max_receive_message_length", example.limits.max_output_bytes)]
+        options=[
+            ("grpc.so_reuseport", 0),
+            ("grpc.max_receive_message_length", example.limits.max_output_bytes),
+        ]
     )
-    rpc.add_RuntimeWorkerServicer_to_server(Triage(example), server)
-    port = server.add_insecure_port("127.0.0.1:0")
+    worker = Triage(example, Journal(args.database), args.crash_at)
+    rpc.add_RuntimeWorkerServicer_to_server(worker, server)
+    port = server.add_insecure_port(f"127.0.0.1:{args.port}")
     await server.start()
     print(port, flush=True)
     await server.wait_for_termination()

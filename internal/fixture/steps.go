@@ -10,7 +10,7 @@ import (
 
 // advance never waits for an activity or decision. A later step may be ready
 // even if an earlier step at the same depth is still waiting.
-func (s *step) advance(ctx workflow.Context, scenario, runID, digest string, gates map[string]*Approval) error {
+func (s *step) advance(ctx workflow.Context, scenario, runID, digest string, gates map[string]*Approval, remoteTriage bool) error {
 	switch s.State {
 	case "PENDING":
 		for _, parent := range s.parents {
@@ -24,6 +24,13 @@ func (s *step) advance(ctx workflow.Context, scenario, runID, digest string, gat
 		}
 	case "RUNNING":
 		if !s.future.IsReady() {
+			return nil
+		}
+		if s.ExecutionID != "" {
+			if err := s.future.Get(ctx, &s.Summary); err != nil {
+				return err
+			}
+			s.State = "SUCCEEDED"
 			return nil
 		}
 		var result Evidence
@@ -76,6 +83,14 @@ func (s *step) advance(ctx workflow.Context, scenario, runID, digest string, gat
 		return nil
 	case "triage@1.0.0":
 		source := s.inputs["result"]
+		if remoteTriage {
+			s.ExecutionID = runID + "/" + s.node.ID + "/1"
+			s.future = workflow.ExecuteActivity(ctx, TriageActivity, TriageInput{
+				Node: s.node.ID, Check: TriageCheck{Actual: source.Evidence.Actual, Expected: source.test.Expected, Verdict: source.Evidence.Verdict},
+			})
+			s.State = "RUNNING"
+			return nil
+		}
 		s.Summary = fmt.Sprintf("%s: %s %s expected HTTP %d, received %d", source.node.ID, source.test.Method, source.test.Path, source.test.Expected, source.Evidence.Actual)
 	case "report@1.0.0":
 		s.Evidence = s.inputs["result"].Evidence

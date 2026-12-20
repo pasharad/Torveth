@@ -18,8 +18,9 @@ import (
 func fixtureCommand(args []string) error {
 	cmd := args[0]
 	lengths := map[string]int{"worker": 1, "start": 3, "run": 4, "status": 2, "cancel": 2, "approval": 2, "approve": 3, "reject": 3, "result": 2}
+	lengths["runtime-worker"], lengths["runtime-run"] = 2, 4
 	if lengths[cmd] != len(args) {
-		return errors.New("fixture: worker | start ID SCENARIO | run ID SCENARIO WORKFLOW.json | status|cancel|approval|result ID | approve|reject ID APPROVAL_ID")
+		return errors.New("fixture: worker | runtime-worker PORT | start ID SCENARIO | run|runtime-run ID SCENARIO WORKFLOW.json | status|cancel|approval|result ID | approve|reject ID APPROVAL_ID")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
@@ -28,6 +29,15 @@ func fixtureCommand(args []string) error {
 		return err
 	}
 	defer c.Close()
+	if cmd == "runtime-worker" {
+		w := worker.New(c, fixture.RuntimeQueue, worker.Options{})
+		conn, err := fixture.RegisterRuntime(w, args[1])
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		return w.Run(worker.InterruptCh())
+	}
 	if cmd == "worker" {
 		w := worker.New(c, fixture.Queue, worker.Options{})
 		w.RegisterWorkflow(fixture.RunV1)
@@ -42,15 +52,19 @@ func fixtureCommand(args []string) error {
 	out := json.NewEncoder(os.Stdout)
 	out.SetIndent("", "  ")
 	switch cmd {
-	case "start", "run":
+	case "start", "run", "runtime-run":
+		queue := fixture.Queue
 		var entry, in any
-		if cmd == "run" {
+		if cmd != "start" {
 			f, openErr := os.Open(args[3])
 			if openErr != nil {
 				return openErr
 			}
 			defer f.Close()
 			entry = fixture.RunDAGV1
+			if cmd == "runtime-run" {
+				entry, queue = fixture.RunDAGV2, fixture.RuntimeQueue
+			}
 			in, err = fixture.PrepareDAG(f, args[2])
 		} else {
 			entry = fixture.RunV1
@@ -59,7 +73,7 @@ func fixtureCommand(args []string) error {
 		if err != nil {
 			return err
 		}
-		run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: fixture.Queue,
+		run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: queue,
 			WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE, WorkflowExecutionErrorWhenAlreadyStarted: true}, entry, in)
 		if err != nil {
 			return err

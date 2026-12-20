@@ -1,0 +1,121 @@
+package fixture
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/worker"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/proto"
+	"torveth/contracts"
+	pb "torveth/gen/platform/runtime/v1"
+)
+
+const TriageActivity = "fixture.python.triage.v1"
+
+type TriageInput struct {
+	Node  string
+	Check TriageCheck
+}
+
+type TriageCheck struct {
+	Actual   int    `json:"actual"`
+	Expected int    `json:"expected"`
+	Verdict  string `json:"verdict"`
+}
+
+type Gateway struct{ Client pb.RuntimeWorkerClient }
+
+// RegisterRuntime pins the destination to loopback outside the graph.
+func RegisterRuntime(w worker.Worker, port string) (*grpc.ClientConn, error) {
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return nil, fmt.Errorf("expected a local Python worker port")
+	}
+	conn, err := grpc.NewClient(fmt.Sprintf("passthrough:///127.0.0.1:%d", n),
+		grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(16384)))
+	if err != nil {
+		return nil, err
+	}
+	gateway := Gateway{Client: pb.NewRuntimeWorkerClient(conn)}
+	w.RegisterWorkflow(RunDAGV2)
+	w.RegisterActivity(CheckV1)
+	w.RegisterActivityWithOptions(gateway.Triage, activity.RegisterOptions{Name: TriageActivity})
+	return conn, nil
+}
+
+func dispatchError(err error) error {
+	code := status.Code(err)
+	if code == codes.Unavailable || code == codes.DeadlineExceeded {
+		return temporal.NewApplicationError("triage transport unavailable", "TransientUnavailable")
+	}
+	return temporal.NewNonRetryableApplicationError("triage RPC failed: "+code.String(), "RuntimeError", nil)
+}
+
+func (g Gateway) Triage(ctx context.Context, in TriageInput) (string, error) {
+	info := activity.GetInfo(ctx)
+	req := new(pb.ExecuteRequest)
+	if err := prototext.Unmarshal([]byte(contracts.DemoExecute), req); err != nil {
+		return "", temporal.NewNonRetryableApplicationError("invalid triage template", "InvalidConfig", nil)
+	}
+	req.RunId = info.WorkflowExecution.RunID
+	req.NodeRunId = in.Node
+	req.Execution.ExecutionId = req.RunId + "/" + in.Node + "/1"
+	req.IdempotencyKey = req.Execution.ExecutionId
+	req.AttemptId = fmt.Sprintf("%s/%d", req.Execution.ExecutionId, info.Attempt)
+	req.RequiredFeatures = []string{"structured-output"}
+	data, err := json.Marshal(in.Check)
+	if err != nil {
+		return "", err
+	}
+	req.Input.Content = &pb.Value_Json{Json: data}
+	caps, err := g.Client.Capabilities(ctx, &pb.CapabilitiesRequest{})
+	if err != nil {
+		return "", dispatchError(err)
+	}
+	if !slices.Contains(caps.Languages, "python") || !slices.Contains(caps.Features, "structured-output") ||
+		!slices.ContainsFunc(caps.Versions, func(v *pb.ProtocolVersion) bool { return proto.Equal(v, req.ProtocolVersion) }) {
+		return "", temporal.NewNonRetryableApplicationError("incompatible Python runtime", "UnsupportedCapability", nil)
+	}
+	// Reconcile a lost acknowledgement before attempting another dispatch.
+	var result *pb.Execution
+	if info.Attempt > 1 {
+		result, err = g.Client.GetExecution(ctx, req.Execution)
+		if err != nil && status.Code(err) != codes.NotFound {
+			return "", dispatchError(err)
+		}
+	}
+	if result == nil {
+		result, err = g.Client.Execute(ctx, req)
+		if err != nil {
+			return "", dispatchError(err)
+		}
+	}
+	if !proto.Equal(result.GetExecution(), req.Execution) {
+		return "", temporal.NewNonRetryableApplicationError("triage identity mismatch", "InvalidOutput", nil)
+	}
+	if result.State == pb.State_STATE_OUTCOME_UNKNOWN {
+		return "", temporal.NewNonRetryableApplicationError("triage requires reconciliation", "OUTCOME_UNKNOWN", nil)
+	}
+	if result.State != pb.State_STATE_SUCCEEDED {
+		return "", temporal.NewNonRetryableApplicationError("triage did not complete", "RuntimeError", nil)
+	}
+	var output struct {
+		Summary string `json:"summary"`
+	}
+	raw := result.GetOutput().GetJson()
+	if uint64(len(raw)) > req.Limits.MaxOutputBytes || json.Unmarshal(raw, &output) != nil || output.Summary != fmt.Sprintf("Expected HTTP %d, received %d.", in.Check.Expected, in.Check.Actual) {
+		return "", temporal.NewNonRetryableApplicationError("invalid fixture summary", "InvalidOutput", nil)
+	}
+	return output.Summary, nil
+}
