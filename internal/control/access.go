@@ -14,6 +14,9 @@ func (q *request) authorize(required string) error {
 	if err != nil {
 		return err
 	}
+	if role == "removed" {
+		return missing
+	}
 	if role != "owner" && required != "viewer" && !(required == "editor" && role == "editor") {
 		return forbidden
 	}
