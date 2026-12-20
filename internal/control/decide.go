@@ -6,10 +6,11 @@ import (
 )
 
 func (a *API) decide(q *request) (any, error) {
-	var d fixture.Decision
-	if q.decode(&d) != nil || len(d.ID) != 64 || (d.Action != "approve" && d.Action != "reject") {
+	var input struct{ ID, Action string }
+	if q.decode(&input) != nil || len(input.ID) != 64 || (input.Action != "approve" && input.Action != "reject") {
 		return nil, invalid
 	}
+	d := fixture.Decision{ID: input.ID, Action: input.Action, Actor: q.actor}
 	id := q.PathValue("run")
 	state, rid, err := q.lockRun()
 	if err != nil {
@@ -26,7 +27,7 @@ func (a *API) decide(q *request) (any, error) {
 	if !allowed && d.Action == "approve" {
 		return nil, forbidden
 	}
-	h, err := a.Temporal.UpdateWorkflow(q, client.UpdateWorkflowOptions{WorkflowID: id, RunID: rid, UpdateID: d.ID + "/" + d.Action, UpdateName: fixture.Update, Args: []any{d}, WaitForStage: client.WorkflowUpdateStageCompleted})
+	h, err := a.Temporal.UpdateWorkflow(q, client.UpdateWorkflowOptions{WorkflowID: id, RunID: rid, UpdateID: d.ID + "/" + d.Action + "/" + q.actor, UpdateName: fixture.Update, Args: []any{d}, WaitForStage: client.WorkflowUpdateStageCompleted})
 	if err != nil {
 		return nil, problem{503, "approval service unavailable"}
 	}

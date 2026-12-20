@@ -135,6 +135,9 @@ func runDAG(ctx workflow.Context, in DAGInput, version int) (DAGReport, error) {
 	}
 	gates := make(map[string]*Approval)
 	validate := func(d Decision) error {
+		if version == 3 && d.Actor == "" {
+			return errors.New("missing decision actor")
+		}
 		a := gates[d.ID]
 		if a == nil || a.Decision != "" || ctx.Err() != nil {
 			return errors.New("stale or already decided approval")
@@ -149,6 +152,9 @@ func runDAG(ctx workflow.Context, in DAGInput, version int) (DAGReport, error) {
 			return err
 		}
 		gates[d.ID].Decision = d.Action
+		if version == 3 {
+			gates[d.ID].Actor = d.Actor
+		}
 		return nil
 	}, workflow.UpdateHandlerOptions{Validator: validate})
 	if err != nil {
