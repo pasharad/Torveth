@@ -115,6 +115,23 @@ func TestWorkerConformance(t *testing.T) {
 			require.Equal(t, codes.NotFound, status.Code(err))
 			require.Subset(t, caps.Features, []string{"cancellation", "structured-output", "event-replay"})
 			checkAdmission(t, ctx, client, proto.Clone(req).(*pb.ExecuteRequest))
+			results := make(chan error, 8)
+			for i := range 8 {
+				duplicate := proto.Clone(req).(*pb.ExecuteRequest)
+				duplicate.Execution.ExecutionId = "concurrent"
+				duplicate.IdempotencyKey = "concurrent"
+				duplicate.AttemptId = strconv.Itoa(i)
+				go func() {
+					r, err := client.Execute(ctx, duplicate)
+					if err == nil && (r.LastSequence != 2 || r.State != pb.State_STATE_SUCCEEDED) {
+						err = io.ErrUnexpectedEOF
+					}
+					results <- err
+				}()
+			}
+			for range 8 {
+				require.NoError(t, <-results)
+			}
 			checkCancellation(t, ctx, client, req)
 			req.Execution.ExecutionId = "healthy"
 			req.ComponentRef = manifest.Component

@@ -11,8 +11,8 @@ import time
 from pathlib import Path
 
 import grpc
-from jsonschema import Draft202012Validator
 from google.protobuf import text_format
+from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent / "gen/python"))

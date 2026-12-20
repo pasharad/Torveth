@@ -56,7 +56,7 @@ Both test workers are unauthenticated and default to in-memory state. They imple
 
 The Go worker runs a compiled Eino chat model chain. The Python worker runs a compiled LangGraph state graph with a LangChain fake chat model and tracing disabled. Both return the same structured summary for validated HTTP evidence. Neither requires model credentials. The test suite checks both adapters against the same success, failure, cancellation and replay cases. Refresh `contracts/requirements-interop.txt` in existing virtual environments before running the tests.
 
-To try Eino separately, run `go run ./cmd/eino-fixture` and pass the printed loopback address to `python3 -IB contracts/interop.py HOST:PORT` in the activated environment. The Go worker is in-memory only.
+To try Eino separately, run `go run ./cmd/eino-fixture` and pass the printed loopback address to `python3 -IB contracts/interop.py HOST:PORT` in the activated environment.
 
 ### Select a Temporal triage runtime
 
@@ -97,13 +97,17 @@ go build -o torveth ./cmd/torveth
 
 Keep the same SQLite file across restarts. On activity retry the gateway looks up the run/node execution before dispatching again. An unknown outcome stops the activity. There is no fallback to local triage. Run `go test -tags 'interop integration' ./internal/runtime -run TestLiveTemporalTriage -count=1` for an isolated live run and replay.
 
+### Durable fixture storage
+
+For Go use `go run ./cmd/eino-fixture --port 50052 --database bin/eino.db` to persist segments and events in bbolt. Python uses SQLite. Use a private directory and a separate exclusive file per worker. Both expose Health and ValidateConfig and enforce the versioned triage schemas. The extended manifests change descriptor digests: drain old explicitly routed runs on their original worker versions before switching builds. The example envelope has a fixed January 2030 expiry.
+
 ### Lost acknowledgements and recovery
 
-Run `go test -tags interop ./internal/runtime -run TestLostAcknowledgement -count=1 -v` in the same environment. The Go client starts the Python worker with `--database` pointing to a temporary SQLite file. The worker commits each state change and its events together, then exits at a selected commit before replying. The test restarts it on the same file, queries the original execution before retrying, and checks replay from every event cursor.
+Run `go test -tags interop ./internal/runtime -run TestLostAcknowledgement -count=1 -v` in the same environment. The Go client starts each worker with a temporary journal. The worker commits each state change and its events together, then exits at a selected commit before replying. The test restarts it on the same file, queries the original execution before retrying, and checks replay from every event cursor.
 
 - Completed and cancelled executions retain their outcomes. A retry with changed input conflicts.
 - A held request has no effect to reconcile and remains cancellable. Other interrupted requests become `OUTCOME_UNKNOWN` and cannot be retried automatically.
-- This fixture assumes a single worker with exclusive access to a trusted local database. The Go worker remains in memory. Multi-worker ownership, external effect reconciliation and gRPC resume remain open.
+- Each fixture assumes a single worker with exclusive access to a trusted local database. Multi-worker ownership, external effect reconciliation and gRPC resume remain open.
 
 ## Contract scope
 
