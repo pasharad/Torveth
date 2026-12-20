@@ -19,6 +19,7 @@ type State string
 const (
 	Accepted        State = "ACCEPTED"
 	Running         State = "RUNNING"
+	Unknown         State = "OUTCOME_UNKNOWN"
 	Suspended       State = "SUSPENDED"
 	Succeeded       State = "SUCCEEDED"
 	Failed          State = "FAILED"

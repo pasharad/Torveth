@@ -31,6 +31,10 @@ type triageServer struct {
 }
 
 func NewTriageServer(ctx context.Context) (*grpc.Server, error) {
+	return NewWorkerServer(ctx, New())
+}
+
+func NewWorkerServer(ctx context.Context, w *Worker) (*grpc.Server, error) {
 	example := new(pb.ExecuteRequest)
 	if err := prototext.Unmarshal([]byte(contracts.DemoExecute), example); err != nil {
 		return nil, err
@@ -44,7 +48,7 @@ func NewTriageServer(ctx context.Context) (*grpc.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	pb.RegisterRuntimeWorkerServer(server, &triageServer{worker: New(), example: example, model: model, manifest: agent.Manifest})
+	pb.RegisterRuntimeWorkerServer(server, &triageServer{worker: w, example: example, model: model, manifest: agent.Manifest})
 	return server, nil
 }
 
@@ -135,6 +139,10 @@ func wireExecution(e Execution, err error) (*pb.Execution, error) {
 	switch e.State {
 	case Running:
 		out.State = pb.State_STATE_RUNNING
+	case Unknown:
+		out.State = pb.State_STATE_OUTCOME_UNKNOWN
+		out.EndedAt = fixtureTime(e.LastEvent)
+		out.Outcome = &pb.Execution_Error{Error: &pb.Failure{Code: "OUTCOME_UNKNOWN"}}
 	case Failed:
 		out.State = pb.State_STATE_FAILED
 		out.EndedAt = fixtureTime(e.LastEvent)
