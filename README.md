@@ -37,6 +37,21 @@ The local runtime fixture in `internal/runtime` covers the protocol's admission 
 
 Run `go test -tags integration ./internal/fixture -run TestRestartAtApproval -count=1` for an isolated live-server test. It uses `temporal` on PATH or the SDK's automatic download. The normal test suite needs no server.
 
+## Go–Python runtime interoperability
+
+With Python 3.12 and Go installed, run from the repository root:
+
+```sh
+python3 -m venv bin/interop
+. bin/interop/bin/activate
+python3 -m pip install -r contracts/requirements-interop.txt
+go test -tags interop ./internal/runtime -count=1
+```
+
+The test starts an ephemeral Go gRPC server on `127.0.0.1` and runs a Python client against the shared textproto examples. It checks capability negotiation, structured triage output, retries and conflicts, event replay, disconnect and cancellation. The fixture uses synthetic timestamps and usage. `{"hold":true}` keeps a request running for cancellation tests.
+
+This test-only worker keeps state in memory and has no authentication. It implements Capabilities, Execute, GetExecution, StreamEvents and Cancel. Worker restart recovery, gRPC resume and the reverse language direction remain open. Regenerate the checked-in bindings with `sh contracts/generate.sh` in the same environment. Regular Go tests need neither Python nor a system `protoc`.
+
 ## Contract scope
 
 - `torveth.graph/v0.1` accepts one spec source, exact fixture component versions, unconditional edges and required named inputs. Each input needs one writer with the same nominal type. Graphs may stop at an intermediate node. The input limit is 1 MiB.
