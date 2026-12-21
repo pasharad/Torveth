@@ -186,7 +186,12 @@ func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.E
 		var out []byte
 		var modelErr error
 		if s.plugin != nil {
-			call, cancel := context.WithDeadline(ctx, r.Limits.Deadline.AsTime())
+			// Match the platform's 30-second activity budget even for a local client.
+			deadline := time.Now().Add(30 * time.Second)
+			if limit := r.Limits.Deadline.AsTime(); limit.Before(deadline) {
+				deadline = limit
+			}
+			call, cancel := context.WithDeadline(ctx, deadline)
 			defer cancel()
 			if !s.worker.beginCall(ref.ExecutionId, cancel) {
 				return wireExecution(s.worker.Get(ref.WorkspaceId, ref.ExecutionId))

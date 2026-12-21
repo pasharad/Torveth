@@ -341,6 +341,14 @@ class Triage(rpc.RuntimeWorkerServicer):
             segment.task = asyncio.create_task(
                 self.execute_plugin(segment, request, config, data)
             )
+
+            # Cancellation may arrive before the first coroutine instruction.
+            def settled(task):
+                if task.cancelled() and not segment.done.is_set():
+                    segment.finish(pb.STATE_CANCELLED, "CANCELLED")
+                    self.commit(segment, "cancellation")
+
+            segment.task.add_done_callback(settled)
             await asyncio.shield(segment.task)
             return segment.result
         if not held:
