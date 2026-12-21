@@ -7,10 +7,12 @@ import json
 import os
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import grpc
 from google.protobuf import text_format
+from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent / "gen/python"))
@@ -160,6 +162,13 @@ class Triage(rpc.RuntimeWorkerServicer):
         self.example = example
         descriptor = (ROOT / "manifests/langgraph.json").read_bytes()
         metadata = parse(descriptor)
+        schema = (ROOT / "triage-v1.json").read_bytes()
+        self.schemas = {
+            key: Draft202012Validator(value)
+            for key, value in parse(schema)["$defs"].items()
+        }
+        if metadata["schema_digest"] != "sha256:" + hashlib.sha256(schema).hexdigest():
+            raise ValueError("schema digest mismatch")
         if (
             metadata["schema"] != "torveth.agent/v1"
             or metadata["framework"] != "langgraph"
@@ -196,6 +205,22 @@ class Triage(rpc.RuntimeWorkerServicer):
             await context.abort(grpc.StatusCode.NOT_FOUND, "unknown component")
         return self.manifest
 
+    async def ValidateConfig(self, request, context):
+        await self.GetManifest(request.component, context)
+        try:
+            if self.schemas["config"].is_valid(parse(request.config.json)):
+                return pb.ConfigValidation()
+        except (ValueError, RecursionError):
+            pass
+        return pb.ConfigValidation(
+            errors=[
+                pb.FieldError(path="config", message="invalid triage configuration")
+            ]
+        )
+
+    async def Health(self, request, context):
+        return pb.HealthResponse(ready=True)  # Serving starts after journal recovery.
+
     async def Capabilities(self, request, context):
         return pb.CapabilitiesResponse(
             versions=[self.example.protocol_version],
@@ -230,6 +255,12 @@ class Triage(rpc.RuntimeWorkerServicer):
             raise ValueError
         data = parse(request.input.json)
         config = parse(request.config.json)
+        if (
+            not self.schemas["input"].is_valid(data)
+            or not self.schemas["config"].is_valid(config)
+            or request.limits.deadline.ToNanoseconds() <= time.time_ns()
+        ):
+            raise ValueError
         if config != {} and not (
             isinstance(config, dict) and len(config) == 1 and config.get("hold") is True
         ):
@@ -287,7 +318,10 @@ class Triage(rpc.RuntimeWorkerServicer):
             try:
                 output = langgraph_triage.invoke(data)
                 encoded = json.dumps(output, separators=(",", ":")).encode()
-                if len(encoded) > request.limits.max_output_bytes:
+                if (
+                    not self.schemas["output"].is_valid(output)
+                    or len(encoded) > request.limits.max_output_bytes
+                ):
                     raise ValueError("output exceeds fixture budget")
             except Exception:  # noqa: BLE001 - isolate all adapter failures at the RPC boundary
                 # Keep framework exceptions and raw inputs out of RPC responses.

@@ -5,7 +5,9 @@ go 1.25.0
 require (
 	github.com/bufbuild/protocompile v0.14.1
 	github.com/cloudwego/eino v0.9.24
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	github.com/stretchr/testify v1.10.0
+	go.etcd.io/bbolt v1.4.3
 	go.temporal.io/api v1.54.0
 	go.temporal.io/sdk v1.38.0
 	google.golang.org/grpc v1.67.1

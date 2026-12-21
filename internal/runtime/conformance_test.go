@@ -33,6 +33,10 @@ func readDemo(t *testing.T, name string, msg proto.Message) {
 
 func pythonWorker(t *testing.T, ctx context.Context, options ...string) (string, *exec.Cmd) {
 	cmd := exec.CommandContext(ctx, "python3", append([]string{"-IB", "../../contracts/interop_worker.py"}, options...)...)
+	return startProcess(t, cmd)
+}
+
+func startProcess(t *testing.T, cmd *exec.Cmd) (string, *exec.Cmd) {
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
 	require.NoError(t, err)
@@ -44,7 +48,7 @@ func pythonWorker(t *testing.T, ctx context.Context, options ...string) (string,
 		}
 	})
 	scanner := bufio.NewScanner(stdout)
-	require.True(t, scanner.Scan(), "Python worker exited before reporting its port")
+	require.True(t, scanner.Scan(), "worker exited before reporting its port")
 	port, err := strconv.ParseUint(scanner.Text(), 10, 16)
 	require.NoError(t, err)
 	require.NotZero(t, port)
@@ -87,6 +91,9 @@ func TestWorkerConformance(t *testing.T) {
 			require.NoError(t, err)
 			defer conn.Close()
 			client := pb.NewRuntimeWorkerClient(conn)
+			health, err := client.Health(ctx, &pb.HealthRequest{})
+			require.NoError(t, err)
+			require.True(t, health.Ready)
 			caps, err := client.Capabilities(ctx, &pb.CapabilitiesRequest{})
 			require.NoError(t, err)
 			require.Contains(t, caps.Languages, language)
@@ -97,12 +104,34 @@ func TestWorkerConformance(t *testing.T) {
 			manifest, err := client.GetManifest(ctx, agent.Manifest.Component)
 			require.NoError(t, err)
 			require.True(t, proto.Equal(manifest, agent.Manifest))
+			for _, raw := range []string{`{}`, `{"hold":false}`, `{"hold":true,"hold":true}`} {
+				validation, err := client.ValidateConfig(ctx, &pb.ConfigRequest{Component: manifest.Component, Config: &pb.Value{Content: &pb.Value_Json{Json: []byte(raw)}}})
+				require.NoError(t, err)
+				require.Equal(t, raw == `{}`, len(validation.Errors) == 0)
+			}
 			bad := proto.Clone(manifest.Component).(*pb.ComponentRef)
 			bad.Digest = "sha256:wrong"
 			_, err = client.GetManifest(ctx, bad)
 			require.Equal(t, codes.NotFound, status.Code(err))
 			require.Subset(t, caps.Features, []string{"cancellation", "structured-output", "event-replay"})
 			checkAdmission(t, ctx, client, proto.Clone(req).(*pb.ExecuteRequest))
+			results := make(chan error, 8)
+			for i := range 8 {
+				duplicate := proto.Clone(req).(*pb.ExecuteRequest)
+				duplicate.Execution.ExecutionId = "concurrent"
+				duplicate.IdempotencyKey = "concurrent"
+				duplicate.AttemptId = strconv.Itoa(i)
+				go func() {
+					r, err := client.Execute(ctx, duplicate)
+					if err == nil && (r.LastSequence != 2 || r.State != pb.State_STATE_SUCCEEDED) {
+						err = io.ErrUnexpectedEOF
+					}
+					results <- err
+				}()
+			}
+			for range 8 {
+				require.NoError(t, <-results)
+			}
 			checkCancellation(t, ctx, client, req)
 			req.Execution.ExecutionId = "healthy"
 			req.ComponentRef = manifest.Component
