@@ -1,0 +1,304 @@
+import { useState } from 'react'
+import {
+  ReactFlow,
+  ReactFlowProvider,
+  Handle,
+  Position,
+  Background,
+  MarkerType,
+  useReactFlow,
+  type Connection,
+  type Node,
+  type NodeProps,
+} from '@xyflow/react'
+import { connectionIssue, descriptor, layout, type Graph, type Wire } from './graph'
+import '@xyflow/react/dist/style.css'
+import './workflow.css'
+
+type FlowNode = Node<
+  { component: string; invalid: boolean; selected: boolean; index: number; inspect: () => void },
+  'step'
+>
+const arc = (c: Connection): Wire => ({
+  from: c.source,
+  output: c.sourceHandle ?? '',
+  to: c.target,
+  input: c.targetHandle ?? '',
+})
+function NodeCard({ id, data }: NodeProps<FlowNode>) {
+  const step = descriptor(data.component)
+  return (
+    <div className={`node-card ${data.selected ? 'selected' : ''} ${data.invalid ? 'invalid' : ''}`}>
+      <button
+        className="node-inspect nodrag"
+        id={`graph-node-${id}`}
+        onClick={data.inspect}
+        aria-label={`Inspect ${id}, ${step?.name ?? data.component}`}
+        aria-pressed={data.selected}
+      >
+        <span className="overline">
+          Step {String(data.index + 1).padStart(2, '0')}
+          {data.invalid ? ' / Invalid' : ''}
+        </span>
+        <strong>{step?.name ?? data.component}</strong>
+        <small>{id}</small>
+      </button>
+      {(['inputs', 'outputs'] as const).map((direction) =>
+        Object.entries(step?.[direction] ?? {}).map(([name, type], i) => (
+          <Handle
+            key={`${direction}-${name}`}
+            id={name}
+            type={direction === 'inputs' ? 'target' : 'source'}
+            position={direction === 'inputs' ? Position.Left : Position.Right}
+            style={{ top: 50 + i * 24 }}
+            title={`${name}: ${type}`}
+          />
+        )),
+      )}
+    </div>
+  )
+}
+const nodeTypes = { step: NodeCard }
+
+type CanvasProps = {
+  graph: Graph
+  editable: boolean
+  selected?: string
+  invalid: string[]
+  inspect: (id: string) => void
+  change: (edges: Wire[]) => void
+}
+export function WorkflowCanvas(props: CanvasProps) {
+  return (
+    <ReactFlowProvider>
+      <Canvas {...props} />
+    </ReactFlowProvider>
+  )
+}
+function Canvas({ graph, editable, selected, invalid, inspect, change }: CanvasProps) {
+  const [positions, setPositions] = useState(() => new Map<string, { x: number; y: number }>())
+  const [wire, setWire] = useState<number>()
+  const [feedback, setFeedback] = useState('')
+  const flow = useReactFlow()
+  const defaults = layout(graph)
+  const nodes: FlowNode[] = graph.nodes.map((n, i) => ({
+    id: n.id,
+    type: 'step',
+    position: positions.get(n.id) ?? defaults.get(n.id)!,
+    data: {
+      component: n.component,
+      invalid: invalid.includes(n.id),
+      selected: selected === n.id,
+      index: i,
+      inspect: () => inspect(n.id),
+    },
+  }))
+  const update = (connection: Wire, index?: number) => {
+    const error = connectionIssue(graph, connection, index)
+    if (error) {
+      setFeedback(error)
+      return
+    }
+    change(
+      index === undefined
+        ? [...graph.edges, connection]
+        : graph.edges.map((e, i) => (i === index ? connection : e)),
+    )
+    setWire(undefined)
+    setFeedback('Connection applied. Save the draft to keep it.')
+  }
+  return (
+    <section className="panel stack" aria-label="Workflow canvas">
+      <div className="actions between">
+        <h3>Workflow canvas</h3>
+        <button onClick={() => flow.fitView({ padding: 0.2 })} disabled={!nodes.length}>
+          Fit graph
+        </button>
+      </div>
+      {nodes.length ? (
+        <>
+          <div className="flow">
+            <ReactFlow
+              nodes={nodes}
+              nodeTypes={nodeTypes}
+              minZoom={0.2}
+              maxZoom={1.5}
+              fitView
+              fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+              nodesDraggable={editable}
+              nodesConnectable={editable}
+              nodesFocusable={false}
+              edgesFocusable={false}
+              deleteKeyCode={null}
+              zoomOnScroll={false}
+              onNodesChange={(changes) => {
+                for (const c of changes)
+                  if (c.type === 'position' && c.position) {
+                    const position = c.position
+                    setPositions((p) => new Map(p).set(c.id, position))
+                  }
+              }}
+              onConnect={(c) => update(arc(c))}
+              isValidConnection={(c) => !connectionIssue(graph, arc(c as Connection))}
+              edges={graph.edges.map((e, i) => ({
+                id: `wire-${i}`,
+                source: e.from,
+                sourceHandle: e.output,
+                target: e.to,
+                targetHandle: e.input,
+                markerEnd: { type: MarkerType.ArrowClosed },
+                selectable: editable,
+              }))}
+              onEdgeClick={(_, e) => {
+                if (editable) setWire(Number(e.id.slice(5)))
+              }}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Background color="var(--color-border)" gap={20} />
+            </ReactFlow>
+          </div>
+          <div className="actions">
+            <button onClick={() => flow.zoomIn()}>Zoom in</button>
+            <button onClick={() => flow.zoomOut()}>Zoom out</button>
+          </div>
+          <details className="node-index">
+            <summary>Browse nodes ({nodes.length})</summary>
+            <div className="stack">
+              {nodes.map((n) => (
+                <button
+                  key={n.id}
+                  id={`list-node-${n.id}`}
+                  aria-pressed={n.data.selected}
+                  onClick={() => inspect(n.id)}
+                >
+                  {descriptor(n.data.component)?.name ?? n.data.component} / {n.id}
+                  {n.data.invalid ? ' / Invalid' : ''}
+                </button>
+              ))}
+            </div>
+          </details>
+        </>
+      ) : (
+        <p>No nodes. {editable ? 'Add an API spec node to start.' : ''}</p>
+      )}
+      <details open={wire !== undefined ? true : undefined} className="connections">
+        <summary>Connections ({graph.edges.length})</summary>
+        <div className="stack">
+          {editable && wire === undefined && (
+            <div>
+              <button onClick={() => setWire(-1)}>Add connection</button>
+            </div>
+          )}
+          {wire !== undefined && editable && (
+            <ConnectionForm
+              key={wire}
+              graph={graph}
+              index={wire}
+              close={() => {
+                setWire(undefined)
+                setFeedback('')
+              }}
+              save={(w) => update(w, wire < 0 ? undefined : wire)}
+            />
+          )}
+          {feedback && <p role="status">{feedback}</p>}
+          {graph.edges.map((e, i) => (
+            <div key={i} className="wire actions between">
+              <span>
+                {e.from}.{e.output} to {e.to}.{e.input}
+              </span>
+              {editable && (
+                <div className="actions">
+                  <button
+                    onClick={() => setWire(i)}
+                    aria-label={`Edit ${e.from}.${e.output} to ${e.to}.${e.input}`}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    onClick={() => {
+                      setWire(undefined)
+                      change(graph.edges.filter((_, k) => k !== i))
+                      setFeedback('Connection removed from draft.')
+                    }}
+                    aria-label={`Remove ${e.from}.${e.output} to ${e.to}.${e.input}`}
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </details>
+    </section>
+  )
+}
+
+function ConnectionForm({
+  graph,
+  index,
+  close,
+  save,
+}: {
+  graph: Graph
+  index: number
+  close: () => void
+  save: (wire: Wire) => void
+}) {
+  const initial = graph.edges[index]
+  const [out, setOut] = useState(initial ? `${initial.from}.${initial.output}` : '')
+  const [input, setInput] = useState(initial ? `${initial.to}.${initial.input}` : '')
+  const [from, output] = out.split('.')
+  const [to, port] = input.split('.')
+  const selections = { from, output, to, input: port }
+  const issue = out && input ? connectionIssue(graph, selections, index) : ''
+  const ports = (direction: 'inputs' | 'outputs') =>
+    graph.nodes.flatMap((n) =>
+      Object.entries(descriptor(n.component)?.[direction] ?? {}).map(([p, t]) => ({
+        value: `${n.id}.${p}`,
+        type: t,
+      })),
+    )
+  return (
+    <form
+      className="stack notice"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!issue && out && input) save(selections)
+      }}
+    >
+      <label>
+        Source output
+        <select autoFocus value={out} onChange={(e) => setOut(e.target.value)} required>
+          <option value="">Select an output</option>
+          {ports('outputs').map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.value} ({p.type})
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Destination input
+        <select value={input} onChange={(e) => setInput(e.target.value)} required>
+          <option value="">Select an input</option>
+          {ports('inputs').map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.value} ({p.type})
+            </option>
+          ))}
+        </select>
+      </label>
+      {issue && <p role="alert">{issue}</p>}
+      <div className="actions">
+        <button type="button" onClick={close}>
+          Cancel
+        </button>
+        <button className="primary" disabled={!out || !input || !!issue}>
+          Apply connection
+        </button>
+      </div>
+    </form>
+  )
+}

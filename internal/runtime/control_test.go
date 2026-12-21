@@ -106,7 +106,10 @@ func TestControlPlane(t *testing.T) {
 	check("", "GET", "/ready", "", "", 200)
 	check("bad", "GET", "/v1/me", "", "", 401)
 	ws := "/v1/workspaces/" + post("/v1/workspaces", `{"name":"team"}`)
-	project := ws + "/projects/" + post(ws+"/projects", `{"name":"QA"}`)
+	project := ws + "/projects/" + post(ws+"/projects", `{"name":"QA","description":"Release checks"}`)
+	check(owner, "POST", ws+"/projects", `{"name":"Too long","description":"`+strings.Repeat("a", 501)+`"}`, "", 400)
+	_, projects := call(owner, "GET", ws+"/projects", "", "")
+	require.Contains(t, string(projects), `"description":"Release checks"`)
 	check(viewer, "GET", project+"/runs", "", "", 404)
 	check(owner, "PUT", ws+"/members/"+viewerID, `{"role":"viewer"}`, "", 200)
 	check(viewer, "POST", ws+"/projects", `{"name":"denied"}`, "", 403)
@@ -114,6 +117,8 @@ func TestControlPlane(t *testing.T) {
 	other := "/v1/workspaces/" + post("/v1/workspaces", `{"name":"other"}`)
 	check(owner, "GET", other+strings.TrimPrefix(project, ws)+"/runs", "", "", 404)
 	check(owner, "POST", project+"/workflows/validate", `{}`, "", 400)
+	issue := check(owner, "POST", project+"/workflows/validate", strings.Replace(examples.APIQA, "planner@1.0.0", "planner@unknown", 1), "", 400)
+	require.Equal(t, "plan", issue["node_id"])
 	check(owner, "POST", project+"/workflows/validate", examples.APIQA, "", 200)
 	draftBody := `{"name":"test","graph":` + examples.APIQA + `}`
 	draft := project + "/workflows/" + post(project+"/workflows", draftBody)
@@ -163,7 +168,8 @@ func TestControlPlane(t *testing.T) {
 		d.Register(w)
 		require.NoError(t, w.Start())
 		check(owner, "PUT", draft, fmt.Sprintf(`{"revision":%d,`, index+1)+draftBody[1:], "", 200)
-		decision := `{"id":"` + gate + `","action":"approve"}`
+		decision := `{"id":"` + gate + `","action":"approve","reason":"Checked target"}`
+		check(owner, "POST", run+"/decisions", strings.Replace(decision, "Checked target", "  ", 1), "", 400)
 		check(viewer, "POST", run+"/decisions", decision, "", 403)
 		check(owner, "POST", run+"/decisions", decision, "", 200)
 		wait := func(id, state string) {
@@ -184,6 +190,10 @@ func TestControlPlane(t *testing.T) {
 		current = check(owner, "GET", run, "", "", 200)
 		require.Equal(t, version, current["version"])
 		require.Contains(t, fmt.Sprint(current["report"]), "received 503")
+		approval := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)
+		require.Equal(t, "Checked target", approval["Reason"])
+		_, err = time.Parse(time.RFC3339Nano, approval["DecidedAt"].(string))
+		require.NoError(t, err)
 		ref := &pb.ExecutionRef{WorkspaceId: strings.TrimPrefix(ws, "/v1/workspaces/"), ExecutionId: original.(string) + "/triage/1"}
 		_, err = d.Clients[framework].GetExecution(ctx, ref)
 		require.NoError(t, err)

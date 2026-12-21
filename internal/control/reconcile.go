@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/temporal"
 	"log/slog"
 	"time"
 	"torveth/internal/fixture"
@@ -72,6 +73,11 @@ func (a *API) Reconcile(ctx context.Context, id string) error {
 				if err = result.Get(&report); err != nil {
 					return err
 				}
+				// The workflow can close between Describe and Query. Only a
+				// confirmed terminal status can settle the projection.
+				if report.State != "RUNNING" && report.State != "WAITING_APPROVAL" {
+					return nil
+				}
 				next = report.State
 				raw, err = json.Marshal(report)
 				if err != nil {
@@ -90,6 +96,14 @@ func (a *API) Reconcile(ctx context.Context, id string) error {
 			case enums.WORKFLOW_EXECUTION_STATUS_CANCELED:
 				next = "CANCELLED"
 				raw = nil
+			case enums.WORKFLOW_EXECUTION_STATUS_FAILED:
+				failure := a.Temporal.GetWorkflow(ctx, id, rid).Get(ctx, nil)
+				var workflowErr *temporal.WorkflowExecutionError
+				if !errors.As(failure, &workflowErr) {
+					return failure
+				}
+				next = failedState(failure)
+				raw = nil
 			default:
 				next = "FAILED"
 				raw = nil
@@ -104,6 +118,14 @@ func (a *API) Reconcile(ctx context.Context, id string) error {
 		_, err = tx.Exec(ctx, `UPDATE projections SET state=$2,temporal_run=$3,report=$4,updated_at=now() WHERE run=$1`, id, next, rid, raw)
 		return err
 	})
+}
+
+func failedState(err error) string {
+	var app *temporal.ApplicationError
+	if errors.As(err, &app) && app.Type() == "OUTCOME_UNKNOWN" {
+		return "OUTCOME_UNKNOWN"
+	}
+	return "FAILED"
 }
 
 func (a *API) Monitor(ctx context.Context) {

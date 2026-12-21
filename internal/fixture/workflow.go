@@ -55,13 +55,16 @@ func plan(scenario string) TestCase {
 }
 
 type Approval struct {
-	Actor    string `json:",omitempty"`
-	ID       string
-	Test     TestCase
-	Decision string
+	Reason    string `json:",omitempty"`
+	DecidedAt string `json:",omitempty"`
+	Actor     string `json:",omitempty"`
+	ID        string
+	Test      TestCase
+	Decision  string
 }
 
 type Decision struct {
+	Reason string `json:",omitempty"`
 	Actor  string `json:",omitempty"`
 	ID     string
 	Action string
