@@ -12,6 +12,10 @@ go vet ./...
 
 The example connects specification, retrieval, planning, approval, test generation, execution, triage and reporting. To try a validation failure, connect `plan.plan` directly to `generate.plan` instead of `review.approved`. The compiler rejects the unapproved plan. Invalid graphs exit with status 1; usage errors exit with status 2 in the compiled CLI.
 
+## Local Control Plane
+
+The [Control Plane guide](docs/control.md) covers PostgreSQL setup, operator provisioning, the HTTP API and the registry-backed Temporal v3 worker. See the [OpenAPI contract](docs/control.openapi.yaml). The commands below remain available as independent local fixtures.
+
 ## Run a durable local check
 
 Install the Temporal CLI (`brew install temporal` on macOS). Start `temporal server start-dev` in one terminal and `go run ./cmd/torveth fixture worker` in another. In a third terminal:

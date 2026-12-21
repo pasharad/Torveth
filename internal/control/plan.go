@@ -1,0 +1,41 @@
+package control
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"torveth/internal/fixture"
+	"torveth/internal/graph"
+)
+
+type plan struct {
+	Workspace, Project                         string
+	Interpreter, Version, GraphDigest          string
+	Graph                                      graph.Workflow
+	Component, Framework, Digest, SchemaDigest string
+	Target, Policy, Scenario                   string
+}
+
+func (p plan) hash() string {
+	raw, _ := json.Marshal(p)
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+}
+func (p plan) input(id string) fixture.DAGInput {
+	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
+}
+
+func (q *request) snapshot(version, scenario string) (plan, error) {
+	p := plan{Workspace: q.workspace, Project: q.project, Interpreter: "RunDAGV3", Version: version, Scenario: scenario, Target: "fixture/v1/" + scenario, Policy: "demo-policy/rev1"}
+	err := q.tx.QueryRow(q, `SELECT graph,digest,component::text FROM versions WHERE workspace=$1 AND project=$2 AND id=$3`, q.workspace, q.project, version).Scan(&p.Graph, &p.GraphDigest, &p.Component)
+	if err != nil {
+		return p, err
+	}
+	agent, err := q.resolve(p.Component)
+	if err != nil {
+		return p, err
+	}
+	p.Framework = agent.Framework
+	p.Digest = agent.Manifest.Component.Digest
+	p.SchemaDigest = agent.SchemaDigest
+	return p, nil
+}
