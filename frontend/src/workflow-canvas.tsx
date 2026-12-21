@@ -11,12 +11,19 @@ import {
   type Node,
   type NodeProps,
 } from '@xyflow/react'
-import { connectionIssue, descriptor, layout, type Graph, type Wire } from './graph'
+import { connectionIssue, descriptor, layout, nodeLabel, positionLimit, type Graph, type Wire } from './graph'
 import '@xyflow/react/dist/style.css'
 import './workflow.css'
 
 type FlowNode = Node<
-  { component: string; invalid: boolean; selected: boolean; index: number; inspect: () => void },
+  {
+    component: string
+    label: string
+    invalid: boolean
+    selected: boolean
+    index: number
+    inspect: () => void
+  },
   'step'
 >
 const arc = (c: Connection): Wire => ({
@@ -29,18 +36,18 @@ function NodeCard({ id, data }: NodeProps<FlowNode>) {
   const step = descriptor(data.component)
   return (
     <div className={`node-card ${data.selected ? 'selected' : ''} ${data.invalid ? 'invalid' : ''}`}>
+      <div className="node-step overline">
+        Step {String(data.index + 1).padStart(2, '0')}
+        {data.invalid ? ' / Invalid' : ''}
+      </div>
       <button
         className="node-inspect nodrag"
         id={`graph-node-${id}`}
         onClick={data.inspect}
-        aria-label={`Inspect ${id}, ${step?.name ?? data.component}`}
+        aria-label={`Inspect ${id}, ${data.label}`}
         aria-pressed={data.selected}
       >
-        <span className="overline">
-          Step {String(data.index + 1).padStart(2, '0')}
-          {data.invalid ? ' / Invalid' : ''}
-        </span>
-        <strong>{step?.name ?? data.component}</strong>
+        <strong>{data.label}</strong>
         <small>{id}</small>
       </button>
       {(['inputs', 'outputs'] as const).map((direction) =>
@@ -67,6 +74,7 @@ type CanvasProps = {
   invalid: string[]
   inspect: (id: string) => void
   change: (edges: Wire[]) => void
+  move?: (id: string, position: { x: number; y: number }) => void
 }
 export function WorkflowCanvas(props: CanvasProps) {
   return (
@@ -75,7 +83,7 @@ export function WorkflowCanvas(props: CanvasProps) {
     </ReactFlowProvider>
   )
 }
-function Canvas({ graph, editable, selected, invalid, inspect, change }: CanvasProps) {
+function Canvas({ graph, editable, selected, invalid, inspect, change, move }: CanvasProps) {
   const [positions, setPositions] = useState(() => new Map<string, { x: number; y: number }>())
   const [wire, setWire] = useState<number>()
   const [feedback, setFeedback] = useState('')
@@ -84,9 +92,11 @@ function Canvas({ graph, editable, selected, invalid, inspect, change }: CanvasP
   const nodes: FlowNode[] = graph.nodes.map((n, i) => ({
     id: n.id,
     type: 'step',
+    dragHandle: '.node-step',
     position: positions.get(n.id) ?? defaults.get(n.id)!,
     data: {
       component: n.component,
+      label: nodeLabel(n),
       invalid: invalid.includes(n.id),
       selected: selected === n.id,
       index: i,
@@ -102,7 +112,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change }: CanvasP
     change(
       index === undefined
         ? [...graph.edges, connection]
-        : graph.edges.map((e, i) => (i === index ? connection : e)),
+        : graph.edges.map((e, i) => (i === index ? { ...e, ...connection } : e)),
     )
     setWire(undefined)
     setFeedback('Connection applied. Save the draft to keep it.')
@@ -121,22 +131,32 @@ function Canvas({ graph, editable, selected, invalid, inspect, change }: CanvasP
             <ReactFlow
               nodes={nodes}
               nodeTypes={nodeTypes}
-              minZoom={0.2}
+              minZoom={0.002}
               maxZoom={1.5}
+              nodeExtent={[
+                [-positionLimit, -positionLimit],
+                [positionLimit + 220, positionLimit + 160],
+              ]}
               fitView
               fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
               nodesDraggable={editable}
               nodesConnectable={editable}
               nodesFocusable={false}
               edgesFocusable={false}
+              selectionKeyCode={null}
+              multiSelectionKeyCode={null}
               deleteKeyCode={null}
               zoomOnScroll={false}
               onNodesChange={(changes) => {
                 for (const c of changes)
-                  if (c.type === 'position' && c.position) {
+                  if (c.type === 'position' && c.position && c.dragging) {
                     const position = c.position
                     setPositions((p) => new Map(p).set(c.id, position))
                   }
+              }}
+              onNodeDragStop={(_, node) => {
+                if (editable) move?.(node.id, node.position)
+                setPositions(new Map())
               }}
               onConnect={(c) => update(arc(c))}
               isValidConnection={(c) => !connectionIssue(graph, arc(c as Connection))}
@@ -171,7 +191,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change }: CanvasP
                   aria-pressed={n.data.selected}
                   onClick={() => inspect(n.id)}
                 >
-                  {descriptor(n.data.component)?.name ?? n.data.component} / {n.id}
+                  {n.data.label} / {n.id}
                   {n.data.invalid ? ' / Invalid' : ''}
                 </button>
               ))}

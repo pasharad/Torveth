@@ -1,8 +1,11 @@
 import example from '../../examples/api-qa.json'
 
-export type Step = { id: string; component: string }
-export type Wire = { from: string; output: string; to: string; input: string }
-export type Graph = { version: string; nodes: Step[]; edges: Wire[] }
+type Extensions = Record<string, unknown>
+export type GraphPosition = { x: number; y: number } & Extensions
+export type NodeConfig = { version: unknown; label?: unknown; timeout_seconds?: unknown } & Extensions
+export type Step = { id: string; component: string; config?: unknown; position?: unknown } & Extensions
+export type Wire = { from: string; output: string; to: string; input: string } & Extensions
+export type Graph = { version: string; nodes: Step[]; edges: Wire[] } & Extensions
 export type Draft = { id: string; name: string; revision: number; graph: unknown }
 export type Version = {
   id: string
@@ -51,18 +54,53 @@ export const catalog: Readonly<Record<string, Descriptor>> = {
 export const descriptor = (ref: string) => (Object.hasOwn(catalog, ref) ? catalog[ref] : undefined)
 export const starter: Graph = example
 export const validId = (id: string) => /^[a-z][a-z0-9_-]{0,63}$/.test(id)
+export const positionLimit = 100_000
+export const supportsTimeout = (component: string) => ['http@1.0.0', 'triage@1.0.0'].includes(component)
+const record = (value: unknown): value is Extensions =>
+  !!value && typeof value === 'object' && !Array.isArray(value)
+const coordinate = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= positionLimit
+export const readPosition = (value: unknown): GraphPosition | undefined =>
+  record(value) && coordinate(value.x) && coordinate(value.y) ? (value as GraphPosition) : undefined
+export const readConfig = (value: unknown): NodeConfig | undefined =>
+  record(value) && value.version === 1 ? (value as NodeConfig) : undefined
+export const nodeLabel = (node: Step) => {
+  const label = readConfig(node.config)?.label
+  return (typeof label === 'string' && label.trim()) || descriptor(node.component)?.name || node.component
+}
+export const validLabel = (value: unknown): value is string =>
+  typeof value === 'string' && [...value].length >= 1 && [...value].length <= 80
+export const validTimeout = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 30
+
+export function reviseSettings(node: Step, label: string | undefined, timeout: number | undefined): Step {
+  const current = readConfig(node.config)
+  if (node.config !== undefined && !current) return node
+  if (!current && label === undefined && timeout === undefined) return node
+  const config: NodeConfig = { ...current, version: 1 }
+  if (label === undefined) delete config.label
+  else config.label = label
+  if (timeout === undefined) delete config.timeout_seconds
+  else config.timeout_seconds = timeout
+  return { ...node, config }
+}
+
+export function moveNode(node: Step, position: { x: number; y: number }): Step {
+  const limit = (v: number) => Math.min(positionLimit, Math.max(-positionLimit, v))
+  return {
+    ...node,
+    position: { ...(record(node.position) ? node.position : {}), x: limit(position.x), y: limit(position.y) },
+  }
+}
 
 export function parseGraph(input: unknown): Graph | undefined {
   const matches = (value: unknown, keys: string[]) =>
-    !!value &&
-    typeof value === 'object' &&
-    Object.keys(value).length === keys.length &&
-    keys.every((k) => Object.hasOwn(value, k) && typeof (value as Record<string, unknown>)[k] === 'string')
+    record(value) && keys.every((k) => Object.hasOwn(value, k) && typeof value[k] === 'string')
   const g = input as Graph | undefined
   if (
+    !record(input) ||
     !g ||
     typeof g.version !== 'string' ||
-    Object.keys(g).length !== 3 ||
     !Array.isArray(g.nodes) ||
     !Array.isArray(g.edges) ||
     !g.nodes.every((n) => matches(n, ['id', 'component'])) ||
@@ -113,6 +151,24 @@ export function validate(g: Graph): Issue[] {
       })
     if (!descriptor(n.component))
       issues.push({ node: n.id, message: `${n.id}: unknown component ${n.component}.` })
+    if (n.position !== undefined && !readPosition(n.position))
+      issues.push({ node: n.id, message: `${n.id}: set both coordinates between −100,000 and 100,000.` })
+    if (n.config !== undefined) {
+      const config = readConfig(n.config)
+      if (!config) issues.push({ node: n.id, message: `${n.id}: unsupported node settings version.` })
+      else {
+        if (config.label !== undefined && !validLabel(config.label))
+          issues.push({ node: n.id, message: `${n.id}: use a label between 1 and 80 characters.` })
+        if (
+          config.timeout_seconds !== undefined &&
+          (!supportsTimeout(n.component) || !validTimeout(config.timeout_seconds))
+        )
+          issues.push({
+            node: n.id,
+            message: `${n.id}: only HTTP and triage nodes accept a timeout of 1 to 30 whole seconds.`,
+          })
+      }
+    }
   }
   const entries = g.nodes.filter(
     (n) => descriptor(n.component) && Object.keys(descriptor(n.component)!.inputs).length === 0,
@@ -156,7 +212,7 @@ export function layout(g: Graph) {
   for (const n of g.nodes) {
     const level = depth.get(n.id) ?? 0,
       row = rows.get(level) ?? 0
-    positions.set(n.id, { x: level * 270, y: row * 190 })
+    positions.set(n.id, readPosition(n.position) ?? { x: level * 280, y: row * 200 })
     rows.set(level, row + 1)
   }
   return positions

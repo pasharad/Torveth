@@ -4,6 +4,7 @@ import { ControlError, type Identified, type Scope, useRead, useWrite, validName
 import { CreateDialog, Dialog, ErrorNotice, Header, Resource } from './ui'
 import {
   parseGraph,
+  moveNode,
   starter,
   validate,
   type Draft,
@@ -388,6 +389,9 @@ function Builder({
           ]}
           inspect={inspect}
           change={(edges) => change({ ...graph, edges })}
+          move={(id, position) =>
+            change({ ...graph, nodes: graph.nodes.map((n) => (n.id === id ? moveNode(n, position) : n)) })
+          }
         />
       </div>
       {selection !== undefined && (
