@@ -65,3 +65,6 @@ dialog.evidence-drawer {
     padding: var(--space-4);
   }
 }
+.node-summary {
+  white-space: pre-line;
+}

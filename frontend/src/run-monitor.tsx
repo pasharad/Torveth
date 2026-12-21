@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { ControlError, type Scope, useRead, useWrite } from './control'
 import {
@@ -15,10 +15,12 @@ import {
 import { Badge, Dialog, ErrorNotice, Header, Resource } from './ui'
 import { RunReport } from './run-report'
 
+const RunPath = lazy(() => import('./run-path'))
+
 export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
   const path = `${scope.base}/runs/${id}`
   const run = useRead<Run>(path, (q) => (terminal(q.state.data?.state) ? false : q.state.error ? 5000 : 2000))
-  const [view, setView] = useState<'overview' | 'report'>('overview')
+  const [view, setView] = useState<'overview' | 'report' | 'path'>('overview')
   return (
     <Resource query={run} name="run status">
       {(data) => (
@@ -44,6 +46,13 @@ export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
                 Overview
               </button>
               <button
+                aria-pressed={view === 'path'}
+                className={view === 'path' ? 'primary' : ''}
+                onClick={() => setView('path')}
+              >
+                Execution path
+              </button>
+              <button
                 aria-pressed={view === 'report'}
                 className={view === 'report' ? 'primary' : ''}
                 onClick={() => setView('report')}
@@ -67,6 +76,10 @@ export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
                   return result.isSuccess ? result.data : undefined
                 }}
               />
+            ) : view === 'path' ? (
+              <Suspense fallback={<p role="status">Loading execution path…</p>}>
+                <RunPath run={data} />
+              </Suspense>
             ) : (
               <RunReport run={data} stale={run.isRefetchError} />
             )}

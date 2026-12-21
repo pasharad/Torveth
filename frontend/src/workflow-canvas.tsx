@@ -16,6 +16,11 @@ import { connectionIssue, descriptor, layout, nodeLabel, positionLimit, type Gra
 import '@xyflow/react/dist/style.css'
 import './workflow.css'
 
+type NodeState = { label: string; tone?: string }
+type ExecutionInfo = {
+  node: (id: string) => NodeState
+  wire: (wire: Wire) => { state: 'observed' | 'skipped' | 'unconfirmed'; label: string }
+}
 type FlowNode = Node<
   {
     component: string
@@ -23,6 +28,7 @@ type FlowNode = Node<
     invalid: boolean
     selected: boolean
     index: number
+    status?: NodeState
     inspect: () => void
   },
   'step'
@@ -48,11 +54,12 @@ function NodeCard({ id, data }: NodeProps<FlowNode>) {
         className="node-inspect nodrag"
         id={`graph-node-${id}`}
         onClick={data.inspect}
-        aria-label={`Inspect ${id}, ${data.label}`}
+        aria-label={`Inspect ${id}, ${data.label}${data.status ? `, ${data.status.label}` : ''}`}
         aria-pressed={data.selected}
       >
         <strong>{data.label}</strong>
         <small>{id}</small>
+        {data.status && <span className={`pill ${data.status.tone ?? ''}`}>{data.status.label}</span>}
       </button>
       <div className={showPorts ? 'node-ports' : 'node-ports node-ports-overlay'}>
         {(['inputs', 'outputs'] as const).map((direction) => (
@@ -82,8 +89,9 @@ type CanvasProps = {
   selected?: string
   invalid: string[]
   inspect: (id: string) => void
-  change: (edges: Wire[]) => void
+  change?: (edges: Wire[]) => void
   move?: (id: string, position: { x: number; y: number }) => void
+  execution?: ExecutionInfo
 }
 export function WorkflowCanvas(props: CanvasProps) {
   return (
@@ -92,7 +100,7 @@ export function WorkflowCanvas(props: CanvasProps) {
     </ReactFlowProvider>
   )
 }
-function Canvas({ graph, editable, selected, invalid, inspect, change, move }: CanvasProps) {
+function Canvas({ graph, editable, selected, invalid, inspect, change, move, execution }: CanvasProps) {
   const [positions, setPositions] = useState(() => new Map<string, { x: number; y: number }>())
   const [wire, setWire] = useState<number>()
   const [feedback, setFeedback] = useState('')
@@ -109,6 +117,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change, move }: C
       invalid: invalid.includes(n.id),
       selected: selected === n.id,
       index: i,
+      status: execution?.node(n.id),
       inspect: () => inspect(n.id),
     },
   }))
@@ -118,7 +127,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change, move }: C
       setFeedback(error)
       return
     }
-    change(
+    change?.(
       index === undefined
         ? [...graph.edges, connection]
         : graph.edges.map((e, i) => (i === index ? { ...e, ...connection } : e)),
@@ -127,13 +136,19 @@ function Canvas({ graph, editable, selected, invalid, inspect, change, move }: C
     setFeedback('Connection applied. Save the draft to keep it.')
   }
   return (
-    <section className="panel stack" aria-label="Workflow canvas">
+    <section className="panel stack" aria-label={execution ? 'Execution path' : 'Workflow canvas'}>
       <div className="actions between">
-        <h3>Workflow canvas</h3>
+        <h3>{execution ? 'Execution path' : 'Workflow canvas'}</h3>
         <button onClick={() => flow.fitView({ padding: 0.2 })} disabled={!nodes.length}>
           Fit graph
         </button>
       </div>
+      {execution && (
+        <p>
+          Solid lines show observed paths. Dashed lines show skipped paths; dotted lines are unconfirmed.
+          Browse nodes and connections for their latest status.
+        </p>
+      )}
       {nodes.length ? (
         <>
           <div className="flow">
@@ -177,6 +192,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change, move }: C
                 targetHandle: e.input,
                 markerEnd: { type: MarkerType.ArrowClosed },
                 selectable: editable,
+                className: execution ? `wire-${execution.wire(e).state}` : undefined,
               }))}
               onEdgeClick={(_, e) => {
                 if (editable) setWire(Number(e.id.slice(5)))
@@ -202,6 +218,9 @@ function Canvas({ graph, editable, selected, invalid, inspect, change, move }: C
                 >
                   {n.data.label} / {n.id}
                   {n.data.invalid ? ' / Invalid' : ''}
+                  {n.data.status && (
+                    <span className={`pill ${n.data.status.tone ?? ''}`}>{n.data.status.label}</span>
+                  )}
                 </button>
               ))}
             </div>
@@ -236,6 +255,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change, move }: C
               <span>
                 {e.from}.{e.output} to {e.to}.{e.input}
               </span>
+              {execution && <span className="pill">{execution.wire(e).label}</span>}
               {editable && (
                 <div className="actions">
                   <button
@@ -247,7 +267,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change, move }: C
                   <button
                     onClick={() => {
                       setWire(undefined)
-                      change(graph.edges.filter((_, k) => k !== i))
+                      change?.(graph.edges.filter((_, k) => k !== i))
                       setFeedback('Connection removed from draft.')
                     }}
                     aria-label={`Remove ${e.from}.${e.output} to ${e.to}.${e.input}`}

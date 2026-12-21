@@ -101,6 +101,18 @@
 .flow .react-flow__attribution {
   display: none;
 }
+.flow .wire-observed .react-flow__edge-path {
+  stroke: var(--color-success-text);
+  stroke-width: 4;
+}
+.flow .wire-skipped .react-flow__edge-path {
+  stroke: var(--color-text-muted);
+  stroke-dasharray: 8 6;
+}
+.flow .wire-unconfirmed .react-flow__edge-path {
+  stroke: var(--color-text-muted);
+  stroke-dasharray: 2 6;
+}
 summary {
   min-height: var(--layout-control-height);
   cursor: pointer;
@@ -114,6 +126,8 @@ summary {
 .node-index button {
   justify-content: start;
   text-align: start;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .node-index button[aria-pressed='true'] {
   background: var(--color-surface-subtle);

@@ -109,7 +109,7 @@ export const nodeLabel = (node: Step) => {
   return (typeof label === 'string' && label.trim()) || descriptor(node.component)?.name || node.component
 }
 export const validLabel = (value: unknown): value is string =>
-  typeof value === 'string' && [...value].length >= 1 && [...value].length <= 80
+  typeof value === 'string' && !!value.trim() && [...value].length <= 80
 export const validTimeout = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 30
 
@@ -191,16 +191,16 @@ export function validate(g: Graph): Issue[] {
       })
     if (!descriptor(n.component))
       issues.push({ node: n.id, message: `${n.id}: unknown component ${n.component}.` })
-    if (n.position !== undefined && !readPosition(n.position))
+    if (n.position != null && !readPosition(n.position))
       issues.push({ node: n.id, message: `${n.id}: set both coordinates between −100,000 and 100,000.` })
-    if (n.config !== undefined) {
+    if (n.config != null) {
       const config = readConfig(n.config)
       if (!config) issues.push({ node: n.id, message: `${n.id}: unsupported node settings version.` })
       else {
-        if (config.label !== undefined && !validLabel(config.label))
+        if (config.label != null && !validLabel(config.label))
           issues.push({ node: n.id, message: `${n.id}: use a label between 1 and 80 characters.` })
         if (
-          config.timeout_seconds !== undefined &&
+          config.timeout_seconds != null &&
           (!supportsTimeout(n.component) || !validTimeout(config.timeout_seconds))
         )
           issues.push({
