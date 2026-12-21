@@ -20,6 +20,12 @@ Studio is the local browser interface for Torveth Control. It uses React, TypeSc
 
 The Workflows and Runs navigation lists are project-scoped. Selecting either destination without a project opens a project picker. Viewers can inspect existing data; editors and owners can save, publish, run, decide and cancel. Membership, provisioning and audit workflows remain outside Studio.
 
+## SDK plugins
+
+- Editors and owners can use **Components → Import plugin manifest** to register a `torveth.plugin/v1` JSON file. The preview shows package kind, language, entrypoint, compatibility, permissions and required features. Import registers metadata; an operator must install and configure the trusted worker separately. **Register component** remains available for bundled builds.
+- Owners can approve or revoke component trust. Workspace readers can inspect trust and export the SDK manifest as JSON. Export contains the server’s manifest and can be used as an import file. SDK tool packages are available through the SDK or local tools; Studio publishes approved agents into the existing triage slot.
+- In **Publish**, select an approved SDK agent and fill its declared string, boolean and integer fields. Optional values can be omitted. An agent without configured values is published with `{}`. Configuration is pinned to the version and shown in the workflow’s **Published versions**, the start dialog and the run overview. These values are visible to workspace readers, so keep credentials and secrets out of files and configuration.
+
 Polls read the status projection and timeline separately. Status may lag an accepted action. After an uncertain approval response, check the gate before retrying. Refresh and export operate on the same run and do not start another one.
 
 ## Checks
