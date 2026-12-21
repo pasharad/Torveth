@@ -1,6 +1,6 @@
 # Local Control Plane
 
-Use a trusted development machine. HTTP and gRPC listen on loopback without TLS. The development Temporal server is unauthenticated and bypasses API authorization if accessed directly. Do not expose these ports, run third-party code or supply production credentials. Only the two bundled deterministic triage builds and in-process HTTP targets are supported.
+Use a trusted development machine. HTTP and gRPC listen on loopback without TLS. The development Temporal server is unauthenticated and bypasses API authorization if accessed directly. Do not expose these ports, run untrusted code or supply production credentials. Triage can use either bundled build or an [operator-installed SDK agent](sdk.md). HTTP targets remain in-process fixtures.
 
 ## Start locally
 
