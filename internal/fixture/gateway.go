@@ -30,9 +30,12 @@ func (r *Route) activityName() string {
 }
 
 type TriageInput struct {
-	Route *Route `json:",omitempty"`
-	Node  string
-	Check TriageCheck
+	Workspace string   `json:",omitempty"`
+	Project   string   `json:",omitempty"`
+	Binding   *Binding `json:",omitempty"`
+	Route     *Route   `json:",omitempty"`
+	Node      string
+	Check     TriageCheck
 }
 
 type TriageCheck struct {
@@ -68,6 +71,18 @@ type Gateway struct {
 
 // RegisterRuntime pins the destination to loopback outside the graph.
 func RegisterRuntime(w worker.Worker, port string, route *Route) (*grpc.ClientConn, error) {
+	conn, err := DialRuntime(port)
+	if err != nil {
+		return nil, err
+	}
+	gateway := Gateway{Client: pb.NewRuntimeWorkerClient(conn), Route: route}
+	w.RegisterWorkflow(RunDAGV2)
+	w.RegisterActivity(CheckV1)
+	w.RegisterActivityWithOptions(gateway.Triage, activity.RegisterOptions{Name: route.activityName()})
+	return conn, nil
+}
+
+func DialRuntime(port string) (*grpc.ClientConn, error) {
 	n, err := strconv.ParseUint(port, 10, 16)
 	if err != nil || n == 0 {
 		return nil, fmt.Errorf("expected a local runtime port")
@@ -78,10 +93,6 @@ func RegisterRuntime(w worker.Worker, port string, route *Route) (*grpc.ClientCo
 	if err != nil {
 		return nil, err
 	}
-	gateway := Gateway{Client: pb.NewRuntimeWorkerClient(conn), Route: route}
-	w.RegisterWorkflow(RunDAGV2)
-	w.RegisterActivity(CheckV1)
-	w.RegisterActivityWithOptions(gateway.Triage, activity.RegisterOptions{Name: route.activityName()})
 	return conn, nil
 }
 
@@ -100,6 +111,10 @@ func (g Gateway) Triage(ctx context.Context, in TriageInput) (string, error) {
 		return "", temporal.NewNonRetryableApplicationError("invalid triage template", "InvalidConfig", nil)
 	}
 	req.RunId = info.WorkflowExecution.RunID
+	if in.Binding != nil {
+		req.Execution.WorkspaceId = in.Workspace
+		req.ProjectId = in.Project
+	}
 	req.NodeRunId = in.Node
 	req.Execution.ExecutionId = req.RunId + "/" + in.Node + "/1"
 	req.IdempotencyKey = req.Execution.ExecutionId
