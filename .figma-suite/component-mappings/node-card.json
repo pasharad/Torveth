@@ -1,0 +1,12 @@
+{
+  "id": "node-card",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:209",
+    "componentName": "API test",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative 235x117 node card inside workflow canvas 76:202. Tablet variant is 318x44 (76:600). Selection, invalid and connection-handle states are described in copy but not drawn."
+}

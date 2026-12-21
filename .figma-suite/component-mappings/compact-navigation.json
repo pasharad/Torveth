@@ -1,0 +1,12 @@
+{
+  "id": "compact-navigation",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:40",
+    "componentName": "Compact navigation",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative 390x66 compact nav frame. The 'QA journey' pill is a prototype link to the journey board, not a production nav control; the real mobile/tablet navigation menu is not designed."
+}

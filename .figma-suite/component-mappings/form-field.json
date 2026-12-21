@@ -1,0 +1,12 @@
+{
+  "id": "form-field",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:84",
+    "componentName": "Project name",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative label + 44px input group (76:86 input, #fffcf5 fill, #d7ddcf 1px border, radius 8). Inputs measure 44px desktop and 46px mobile. Focus, invalid, disabled and helper variants are not drawn."
+}
