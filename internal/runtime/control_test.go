@@ -166,7 +166,8 @@ func TestControlPlane(t *testing.T) {
 		d.Register(w)
 		require.NoError(t, w.Start())
 		check(owner, "PUT", draft, fmt.Sprintf(`{"revision":%d,`, index+1)+draftBody[1:], "", 200)
-		decision := `{"id":"` + gate + `","action":"approve"}`
+		decision := `{"id":"` + gate + `","action":"approve","reason":"Checked target"}`
+		check(owner, "POST", run+"/decisions", strings.Replace(decision, "Checked target", "  ", 1), "", 400)
 		check(viewer, "POST", run+"/decisions", decision, "", 403)
 		check(owner, "POST", run+"/decisions", decision, "", 200)
 		wait := func(id, state string) {
@@ -187,6 +188,10 @@ func TestControlPlane(t *testing.T) {
 		current = check(owner, "GET", run, "", "", 200)
 		require.Equal(t, version, current["version"])
 		require.Contains(t, fmt.Sprint(current["report"]), "received 503")
+		approval := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)
+		require.Equal(t, "Checked target", approval["Reason"])
+		_, err = time.Parse(time.RFC3339Nano, approval["DecidedAt"].(string))
+		require.NoError(t, err)
 		ref := &pb.ExecutionRef{WorkspaceId: strings.TrimPrefix(ws, "/v1/workspaces/"), ExecutionId: original.(string) + "/triage/1"}
 		_, err = d.Clients[framework].GetExecution(ctx, ref)
 		require.NoError(t, err)

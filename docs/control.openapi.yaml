@@ -127,7 +127,7 @@ paths:
     parameters: *runpath
     post:
       summary: Decide a pending approval
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [id, action], properties: {id: {type: string}, action: {type: string, enum: [approve, reject]}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [id, action], properties: {id: {type: string}, action: {type: string, enum: [approve, reject]}, reason: {type: string, minLength: 1, maxLength: 500}}}}}}
       responses: *one
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}/cancel:
     parameters: *runpath

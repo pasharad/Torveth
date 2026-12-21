@@ -154,6 +154,8 @@ func runDAG(ctx workflow.Context, in DAGInput, version int) (DAGReport, error) {
 		gates[d.ID].Decision = d.Action
 		if version == 3 {
 			gates[d.ID].Actor = d.Actor
+			gates[d.ID].Reason = d.Reason
+			gates[d.ID].DecidedAt = workflow.Now(ctx).UTC().Format(time.RFC3339Nano)
 		}
 		return nil
 	}, workflow.UpdateHandlerOptions{Validator: validate})
