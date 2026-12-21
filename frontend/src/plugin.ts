@@ -1,0 +1,66 @@
+import type { Component } from './control'
+
+export type PluginManifest = Record<string, unknown> & {
+  schema: 'torveth.plugin/v1'
+  id: string
+  name: string
+  version: string
+  kind: 'agent' | 'tool'
+  language: 'go' | 'python'
+  entrypoint: string
+  sdk_compatibility: string
+  permissions: unknown[]
+  required_features: string[]
+  config_schema?: unknown
+}
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value)
+
+export function readManifest(value: unknown): PluginManifest | undefined {
+  if (!isRecord(value) || value.schema !== 'torveth.plugin/v1') return
+  if (value.kind !== 'agent' && value.kind !== 'tool') return
+  if (value.language !== 'go' && value.language !== 'python') return
+  if (
+    !['id', 'name', 'version', 'entrypoint', 'sdk_compatibility'].every(
+      (k) => typeof value[k] === 'string' && !!value[k],
+    )
+  )
+    return
+  if (
+    !Array.isArray(value.permissions) ||
+    !Array.isArray(value.required_features) ||
+    !value.required_features.every((f) => typeof f === 'string')
+  )
+    return
+  return value as PluginManifest
+}
+
+export const isSdk = (component: Component) =>
+  component.sdk === true || ['sdk-go', 'sdk-python'].includes(component.framework)
+
+export function importManifest(text: string): PluginManifest {
+  let object: unknown
+  try {
+    object = JSON.parse(text)
+  } catch {
+    throw new Error('The file is not valid JSON.')
+  }
+  const manifest = readManifest(object)
+  if (!manifest)
+    throw new Error('Choose a torveth.plugin/v1 agent or tool manifest with its package metadata.')
+  if (new TextEncoder().encode(JSON.stringify({ manifest })).length > 1024 * 1024)
+    throw new Error('The import request must be at most 1 MiB.')
+  return manifest
+}
+
+export function downloadJson(value: unknown, filename: string) {
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }),
+  )
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
