@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"torveth/internal/graph"
 	"unicode/utf8"
 )
 
@@ -93,7 +94,10 @@ func send(w http.ResponseWriter, id string, value any, err error) int {
 	if err != nil {
 		p := problem{500, "internal error"}
 		var db *pgconn.PgError
+		var issue *graph.NodeError
 		switch {
+		case errors.As(err, &issue):
+			p = problem{400, issue.Message}
 		case errors.As(err, &p):
 		case errors.Is(err, pgx.ErrNoRows):
 			p = missing
@@ -111,6 +115,9 @@ func send(w http.ResponseWriter, id string, value any, err error) int {
 		}
 		code = p.code
 		value = object{"error": p.message, "request_id": id}
+		if issue != nil {
+			value.(object)["node_id"] = issue.ID
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Request-ID", id)

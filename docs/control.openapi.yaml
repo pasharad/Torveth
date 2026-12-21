@@ -33,7 +33,7 @@ components:
       description: Request rejected or service unavailable
       content:
         application/json:
-          schema: {type: object, required: [error, request_id], properties: {error: {type: string}, request_id: *uuid}}
+          schema: {type: object, required: [error, request_id], properties: {error: {type: string}, request_id: *uuid, node_id: {type: string}}}
 paths:
   /health:
     get: {security: [], summary: Liveness, responses: &one {'200': *object, default: *error}}

@@ -53,6 +53,14 @@ var catalog = map[string]descriptor{
 
 var nodeID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 
+// NodeError lets editors focus a failing node without parsing compiler text.
+type NodeError struct {
+	ID      string
+	Message string
+}
+
+func (e *NodeError) Error() string { return e.Message }
+
 func Compile(r io.Reader) (Plan, error) {
 	const maxBytes = 1 << 20
 	input := &io.LimitedReader{R: r, N: maxBytes + 1}
@@ -91,16 +99,16 @@ func (w Workflow) validate() ([][]string, error) {
 			return nil, fmt.Errorf("invalid node ID %q", n.ID)
 		}
 		if _, ok := nodes[n.ID]; ok {
-			return nil, fmt.Errorf("duplicate node %q", n.ID)
+			return nil, &NodeError{n.ID, fmt.Sprintf("duplicate node %q", n.ID)}
 		}
 		d, ok := catalog[n.Component]
 		if !ok {
-			return nil, fmt.Errorf("%s: unknown component %q", n.ID, n.Component)
+			return nil, &NodeError{n.ID, fmt.Sprintf("%s: unknown component", n.ID)}
 		}
 		nodes[n.ID] = d
 		if len(d.inputs) == 0 {
 			if entry != "" {
-				return nil, fmt.Errorf("multiple entry nodes: %s and %s", entry, n.ID)
+				return nil, &NodeError{n.ID, fmt.Sprintf("multiple entry nodes: %s and %s", entry, n.ID)}
 			}
 			entry = n.ID
 		}
@@ -116,13 +124,16 @@ func (w Workflow) validate() ([][]string, error) {
 		src, dst := e.From+"."+e.Output, e.To+"."+e.Input
 		out, in := nodes[e.From].outputs[e.Output], nodes[e.To].inputs[e.Input]
 		if out == "" || in == "" {
-			return nil, fmt.Errorf("unknown node or port: %s -> %s", src, dst)
+			if _, ok := nodes[e.To]; ok {
+				return nil, &NodeError{e.To, "unknown node or port on incoming connection"}
+			}
+			return nil, fmt.Errorf("unknown node or port")
 		}
 		if out != in {
-			return nil, fmt.Errorf("incompatible ports: %s (%s) -> %s (%s)", src, out, dst, in)
+			return nil, &NodeError{e.To, fmt.Sprintf("incompatible ports: %s (%s) -> %s (%s)", src, out, dst, in)}
 		}
 		if prev, ok := writers[dst]; ok {
-			return nil, fmt.Errorf("multiple writers for %s: %s and %s", dst, prev, src)
+			return nil, &NodeError{e.To, fmt.Sprintf("multiple writers for %s: %s and %s", dst, prev, src)}
 		}
 		writers[dst] = src
 		children[e.From] = append(children[e.From], e.To)
@@ -137,7 +148,7 @@ func (w Workflow) validate() ([][]string, error) {
 		}
 		if len(missing) > 0 {
 			slices.Sort(missing)
-			return nil, fmt.Errorf("%s: missing required inputs %v", n.ID, missing)
+			return nil, &NodeError{n.ID, fmt.Sprintf("%s: missing required inputs %v", n.ID, missing)}
 		}
 	}
 	return order(entry, children, pending, len(nodes))

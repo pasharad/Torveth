@@ -117,6 +117,8 @@ func TestControlPlane(t *testing.T) {
 	other := "/v1/workspaces/" + post("/v1/workspaces", `{"name":"other"}`)
 	check(owner, "GET", other+strings.TrimPrefix(project, ws)+"/runs", "", "", 404)
 	check(owner, "POST", project+"/workflows/validate", `{}`, "", 400)
+	issue := check(owner, "POST", project+"/workflows/validate", strings.Replace(examples.APIQA, "planner@1.0.0", "planner@unknown", 1), "", 400)
+	require.Equal(t, "plan", issue["node_id"])
 	check(owner, "POST", project+"/workflows/validate", examples.APIQA, "", 200)
 	draftBody := `{"name":"test","graph":` + examples.APIQA + `}`
 	draft := project + "/workflows/" + post(project+"/workflows", draftBody)
