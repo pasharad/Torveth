@@ -8,6 +8,9 @@ export type ConfigField = { key: string; required: boolean; description?: string
   | { type: 'integer'; minimum?: number; maximum?: number }
 )
 export type ConfigInput = Record<string, string | undefined>
+const defaultStringLimit = 256
+const minInteger = -2147483648
+const maxInteger = 2147483647
 
 export function configFields(schema: unknown): ConfigField[] | undefined {
   if (schema == null) return []
@@ -35,9 +38,12 @@ export function configFields(schema: unknown): ConfigField[] | undefined {
     switch (property.type) {
       case 'string': {
         const max = property.maxLength
-        if (max !== undefined && (typeof max !== 'number' || !Number.isInteger(max) || max < 0 || max > 256))
+        if (
+          max !== undefined &&
+          (typeof max !== 'number' || !Number.isInteger(max) || max < 1 || max > defaultStringLimit)
+        )
           return
-        fields.push({ ...base, type: 'string', maxLength: max })
+        fields.push({ ...base, type: 'string', maxLength: max ?? defaultStringLimit })
         break
       }
       case 'boolean':
@@ -77,8 +83,10 @@ export function compileConfig(fields: ConfigField[], values: ConfigInput) {
       else entries.push([field.key, raw === 'true'])
     } else {
       const number = Number(raw)
-      if (!/^[+-]?\d+$/.test(raw) || !Number.isSafeInteger(number))
-        errors.push([field.key, 'Enter a whole number within JavaScript’s safe integer range.'])
+      if (!/^[+-]?\d+$/.test(raw) || !Number.isInteger(number))
+        errors.push([field.key, 'Enter a whole number.'])
+      else if (number < minInteger || number > maxInteger)
+        errors.push([field.key, 'Use a whole number from −2,147,483,648 to 2,147,483,647.'])
       else if (field.minimum !== undefined && number < field.minimum)
         errors.push([field.key, `Use a value of at least ${field.minimum}.`])
       else if (field.maximum !== undefined && number > field.maximum)
@@ -86,5 +94,7 @@ export function compileConfig(fields: ConfigField[], values: ConfigInput) {
       else entries.push([field.key, number])
     }
   }
-  return { config: Object.fromEntries(entries) as AgentConfig, errors: new Map(errors) }
+  const config = Object.fromEntries(entries) as AgentConfig
+  const tooLarge = new TextEncoder().encode(JSON.stringify(config)).length > 4096
+  return { config, errors: new Map(errors), tooLarge }
 }

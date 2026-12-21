@@ -65,10 +65,12 @@ export function Publish({
         onSubmit={(e) => {
           e.preventDefault()
           if (!selected || !config || issues.length || publish.isPending || components.isError) return
-          if (config.errors.size) {
+          if (config.errors.size || config.tooLarge) {
             setChecked(true)
             requestAnimationFrame(() =>
-              form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
+              form.current
+                ?.querySelector<HTMLElement>('[aria-invalid="true"], [data-config-summary-error]')
+                ?.focus(),
             )
             return
           }
@@ -131,6 +133,11 @@ export function Publish({
         {checked && !!config?.errors.size && (
           <p role="alert" className="notice error">
             Check the agent configuration fields before publishing.
+          </p>
+        )}
+        {checked && config?.tooLarge && (
+          <p role="alert" tabIndex={-1} data-config-summary-error className="notice error">
+            Configuration exceeds 4 KiB. Shorten or omit values before publishing.
           </p>
         )}
         <ErrorNotice error={publish.error}>

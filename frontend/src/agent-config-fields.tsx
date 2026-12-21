@@ -49,6 +49,7 @@ export function AgentConfigFields({
           id: fieldId,
           disabled: busy,
           required: field.required,
+          'aria-required': field.required,
           'aria-invalid': !!error,
           'aria-describedby': [help && helpId, error && errorId].filter(Boolean).join(' ') || undefined,
         }
@@ -99,7 +100,10 @@ export function AgentConfigFields({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => change(field.key, '')}
+                    onClick={() => {
+                      change(field.key, '')
+                      document.getElementById(fieldId)?.focus()
+                    }}
                     aria-label={`Set ${field.key} to an empty string`}
                   >
                     Set empty string
@@ -109,7 +113,10 @@ export function AgentConfigFields({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => change(field.key, undefined)}
+                      onClick={() => {
+                        change(field.key, undefined)
+                        document.getElementById(fieldId)?.focus()
+                      }}
                       aria-label={`Omit ${field.key}`}
                     >
                       Omit value

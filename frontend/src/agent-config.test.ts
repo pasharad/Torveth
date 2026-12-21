@@ -30,7 +30,7 @@ it('reports required, length, numeric range and type problems', () => {
   ])
   expect(compileConfig(fields, { attempts: '1.5', enabled: 'maybe' }).errors.size).toBe(3)
   expect(compileConfig(fields, { attempts: '9007199254740993' }).errors.get('attempts')).toMatch(
-    /safe integer/,
+    /2,147,483,647/,
   )
 })
 
@@ -39,4 +39,14 @@ it('accepts an omitted configuration schema and rejects unsupported definitions'
   expect(configFields({ ...schema, additionalProperties: true })).toBeUndefined()
   expect(configFields({ ...schema, required: ['missing'] })).toBeUndefined()
   expect(configFields({ ...schema, properties: { label: { type: 'array' } } })).toBeUndefined()
+})
+
+it('checks Control’s size and default string bounds', () => {
+  const properties = Object.fromEntries(
+    Array.from({ length: 5 }, (_, i) => [`field${i}`, { type: 'string' }]),
+  )
+  const fields = configFields({ ...schema, properties, required: [] })!
+  const values = Object.fromEntries(Object.keys(properties).map((key) => [key, '🧪'.repeat(256)]))
+  expect(compileConfig(fields, values).tooLarge).toBe(true)
+  expect(compileConfig(fields, { field0: 'x'.repeat(257) }).errors.get('field0')).toMatch(/256/)
 })
