@@ -31,4 +31,4 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The browser suite includes a read-only role check with a test API adapter. For the live journey, set `TORVETH_TEST_CREDENTIAL_FILE` to a local provisioning JSON file containing `token`. Use a disposable Control database; the live test creates workspaces, projects, drafts, published versions and runs. Set `TORVETH_TEST_CHROME=1` to use a locally installed Chrome. The Playwright config disables traces, screenshots and video because the browser test enters a real development credential.
+Playwright builds Studio and serves the preview over loopback, with the same Control proxy as the development server. The suite includes a read-only role check with a test API adapter. For the live journey, set `TORVETH_TEST_CREDENTIAL_FILE` to a local provisioning JSON file containing `token`. Use a disposable Control database; the live test creates workspaces, projects, drafts, published versions and runs. Set `TORVETH_TEST_CHROME=1` to use a locally installed Chrome. The Playwright config disables traces, screenshots and video because the browser test enters a real development credential.
