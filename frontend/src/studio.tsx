@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation, useMatch, useNavigate } from 'react-router'
 import { type Workspace, type Project, useRead } from './control'
 import { CreateDialog, Dialog, Header, Resource } from './ui'
+import { Components } from './components'
 
 export function Studio({ actor, logout }: { actor: string; logout: () => void }) {
   const spaces = useRead<Workspace[]>('/workspaces')
@@ -190,6 +191,7 @@ function WorkspaceView({ workspace, base }: { workspace: Workspace; base: string
       </>
     )
   }
+  if (pathname === `${base}/components`) return <Components workspace={workspace} base={base} />
   return (
     <Resource query={projects} name="projects">
       {content}
