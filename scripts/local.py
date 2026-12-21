@@ -1,0 +1,278 @@
+"""Operate Torveth's single-user loopback development stack."""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
+DATA = Path(os.environ.get("TORVETH_LOCAL_DIR", BIN / "manual")).resolve()
+DB = DATA / "postgres"
+TEMPORAL = str(BIN / "temporal") if (BIN / "temporal").exists() else "temporal"
+ENV = dict(
+    os.environ,
+    PGHOST=str(DATA),
+    PGPORT="55432",
+    PGUSER="torveth",
+    TORVETH_DATABASE_URL="postgres:///torveth",
+    TORVETH_EINO_PORT="50052",
+    TORVETH_LANGGRAPH_PORT="50051",
+)
+SERVICES = {
+    "temporal": [
+        TEMPORAL,
+        "server",
+        "start-dev",
+        "--ip",
+        "127.0.0.1",
+        "--headless",
+        "--db-filename",
+        str(DATA / "temporal.db"),
+    ],
+    "eino": [
+        str(BIN / "eino-fixture"),
+        "--port",
+        "50052",
+        "--database",
+        str(DATA / "eino.db"),
+    ],
+    "langgraph": [
+        str(BIN / "interop/bin/python"),
+        "-IB",
+        "contracts/interop_worker.py",
+        "--port",
+        "50051",
+        "--database",
+        str(DATA / "langgraph.sqlite"),
+    ],
+    "worker": [str(BIN / "control"), "worker"],
+    "api": [str(BIN / "control"), "serve"],
+    "studio": [
+        "node",
+        "node_modules/vite/bin/vite.js",
+        "preview",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "5173",
+        "--strictPort",
+    ],
+}
+
+
+def run(*args, **opts):
+    return subprocess.run(args, check=True, env=ENV, **opts)
+
+
+def process(pid):
+    return subprocess.run(
+        ["ps", "-p", str(pid), "-o", "lstart=", "-o", "command="],
+        check=False,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def active(name):
+    path = DATA / (name + ".pid")
+    if not path.exists():
+        return None
+    pid, identity = json.loads(path.read_text())
+    return pid if pid > 1 and identity and process(pid) == identity else None
+
+
+def pg_running():
+    return (
+        DB.exists()
+        and subprocess.run(
+            ["pg_ctl", "-D", DB, "status"], stdout=subprocess.DEVNULL, check=False
+        ).returncode
+        == 0
+    )
+
+
+def wait_for(check, description):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            if check():
+                return
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(0.25)
+    raise RuntimeError(f"{description} timed out; see {DATA}")
+
+
+def stop(name):
+    if name == "postgres":
+        if pg_running():
+            run("pg_ctl", "-D", DB, "stop", "-m", "fast", "-w")
+        return
+    pid = active(name)
+    if pid:
+        os.kill(pid, signal.SIGTERM)
+        wait_for(lambda: not active(name), "stopping " + name)
+    (DATA / (name + ".pid")).unlink(missing_ok=True)
+
+
+def launch(name):
+    with (DATA / (name + ".log")).open("ab") as log:
+        child = subprocess.Popen(
+            SERVICES[name],
+            cwd=ROOT / "frontend" if name == "studio" else ROOT,
+            env=ENV,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    identity = process(child.pid)
+    if not identity or child.poll() is not None:
+        raise RuntimeError(f"{name} failed to start; see {log.name}")
+    (DATA / (name + ".pid")).write_text(json.dumps([child.pid, identity]))
+    return child
+
+
+def ready(url):
+    with urllib.request.urlopen(url, timeout=2) as response:
+        return response.status == 200
+
+
+def up():
+    if any(active(name) for name in SERVICES):
+        raise RuntimeError("Stack already started; use make status or make down first")
+    for binary in [
+        "node",
+        "npm",
+        "go",
+        "pg_ctl",
+        "initdb",
+        "createdb",
+        "psql",
+        "uv",
+        TEMPORAL,
+    ]:
+        if not shutil.which(binary):
+            raise RuntimeError(f"Missing prerequisite: {binary}")
+    if not (BIN / "interop/bin/python").exists():
+        run("uv", "venv", "--python", "3.12", BIN / "interop")
+    run(
+        "uv",
+        "pip",
+        "install",
+        "--python",
+        BIN / "interop/bin/python",
+        "-r",
+        "contracts/requirements-interop.txt",
+    )
+    for target in ["control", "eino-fixture"]:
+        run("go", "build", "-o", BIN / target, "./cmd/" + target)
+    run("npm", "ci", "--no-audit", "--no-fund", cwd=ROOT / "frontend")
+    run("npm", "run", "build", cwd=ROOT / "frontend")
+    if not DB.exists():
+        run(
+            "initdb",
+            "-D",
+            DB,
+            "--auth-local=trust",
+            "--auth-host=reject",
+            "--no-locale",
+            "-E",
+            "UTF8",
+            "-U",
+            "torveth",
+        )
+    started = []
+    try:
+        if not pg_running():
+            run(
+                "pg_ctl",
+                "-D",
+                DB,
+                "-l",
+                DATA / "postgres.log",
+                "-o",
+                f"-k '{DATA}' -h '' -p 55432",
+                "start",
+                "-w",
+            )
+            started.append("postgres")
+        exists = run(
+            "psql",
+            "-d",
+            "postgres",
+            "-Atc",
+            "SELECT 1 FROM pg_database WHERE datname='torveth'",
+            capture_output=True,
+        ).stdout
+        if not exists.strip():
+            run("createdb", "torveth")
+        run(BIN / "control", "migrate")
+        if not (DATA / "owner.json").exists():
+            owner = run(
+                BIN / "control", "provision", "local-owner", capture_output=True
+            )
+            (DATA / "owner.json").write_bytes(owner.stdout)
+        children = []
+        for name in SERVICES:
+            child = launch(name)
+            started.append(name)
+            children.append(child)
+            if name == "temporal":
+                wait_for(
+                    lambda: (
+                        run(
+                            TEMPORAL,
+                            "operator",
+                            "cluster",
+                            "health",
+                            capture_output=True,
+                            timeout=3,
+                        ).returncode
+                        == 0
+                    ),
+                    "Temporal",
+                )
+        for url in ["http://127.0.0.1:8080/ready", "http://127.0.0.1:5173/"]:
+            wait_for(lambda url=url: ready(url), url)
+        if any(child.poll() is not None for child in children):
+            raise RuntimeError("A service exited; check make logs")
+        print(f"Studio: http://127.0.0.1:5173/  Local credentials: {DATA}/owner.json")
+    except BaseException:
+        for name in reversed(started):
+            stop(name)
+        raise
+
+
+if __name__ == "__main__":
+    os.chdir(ROOT)
+    os.umask(0o077)
+    DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if DATA.stat().st_uid != os.getuid() or DATA.stat().st_mode & 0o077:
+        sys.exit(
+            "The local data directory must be private and owned by the current user"
+        )
+    names = ["postgres", *SERVICES]
+    if sys.argv[1] == "up":
+        up()
+    elif sys.argv[1] == "down":
+        for name in reversed(names):
+            stop(name)
+    elif sys.argv[1] == "status":
+        for name in names:
+            print(
+                name,
+                "running"
+                if (pg_running() if name == "postgres" else active(name))
+                else "stopped",
+            )
+    elif sys.argv[1] == "logs":
+        for path in sorted(DATA.glob("*.log")):
+            print(path.name, flush=True)
+            run("tail", "-n", "15", path)
