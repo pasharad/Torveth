@@ -5,6 +5,7 @@ import { CreateDialog, Dialog, Header, Resource } from './ui'
 import { Components } from './components'
 
 const Workflows = lazy(() => import('./workflows'))
+const Runs = lazy(() => import('./runs'))
 
 export function Studio({ actor, logout }: { actor: string; logout: () => void }) {
   const spaces = useRead<Workspace[]>('/workspaces')
@@ -133,6 +134,8 @@ function WorkspaceView({ workspace, base }: { workspace: Workspace; base: string
   const selecting = pathname === `${base}/${target}`
   const projectId = useMatch('/workspaces/:workspace/projects/:project/*')?.params.project
   const draftId = useMatch('/workspaces/:workspace/projects/:project/workflows/:draft')?.params.draft
+  const runsMatch = useMatch('/workspaces/:workspace/projects/:project/runs/*')
+  const runId = useMatch('/workspaces/:workspace/projects/:project/runs/:run')?.params.run
   function content(items: Project[]): ReactNode {
     if (projectId) {
       const project = items.find((p) => p.id === projectId)
@@ -145,7 +148,11 @@ function WorkspaceView({ workspace, base }: { workspace: Workspace; base: string
       const scope = { workspace, project, editable, base: `${base}/projects/${project.id}` }
       return (
         <Suspense fallback={<p role="status">Loading workflow studio…</p>}>
-          <Workflows key={project.id} scope={scope} draftId={draftId} />
+          {runsMatch ? (
+            <Runs key={project.id} scope={scope} id={runId} />
+          ) : (
+            <Workflows key={project.id} scope={scope} draftId={draftId} />
+          )}
         </Suspense>
       )
     }

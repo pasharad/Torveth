@@ -2,6 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ControlError, useWrite, validName, type Identified } from './control'
 
+export function Badge({ value }: { value: { label: string; tone?: string } }) {
+  return <span className={`pill ${value.tone ?? ''}`}>{value.label}</span>
+}
+
 export function ErrorNotice({ error, children }: { error: Error | null; children?: ReactNode }) {
   if (!error) return null
   return (
