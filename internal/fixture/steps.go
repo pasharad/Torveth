@@ -73,6 +73,9 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		if in.Route != nil {
 			key += "|" + in.Route.Framework + "|" + in.Route.Digest
 		}
+		if in.Binding != nil {
+			key += "|" + in.Binding.Plan
+		}
 		s.Approval = &Approval{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Test: s.test}
 		gates[s.Approval.ID] = s.Approval
 		s.State = "WAITING_APPROVAL"
@@ -88,9 +91,14 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		source := s.inputs["result"]
 		if remoteTriage {
 			s.ExecutionID = runID + "/" + s.node.ID + "/1"
-			s.future = workflow.ExecuteActivity(ctx, in.Route.activityName(), TriageInput{
-				Route: in.Route,
-				Node:  s.node.ID, Check: TriageCheck{Actual: source.Evidence.Actual, Expected: source.test.Expected, Verdict: source.Evidence.Verdict},
+			name := in.Route.activityName()
+			if in.Binding != nil {
+				name = RegistryActivity
+			}
+			s.future = workflow.ExecuteActivity(ctx, name, TriageInput{
+				Binding: in.Binding,
+				Route:   in.Route,
+				Node:    s.node.ID, Check: TriageCheck{Actual: source.Evidence.Actual, Expected: source.test.Expected, Verdict: source.Evidence.Verdict},
 			})
 			s.State = "RUNNING"
 			return nil

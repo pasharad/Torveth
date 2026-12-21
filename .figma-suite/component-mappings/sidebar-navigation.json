@@ -1,0 +1,12 @@
+{
+  "id": "sidebar-navigation",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:3",
+    "componentName": "Workspace navigation",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative desktop sidebar frame (220x900) inside 08.1 Create project. Not a Figma component; no variants/props exist. Canonical target is dark-green sidebar with TORVETH wordmark, workspace label and Projects/Components/Workflows/Runs nav."
+}

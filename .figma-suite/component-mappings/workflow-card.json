@@ -1,0 +1,12 @@
+{
+  "id": "workflow-card",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:137",
+    "componentName": "Checkout smoke",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative 450x117 workflow card (76:137), radius 12, with published version eyebrow and last-run summary. It sits at x=260 in frame 76:8; desktop content padding is 40px, so width may be a frame-specific choice to verify."
+}

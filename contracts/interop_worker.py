@@ -8,6 +8,7 @@ import os
 import sqlite3
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import grpc
@@ -234,6 +235,11 @@ class Triage(rpc.RuntimeWorkerServicer):
         expected.CopyFrom(self.example)
         if request.component_ref == self.manifest.component:
             expected.component_ref.CopyFrom(self.manifest.component)
+            if request.execution.workspace_id != self.example.execution.workspace_id:
+                expected.execution.workspace_id = str(
+                    uuid.UUID(request.execution.workspace_id)
+                )
+                expected.project_id = str(uuid.UUID(request.project_id))
         expected.execution.execution_id = request.execution.execution_id
         expected.run_id = request.run_id
         expected.node_run_id = request.node_run_id

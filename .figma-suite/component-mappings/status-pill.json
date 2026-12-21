@@ -1,0 +1,12 @@
+{
+  "id": "status-pill",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:239",
+    "componentName": "Ready to validate",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative 119x28 pill, radius 6, sage fill #a8c9a3 with #254337 text. Other statuses are raw frames: 3 failed (#f8e4e0/#822e32), 2 skipped (#e7efdf/#254337), Waiting approval (#f4e8ca/#694d13). Status text is always present."
+}

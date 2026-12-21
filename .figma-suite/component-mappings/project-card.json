@@ -1,0 +1,12 @@
+{
+  "id": "project-card",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:67",
+    "componentName": "Checkout regression",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative 350x117 project card, radius 12, surface #fffcf5, eyebrow + title + pass/fail summary. Loading/empty/error states are specified in the state matrix, not drawn as cards."
+}
