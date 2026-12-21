@@ -3,12 +3,14 @@ package control
 import (
 	"encoding/json"
 	"github.com/google/uuid"
+	"torveth/contracts"
 )
 
 func publish(q *request) (any, error) {
 	var in struct {
 		Revision  int
 		Component string
+		Config    json.RawMessage
 	}
 	if q.decode(&in) != nil || !validID(in.Component) || in.Revision < 1 {
 		return nil, invalid
@@ -16,6 +18,20 @@ func publish(q *request) (any, error) {
 	agent, err := q.resolve(in.Component)
 	if err != nil {
 		return nil, err
+	}
+	if len(in.Config) == 0 {
+		in.Config = json.RawMessage(`{}`)
+	}
+	if agent.SDK == "1" {
+		plugin, _, err := contracts.ParsePlugin(agent.Manifest.DescriptorJson)
+		if err != nil || plugin.Kind != "agent" || plugin.Config.Validate(in.Config) != nil {
+			return nil, problem{400, "expected an agent and valid plugin configuration"}
+		}
+	} else {
+		var cfg map[string]any
+		if json.Unmarshal(in.Config, &cfg) != nil || cfg == nil || len(cfg) != 0 {
+			return nil, problem{400, "bundled agents have no configurable fields"}
+		}
 	}
 	draft := q.PathValue("draft")
 	var raw json.RawMessage
@@ -29,7 +45,7 @@ func publish(q *request) (any, error) {
 	}
 	found := false
 	for _, node := range p.Workflow.Nodes {
-		if node.Component == agent.ID+"@"+agent.Version {
+		if node.Component == "triage@1.0.0" {
 			found = true
 		}
 	}
@@ -37,7 +53,7 @@ func publish(q *request) (any, error) {
 		return nil, problem{400, "published workflows require a registered triage node"}
 	}
 	id := uuid.NewString()
-	_, err = q.tx.Exec(q, "INSERT INTO versions VALUES($1,$2,$3,$4,$5,$6,$7,$8)", q.workspace, q.project, id, draft, in.Revision, in.Component, p.Digest, p.Workflow)
+	_, err = q.tx.Exec(q, "INSERT INTO versions(workspace,project,id,draft,revision,component,digest,graph,config) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", q.workspace, q.project, id, draft, in.Revision, in.Component, p.Digest, p.Workflow, in.Config)
 	if err != nil {
 		return nil, err
 	}
@@ -45,5 +61,5 @@ func publish(q *request) (any, error) {
 }
 
 func versions(q *request) (any, error) {
-	return q.list(`SELECT id,draft,revision,component,digest,graph FROM versions WHERE workspace=$1 AND project=$2 ORDER BY draft,revision`, q.workspace, q.project)
+	return q.list(`SELECT id,draft,revision,component,digest,graph,config FROM versions WHERE workspace=$1 AND project=$2 ORDER BY draft,revision`, q.workspace, q.project)
 }
