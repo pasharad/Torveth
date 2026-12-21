@@ -1,4 +1,4 @@
-import example from '../../examples/api-qa.json'
+import example from '../../examples/api-qa.json' with { type: 'json' }
 
 type Extensions = Record<string, unknown>
 export type GraphPosition = { x: number; y: number } & Extensions
@@ -115,7 +115,7 @@ export const validTimeout = (value: unknown): value is number =>
 
 export function reviseSettings(node: Step, label: string | undefined, timeout: number | undefined): Step {
   const current = readConfig(node.config)
-  if (node.config !== undefined && !current) return node
+  if (node.config != null && !current) return node
   if (!current && label === undefined && timeout === undefined) return node
   const config: NodeConfig = { ...current, version: 1 }
   if (label === undefined) delete config.label

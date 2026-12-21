@@ -45,14 +45,15 @@ export function NodeInspector({
   const [id, setId] = useState(node?.id ?? '')
   const [component, setComponent] = useState(node?.component ?? 'spec@1.0.0')
   const config = readConfig(node?.config)
-  const configLocked = node?.config !== undefined && !config
+  const configLocked = node?.config != null && !config
   const position = readPosition(node?.position)
   const [label, setLabel] = useState(typeof config?.label === 'string' ? config.label : '')
   const [timeout, setTimeout] = useState(
-    config?.timeout_seconds === undefined ? '' : String(config.timeout_seconds),
+    config?.timeout_seconds == null ? '' : String(config.timeout_seconds),
   )
-  const [x, setX] = useState(position ? String(position.x) : '')
-  const [y, setY] = useState(position ? String(position.y) : '')
+  const [draftPosition, setDraftPosition] = useState<{ x: string; y: string }>()
+  const x = draftPosition?.x ?? (position ? String(position.x) : '')
+  const y = draftPosition?.y ?? (position ? String(position.y) : '')
   const heading = useRef<HTMLHeadingElement>(null)
   const step = descriptor(component)
   const title = node ? 'Node settings' : 'Add node'
@@ -63,7 +64,7 @@ export function NodeInspector({
     !!value && Number.isFinite(Number(value)) && Math.abs(Number(value)) <= positionLimit
   const positionInvalid =
     (customPosition && (!coordinate(x) || !coordinate(y))) ||
-    (node?.position !== undefined && !position && !customPosition)
+    (node?.position != null && !position && !customPosition)
   const settingsInvalid =
     !configLocked &&
     ((!!label && !validLabel(label.trim())) || (allowsTimeout && !!timeout && !validTimeout(Number(timeout))))
@@ -92,9 +93,13 @@ export function NodeInspector({
           label.trim() || undefined,
           allowsTimeout && timeout ? Number(timeout) : undefined,
         )
-        if (customPosition && (!position || Number(x) !== position.x || Number(y) !== position.y))
+        if (
+          draftPosition &&
+          customPosition &&
+          (!position || Number(x) !== position.x || Number(y) !== position.y)
+        )
           next = moveNode(next, { x: Number(x), y: Number(y) })
-        if (!customPosition && position) {
+        if (draftPosition && !customPosition && position) {
           const extraKeys = Object.keys(position).filter((k) => !['x', 'y'].includes(k))
           if (!extraKeys.length) delete next.position
         }
@@ -196,7 +201,7 @@ export function NodeInspector({
               max={positionLimit}
               step="any"
               value={x}
-              onChange={(e) => setX(e.target.value)}
+              onChange={(e) => setDraftPosition({ x: e.target.value, y })}
               readOnly={!editable}
             />
           </label>
@@ -208,7 +213,7 @@ export function NodeInspector({
               max={positionLimit}
               step="any"
               value={y}
-              onChange={(e) => setY(e.target.value)}
+              onChange={(e) => setDraftPosition({ x, y: e.target.value })}
               readOnly={!editable}
             />
           </label>
