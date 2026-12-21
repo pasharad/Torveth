@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+	"torveth/contracts"
 	"torveth/examples"
 	pb "torveth/gen/platform/runtime/v1"
 	"torveth/internal/control"
@@ -54,6 +56,35 @@ func TestControlPlane(t *testing.T) {
 		require.NoError(t, err)
 		defer conn.Close()
 		d.Clients[name] = pb.NewRuntimeWorkerClient(conn)
+	}
+	builds := []string{"eino", "langgraph"}
+	packages := map[string]string{}
+	if os.Getenv("TORVETH_TEST_SDK") == "1" {
+		for _, language := range []string{"go", "python"} {
+			program := []string{"python3", "-IB", "../../examples/plugins/python/summary.py"}
+			if language == "go" {
+				program = []string{filepath.Join(t.TempDir(), "go-summary")}
+				out, err := exec.CommandContext(ctx, "go", "build", "-o", program[0], "../../examples/plugins/go").CombinedOutput()
+				require.NoError(t, err, "%s", out)
+			}
+			raw, err := exec.CommandContext(ctx, program[0], program[1:]...).Output()
+			require.NoError(t, err)
+			var pkg struct{ Manifest json.RawMessage }
+			require.NoError(t, json.Unmarshal(raw, &pkg))
+			_, m, err := contracts.ParsePlugin(pkg.Manifest)
+			require.NoError(t, err)
+			key := m.Component.Digest
+			builds = append(builds, key)
+			packages[key] = string(raw)
+			cmd := exec.CommandContext(ctx, program[0], append(program[1:], "--database", filepath.Join(t.TempDir(), "plugin.db"))...)
+			address, _ := startProcess(t, cmd)
+			_, port, err := net.SplitHostPort(address)
+			require.NoError(t, err)
+			conn, err := fixture.DialRuntime(port)
+			require.NoError(t, err)
+			defer conn.Close()
+			d.Clients[key] = pb.NewRuntimeWorkerClient(conn)
+		}
 	}
 	w := worker.New(api.Temporal, fixture.ControlQueue, worker.Options{})
 	d.Register(w)
@@ -122,12 +153,26 @@ func TestControlPlane(t *testing.T) {
 	check(owner, "POST", project+"/workflows/validate", examples.APIQA, "", 200)
 	draftBody := `{"name":"test","graph":` + examples.APIQA + `}`
 	draft := project + "/workflows/" + post(project+"/workflows", draftBody)
-	for index, framework := range []string{"eino", "langgraph"} {
-		component := post(ws+"/components", `{"framework":"`+framework+`"}`)
+	for index, framework := range builds {
+		var component string
+		if pkg := packages[framework]; pkg != "" {
+			check(viewer, "POST", ws+"/components/import", pkg, "", 403)
+			component = post(ws+"/components/import", pkg)
+			code, exported := call(owner, "GET", ws+"/components/"+component+"/export", "", "")
+			require.Equal(t, 200, code)
+			require.JSONEq(t, pkg, string(exported))
+			check(owner, "GET", other+"/components/"+component+"/export", "", "", 404)
+		} else {
+			component = post(ws+"/components", `{"framework":"`+framework+`"}`)
+		}
 		trust := ws + "/components/" + component + "/trust"
 		publish := fmt.Sprintf(`{"component":%q,"revision":%d}`, component, index+1)
 		check(owner, "POST", draft+"/publish", publish, "", 403)
 		check(owner, "PUT", trust, `{"approved":true}`, "", 200)
+		if packages[framework] != "" {
+			check(owner, "POST", draft+"/publish", publish, "", 400)
+			publish = `{"config":{"prefix":"Checks"},` + publish[1:]
+		}
 		version := post(draft+"/publish", publish)
 		_, err = store.Exec(ctx, `UPDATE versions SET graph='{}' WHERE id=$1`, version)
 		require.Error(t, err)
@@ -189,7 +234,11 @@ func TestControlPlane(t *testing.T) {
 		require.NoError(t, replayer.ReplayWorkflowExecution(ctx, api.Temporal.WorkflowService(), nil, "default", workflow.Execution{ID: id, RunID: original.(string)}))
 		current = check(owner, "GET", run, "", "", 200)
 		require.Equal(t, version, current["version"])
-		require.Contains(t, fmt.Sprint(current["report"]), "received 503")
+		if packages[framework] != "" {
+			require.Contains(t, fmt.Sprint(current["report"]), "Checks: FAIL (HTTP 503)")
+		} else {
+			require.Contains(t, fmt.Sprint(current["report"]), "received 503")
+		}
 		approval := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)
 		require.Equal(t, "Checked target", approval["Reason"])
 		_, err = time.Parse(time.RFC3339Nano, approval["DecidedAt"].(string))
@@ -197,6 +246,14 @@ func TestControlPlane(t *testing.T) {
 		ref := &pb.ExecutionRef{WorkspaceId: strings.TrimPrefix(ws, "/v1/workspaces/"), ExecutionId: original.(string) + "/triage/1"}
 		_, err = d.Clients[framework].GetExecution(ctx, ref)
 		require.NoError(t, err)
+		if packages[framework] != "" {
+			stream, err := d.Clients[framework].StreamEvents(ctx, &pb.StreamRequest{Execution: ref, AfterSequence: 1})
+			require.NoError(t, err)
+			item, err := stream.Recv()
+			require.NoError(t, err)
+			require.Equal(t, "PROGRESS", item.GetEvent().Type)
+			require.JSONEq(t, `{"percent":50}`, string(item.GetEvent().Payload.GetJson()))
+		}
 		ref.WorkspaceId = "demo"
 		_, err = d.Clients[framework].GetExecution(ctx, ref)
 		require.Error(t, err)
