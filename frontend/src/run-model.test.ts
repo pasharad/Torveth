@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { starter } from './graph'
-import { type Run, type TestCase, testRows, testStatus, runStatus, approvals } from './run-model'
+import { type Run, type TestCase, testRows, testStatus, runStatus, approvals, terminal } from './run-model'
 
 const test: TestCase = { Method: 'GET', Path: '/health', Expected: 200, Target: 'fixture/v1/unavailable' }
 const evidence = { Actual: 503, Verdict: 'FAIL', BodyDigest: 'digest' }
@@ -41,6 +41,8 @@ it('renders one outcome per HTTP node and separates execution status from its ve
   expect(testStatus(testRows(run)[0]).label).toBe('Test failed')
 })
 it('keeps missing and skipped outcomes separate', () => {
+  expect(terminal('OUTCOME_UNKNOWN')).toBe(true)
+  expect(runStatus('OUTCOME_UNKNOWN').label).toBe('Outcome unknown')
   expect(testStatus(testRows({ ...run, report: null })[0]).label).toBe('Outcome unknown')
   expect(testStatus({ id: 'execute', state: 'SKIPPED' }).label).toBe('Skipped')
 })

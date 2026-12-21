@@ -37,9 +37,6 @@ function RunList({ scope }: { scope: Scope }) {
           </button>
         </div>
       </Header>
-      <ErrorNotice error={runs.isRefetchError ? runs.error : null}>
-        Could not refresh runs. Showing the last available list.
-      </ErrorNotice>
       <Resource query={runs} name="runs">
         {(items) =>
           items.length ? (

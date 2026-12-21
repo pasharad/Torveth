@@ -76,7 +76,7 @@ export function WorkflowCanvas(props: CanvasProps) {
   )
 }
 function Canvas({ graph, editable, selected, invalid, inspect, change }: CanvasProps) {
-  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({})
+  const [positions, setPositions] = useState(() => new Map<string, { x: number; y: number }>())
   const [wire, setWire] = useState<number>()
   const [feedback, setFeedback] = useState('')
   const flow = useReactFlow()
@@ -84,7 +84,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change }: CanvasP
   const nodes: FlowNode[] = graph.nodes.map((n, i) => ({
     id: n.id,
     type: 'step',
-    position: positions[n.id] ?? defaults.get(n.id)!,
+    position: positions.get(n.id) ?? defaults.get(n.id)!,
     data: {
       component: n.component,
       invalid: invalid.includes(n.id),
@@ -105,7 +105,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change }: CanvasP
         : graph.edges.map((e, i) => (i === index ? connection : e)),
     )
     setWire(undefined)
-    setFeedback('Connection saved to draft.')
+    setFeedback('Connection applied. Save the draft to keep it.')
   }
   return (
     <section className="panel stack" aria-label="Workflow canvas">
@@ -135,7 +135,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change }: CanvasP
                 for (const c of changes)
                   if (c.type === 'position' && c.position) {
                     const position = c.position
-                    setPositions((p) => ({ ...p, [c.id]: position }))
+                    setPositions((p) => new Map(p).set(c.id, position))
                   }
               }}
               onConnect={(c) => update(arc(c))}

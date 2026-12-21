@@ -48,8 +48,12 @@ export default function Workflows({ scope, draftId }: { scope: Scope; draftId?: 
               draft={verified}
               initial={graph}
               revisions={versions.data}
+              versionsError={versions.error}
+              loadingVersions={versions.isFetching}
               refreshVersions={() => versions.refetch()}
-              reload={() => drafts.refetch().then((q) => q.data?.find((d) => d.id === draftId))}
+              reload={() =>
+                drafts.refetch().then((q) => (q.isSuccess ? q.data.find((d) => d.id === draftId) : undefined))
+              }
             />
           )
         }}
@@ -128,6 +132,8 @@ function Builder({
   draft,
   initial,
   revisions,
+  versionsError,
+  loadingVersions,
   refreshVersions,
   reload,
 }: {
@@ -135,6 +141,8 @@ function Builder({
   draft: Draft
   initial: Graph
   revisions?: Version[]
+  versionsError: Error | null
+  loadingVersions: boolean
   refreshVersions: () => void
   reload: () => Promise<Draft | undefined>
 }) {
@@ -275,7 +283,13 @@ function Builder({
                 <button
                   className="primary"
                   onClick={() => setShowPublish(true)}
-                  disabled={dirty || busy || !revisions || matches.some((v) => v.revision === saved.revision)}
+                  disabled={
+                    dirty ||
+                    busy ||
+                    !revisions ||
+                    !!versionsError ||
+                    matches.some((v) => v.revision === saved.revision)
+                  }
                 >
                   Publish
                 </button>
@@ -393,6 +407,16 @@ function Builder({
             closeInspect()
           }}
         />
+      )}
+      {versionsError && (
+        <div className="stack">
+          <ErrorNotice error={versionsError}>Could not refresh published versions.</ErrorNotice>
+          <div>
+            <button disabled={loadingVersions} onClick={refreshVersions}>
+              Retry published versions
+            </button>
+          </div>
+        </div>
       )}
       {showPublish && (
         <Publish

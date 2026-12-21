@@ -55,9 +55,6 @@ export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
               </button>
             </div>
           </Header>
-          <ErrorNotice error={run.isRefetchError ? run.error : null}>
-            Current status could not be verified. Showing the last available projection.
-          </ErrorNotice>
           <div className="stack">
             {view === 'overview' ? (
               <Overview
@@ -140,6 +137,12 @@ function Overview({
         {!terminal(run.state) && (
           <p>Control’s projection can lag behind the worker. Refreshing only reads this run.</p>
         )}
+        {run.state === 'OUTCOME_UNKNOWN' && (
+          <p className="notice warning">
+            Control could not establish the execution outcome. Review the observed events before starting
+            another run.
+          </p>
+        )}
       </section>
       {message && (
         <div role="status" className="notice">
@@ -199,9 +202,6 @@ function Overview({
           </button>
         </div>
         <p>Control records changes to its projection. Several events can share the same execution status.</p>
-        <ErrorNotice error={events.isRefetchError ? events.error : null}>
-          Could not refresh observed events.
-        </ErrorNotice>
         <Resource query={events} name="events">
           {(items) =>
             items.length ? (
@@ -266,6 +266,7 @@ function Decide({
   done: (note: string) => void
 }) {
   const [reason, setReason] = useState('')
+  const [uncertainAttempt, setUncertainAttempt] = useState(false)
   const [requiresReview, setRequiresReview] = useState(false)
   const [checking, setChecking] = useState(false)
   const [note, setNote] = useState('')
@@ -326,8 +327,10 @@ function Decide({
                 error.status === 200 ||
                 error.status === 409 ||
                 error.status >= 500
-              )
+              ) {
+                setUncertainAttempt(true)
                 setRequiresReview(true)
+              }
             },
           })
         }}
@@ -339,7 +342,7 @@ function Decide({
             required
             maxLength={500}
             value={reason}
-            readOnly={busy || requiresReview}
+            readOnly={busy || uncertainAttempt}
             onChange={(e) => setReason(e.target.value)}
           />
         </label>

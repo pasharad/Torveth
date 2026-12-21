@@ -1,8 +1,8 @@
-import { StrictMode, useState } from 'react'
+import { StrictMode, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query'
-import { API, control, type Identified } from './control'
+import { API, control, type Identified, type Request } from './control'
 import { ErrorNotice } from './ui'
 import { Studio } from './studio'
 import '@fontsource/inter/latin-400.css'
@@ -54,10 +54,13 @@ function Login({ start }: { start: (token: string, actor: string) => void }) {
 }
 
 function App() {
-  const [session, setSession] = useState<{ token: string; actor: string; cache: QueryClient }>()
+  const [session, setSession] = useState<{ request: Request; actor: string; cache: QueryClient }>()
+  const current = useRef<QueryClient>(undefined)
   const [notice, setNotice] = useState('')
-  function end(message: string) {
-    session?.cache.clear()
+  function end(cache: QueryClient, message: string) {
+    if (current.current !== cache) return
+    current.current = undefined
+    cache.clear()
     setSession(undefined)
     setNotice(message)
   }
@@ -70,22 +73,24 @@ function App() {
           </div>
         )}
         <Login
-          start={(token, actor) =>
-            setSession({
-              token,
-              actor,
-              cache: new QueryClient({
-                defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, gcTime: 0 } },
-              }),
+          start={(token, actor) => {
+            const cache = new QueryClient({
+              defaultOptions: {
+                queries: { retry: false, refetchOnWindowFocus: false, gcTime: 0 },
+                mutations: { gcTime: 0 },
+              },
             })
-          }
+            current.current = cache
+            const request = control(token, () => end(cache, 'The token is no longer valid. Sign in again.'))
+            setSession({ request, actor, cache })
+          }}
         />
       </>
     )
   return (
     <QueryClientProvider client={session.cache}>
-      <API.Provider value={control(session.token, () => end('The token is no longer valid. Sign in again.'))}>
-        <Studio actor={session.actor} logout={() => end('Signed out.')} />
+      <API.Provider value={session.request}>
+        <Studio actor={session.actor} logout={() => end(session.cache, 'Signed out.')} />
       </API.Provider>
     </QueryClientProvider>
   )

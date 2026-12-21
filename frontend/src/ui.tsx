@@ -37,6 +37,11 @@ export function Resource<T>({
     )
   return (
     <>
+      {query.isRefetchError && (
+        <ErrorNotice error={query.error}>
+          Could not refresh {name}. Showing the last available data.
+        </ErrorNotice>
+      )}
       <span className="sr-only" role="status">
         Loaded {name}.
       </span>
@@ -71,8 +76,14 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
+    const trigger = document.activeElement
     dialog.showModal()
-    return () => dialog.close()
+    return () => {
+      dialog.close()
+      requestAnimationFrame(() => {
+        if (!dialog.open && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
+      })
+    }
   }, [])
   return (
     <dialog

@@ -42,7 +42,7 @@ export type TestRow = { id: string; state?: string; evidence?: Evidence; test?: 
 export const active = (state: string | undefined) =>
   !!state && ['PENDING_START', 'RUNNING', 'WAITING_APPROVAL', 'CANCELLING'].includes(state)
 export const terminal = (state: string | undefined) =>
-  !!state && ['COMPLETED', 'CANCELLED', 'FAILED'].includes(state)
+  !!state && ['COMPLETED', 'CANCELLED', 'FAILED', 'OUTCOME_UNKNOWN'].includes(state)
 export const canCancel = (state: string) => ['PENDING_START', 'RUNNING', 'WAITING_APPROVAL'].includes(state)
 export function runStatus(state: string | undefined): { label: string; tone?: string } {
   switch (state) {
@@ -60,6 +60,8 @@ export function runStatus(state: string | undefined): { label: string; tone?: st
       return { label: 'Completed' }
     case 'FAILED':
       return { label: 'Execution failed', tone: 'error' }
+    case 'OUTCOME_UNKNOWN':
+      return { label: 'Outcome unknown', tone: 'warning' }
     default:
       return { label: 'Status unknown', tone: 'warning' }
   }
