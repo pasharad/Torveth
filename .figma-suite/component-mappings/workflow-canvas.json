@@ -1,0 +1,12 @@
+{
+  "id": "workflow-canvas",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:202",
+    "componentName": "Workflow canvas",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative 820x241 canvas panel, radius 14, with three node cards and a flow caption. Pan/zoom, connectors, drag/drop and validation highlighting are not designed; legacy 6:121 shows only a static canvas too."
+}

@@ -1,0 +1,12 @@
+{
+  "id": "evidence-drawer",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:23",
+    "componentName": "Test evidence drawer",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative 560x900 desktop evidence drawer (76:23) and 390x778 mobile full-width sheet (76:47). Shows expected/actual comparison and metadata; missing/restricted evidence and error states are specified only as copy in 76:24."
+}

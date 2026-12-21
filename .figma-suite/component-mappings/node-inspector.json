@@ -1,0 +1,12 @@
+{
+  "id": "node-inspector",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:17",
+    "componentName": "Node settings inspector",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative 320x900 right inspector panel with Node name, Test suite, Environment, Timeout fields and Discard/Apply. Tablet variant is a 360-wide drawer (76:44). No real form control states exist in Figma."
+}

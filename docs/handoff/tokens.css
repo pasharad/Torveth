@@ -1,0 +1,140 @@
+/* Torveth QA workspace tokens — proposed handoff from Figma frames 76:*.
+ * Source: docs/handoff/tokens.json. The Figma file has no variables/styles.
+ * Do not add a legacy 6:* or wireframe 62:* value here; those are separate visual generations.
+ */
+:root {
+  color-scheme: light;
+
+  /* Color */
+  --color-canvas: #f7f1e3;
+  --color-navigation: #254337;
+  --color-surface: #fffcf5;
+  --color-surface-muted: #f4f5ec;
+  --color-surface-subtle: #e7efdf;
+  --color-border: #d7ddcf;
+  --color-text-primary: #23392f;
+  --color-text-heading: #254337;
+  --color-text-muted: #4c6457;
+  --color-on-action: #fffcf5;
+  --color-on-navigation: #fffcf5;
+  --color-navigation-accent: #a8c9a3;
+  --color-action-primary: #254337;
+  --color-selected: #a8c9a3;
+  --color-on-selected: #254337;
+  --color-success-surface: #a8c9a3;
+  --color-success-text: #254337;
+  --color-success-subtle: #e7efdf;
+  --color-error-surface: #f8e4e0;
+  --color-error-text: #822e32;
+  --color-warning-surface: #f4e8ca;
+  --color-warning-text: #694d13;
+  --color-neutral-surface: #f4f5ec;
+  --color-neutral-text: #4c6457;
+  --color-scrim: rgba(37, 67, 55, 0.26);
+  /* No focus style exists in Figma. Proposed for WCAG 2.2 AA visible focus. */
+  --color-focus-ring: #254337;
+
+  /* Typography */
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --text-display: 42px;
+  --leading-display: 56px;
+  --weight-display: 700;
+
+  --text-page-title: 32px;
+  --leading-page-title: 43px;
+  --weight-page-title: 700;
+
+  --text-panel-title: 28px;
+  --leading-panel-title: 37px;
+  --weight-panel-title: 700;
+
+  --text-mobile-title: 27px;
+  --leading-mobile-title: 36px;
+  --weight-mobile-title: 700;
+
+  --text-section-title: 24px;
+  --leading-section-title: 32px;
+  --weight-section-title: 700;
+
+  --text-brand: 22px;
+  --leading-brand: 30px;
+  --weight-brand: 700;
+
+  --text-brand-compact: 18px;
+  --leading-brand-compact: 24px;
+  --weight-brand-compact: 700;
+
+  --text-subsection-title: 20px;
+  --leading-subsection-title: 27px;
+  --weight-subsection-title: 700;
+
+  --text-card-title: 19px;
+  --leading-card-title: 26px;
+  --weight-card-title: 700;
+
+  --text-subheading: 16px;
+  --leading-subheading: 22px;
+  --weight-subheading: 700;
+
+  --text-body: 15px;
+  --leading-body: 20px;
+  --weight-body: 400;
+  --weight-body-strong: 600;
+  --weight-nav: 500;
+  --weight-nav-active: 700;
+
+  --text-body-sm: 14px;
+  --leading-body-sm: 19px;
+  --weight-body-sm: 400;
+  --weight-body-sm-strong: 600;
+
+  --text-label: 13px;
+  --leading-label: 18px;
+  --weight-label: 500;
+  --weight-caption: 400;
+
+  --text-overline: 12px;
+  --leading-overline: 16px;
+  --weight-overline: 700;
+
+  --text-micro: 11px;
+  --leading-micro: 15px;
+  --weight-micro: 700;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Radii */
+  --radius-pill: 6px;
+  --radius-control: 8px;
+  --radius-button: 9px;
+  --radius-callout: 10px;
+  --radius-card: 12px;
+  --radius-panel: 14px;
+  --radius-dialog: 16px;
+
+  /* Layout */
+  --layout-sidebar-desktop: 220px;
+  --layout-content-padding-desktop: 40px;
+  --layout-inspector-desktop: 320px;
+  --layout-evidence-drawer-desktop: 560px;
+  --layout-compact-nav-height: 66px;
+  --layout-content-padding-tablet: 24px;
+  --layout-drawer-tablet: 360px;
+  --layout-content-padding-mobile: 16px;
+  --layout-dialog-width: 480px;
+  --layout-control-height: 44px;
+  --layout-button-height: 43px;
+  --layout-touch-target-min: 44px;
+
+  /* No shadows exist in the canonical frames. */
+  --shadow-flat: none;
+}

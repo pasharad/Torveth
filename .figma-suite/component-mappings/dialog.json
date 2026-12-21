@@ -1,0 +1,12 @@
+{
+  "id": "dialog",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:5",
+    "componentName": "Create project dialog",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative 480x426 modal with radius 16 on a 26%-opacity #254337 scrim. Also used at 358-wide mobile sheet (76:41). Focus trap, close affordance and inline error placement are not designed."
+}

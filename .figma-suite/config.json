@@ -1,0 +1,44 @@
+{
+  "name": "Torveth Frontend Design",
+  "mode": "codebase",
+  "projectPath": ".",
+  "workspaceLocation": "project",
+  "generatedAt": "2026-12-21T15:00:00Z",
+  "libraries": [],
+  "designFiles": [
+    {
+      "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+      "name": "Torveth - Frontend design"
+    }
+  ],
+  "namingPreset": "code-first",
+  "platform": "web-responsive",
+  "fileLayout": "custom",
+  "componentLayout": "compact",
+  "darkModeStrategy": "duplicate-frames",
+  "frameWidth": 1440,
+  "frameHeight": 900,
+  "tokenSource": "dtf",
+  "tokenPaths": {
+    "colors": ["docs/handoff/tokens.json"],
+    "typography": ["docs/handoff/tokens.json"],
+    "spacing": ["docs/handoff/tokens.json"],
+    "radii": ["docs/handoff/tokens.json"],
+    "shadows": ["docs/handoff/tokens.json"]
+  },
+  "cssVarsPath": "docs/handoff/tokens.css",
+  "tailwindConfigPath": "docs/handoff/tailwind.preset.cjs",
+  "componentPaths": [],
+  "collections": {
+    "primitives": "Primitives (not present in Figma)",
+    "semantic": "Semantic (not present in Figma)",
+    "typography": "Typography (not present in Figma)",
+    "spacing": "Spacing (not present in Figma)"
+  },
+  "modes": {
+    "light": "Light",
+    "dark": "Legacy 6:* duplicates only; canonical 76:* has no dark mode"
+  },
+  "designMdPath": "DESIGN.md",
+  "codeRulesPath": "code-rules.md"
+}
