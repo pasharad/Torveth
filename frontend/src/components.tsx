@@ -196,7 +196,9 @@ function Trust({
           ? 'This changes the workspace trust record. SDK tools remain available only through the SDK or local tools.'
           : component.approved
             ? 'Revocation blocks new runs, approvals and future triage calls. Calls already admitted may finish.'
-            : 'Approval allows this build to be used when publishing and running workflows.'}
+            : isSdk(component)
+              ? 'Approval makes this agent eligible for publication. Execution requires its operator-installed worker.'
+              : 'Approval allows this build to be used when publishing and running workflows.'}
       </p>
       <p>
         <strong>

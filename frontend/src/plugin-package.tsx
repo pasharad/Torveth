@@ -23,6 +23,24 @@ export function PluginMetadata({ manifest }: { manifest: PluginManifest }) {
           <dt>SDK compatibility</dt>
           <dd>{manifest.sdk_compatibility}</dd>
         </div>
+        {typeof manifest.build_digest === 'string' && (
+          <div>
+            <dt>Build digest</dt>
+            <dd>{manifest.build_digest}</dd>
+          </div>
+        )}
+        {typeof manifest.input_schema === 'string' && (
+          <div>
+            <dt>Input schema</dt>
+            <dd>{manifest.input_schema}</dd>
+          </div>
+        )}
+        {typeof manifest.output_schema === 'string' && (
+          <div>
+            <dt>Output schema</dt>
+            <dd>{manifest.output_schema}</dd>
+          </div>
+        )}
       </dl>
       <dl className="plugin-metadata">
         <dt>Declared permissions</dt>
