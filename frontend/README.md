@@ -1,0 +1,34 @@
+# Torveth Studio
+
+Studio is the local browser interface for Torveth Control. It uses React, TypeScript, Vite and React Flow. The application imports the canonical design tokens and API QA starter graph directly from the repository handoff and examples.
+
+## Start locally
+
+1. Start the API, Temporal and the fixture workers as described in [Local Control Plane](../docs/control.md). Provision a disposable principal with `control provision`.
+2. Use Node.js 22.12+ or 24 LTS. From `frontend/`, run `npm ci` and `npm run dev`.
+3. Open the loopback address Vite prints and paste the provisioned bearer token. The browser sends it only to the same-origin `/v1/` routes. Vite forwards those requests to `127.0.0.1:8080`. Studio forgets the session on reload or sign-out. Keep both services on loopback and use development credentials only.
+
+## First workflow
+
+1. Create a workspace and a project. The workspace creator becomes its owner.
+2. In **Components**, register an installed Eino or LangGraph triage build and approve it. Owners manage trust; editors can register builds. Verify a worker for the selected framework is running.
+3. Open the project and create a workflow. Studio loads [`examples/api-qa.json`](../examples/api-qa.json). Inspect nodes on the canvas or under **Browse nodes**, and add or edit typed links under **Connections**. Canvas positions are local and are laid out afresh when the editor reopens.
+4. Use **Validate** to locate graph issues. Save any changes, then publish using an approved component ID. Each published revision is immutable; edits create a new draft revision.
+5. Start a run from the published version and select a fixture scenario. Save the idempotency key if you need to retry the same start request after a lost response. Reuse the key only with the same version/project/scenario; a different request needs a new key.
+6. Wait for the projection to show a pending approval, then approve or reject with a reason. Healthy checks return HTTP 200; the unavailable fixture returns HTTP 503 in a completed execution. You can also request cancellation and monitor its progress.
+7. Open **Test report** for one row per HTTP node, inspect the expected and actual status and the evidence metadata, or download the current projection as JSON. The projection does not include the response body.
+
+The Workflows and Runs navigation lists are project-scoped. Selecting either destination without a project opens a project picker. Viewers can inspect existing data; editors and owners can save, publish, run, decide and cancel. Membership, provisioning and audit workflows remain outside Studio.
+
+Polls read the status projection and timeline separately. Status may lag an accepted action. After an uncertain approval response, check the gate before retrying. Refresh and export operate on the same run and do not start another one.
+
+## Checks
+
+```sh
+npm run build
+npm test
+npx playwright install chromium
+npm run test:e2e
+```
+
+The browser suite includes a read-only role check with a test API adapter. For the live journey, set `TORVETH_TEST_CREDENTIAL_FILE` to a local provisioning JSON file containing `token`. Use a disposable Control database; the live test creates workspaces, projects, drafts, published versions and runs. Set `TORVETH_TEST_CHROME=1` to use a locally installed Chrome. The Playwright config disables traces, screenshots and video because the browser test enters a real development credential.
