@@ -73,7 +73,30 @@ def describe(
 def _validate(m):
     pattern = r"[a-z][a-z0-9_.-]{0,63}"
     if (
-        m["kind"] not in ("agent", "tool")
+        set(m)
+        != {
+            "schema",
+            "id",
+            "name",
+            "version",
+            "kind",
+            "language",
+            "entrypoint",
+            "sdk_compatibility",
+            "permissions",
+            "required_features",
+            "input_schema",
+            "output_schema",
+            "config_schema",
+            "build_digest",
+        }
+        or m["schema"] != "torveth.plugin/v1"
+        or m["entrypoint"] != "triage"
+        or not re.fullmatch(r"sha256:[0-9a-f]{64}", m["build_digest"])
+        or m["required_features"] != ["structured-output"]
+        or m["input_schema"] != "triage-v1.json#/$defs/input"
+        or m["output_schema"] != "triage-v1.json#/$defs/output"
+        or m["kind"] not in ("agent", "tool")
         or not re.fullmatch(pattern, m["id"])
         or not re.fullmatch(
             r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}", m["version"]
@@ -107,6 +130,11 @@ def _validate(m):
             or key in {"suspend", "hold", "constructor", "prototype"}
             or field.get("type") not in allowed
             or set(field) - allowed[field["type"]]
+            or any(
+                type(value) is not int or not -(2**31) <= value < 2**31
+                for prop, value in field.items()
+                if prop != "type"
+            )
             or not 1 <= field.get("maxLength", 256) <= 256
             or field.get("minimum", -(2**31)) > field.get("maximum", 2**31 - 1)
         ):

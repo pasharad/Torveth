@@ -81,6 +81,11 @@ func (s ConfigSchema) valid() bool {
 				return false
 			}
 		case "integer":
+			for _, limit := range []*int{p.Minimum, p.Maximum} {
+				if limit != nil && (*limit < -2147483648 || *limit > 2147483647) {
+					return false
+				}
+			}
 			if p.Minimum != nil && p.Maximum != nil && *p.Minimum > *p.Maximum {
 				return false
 			}
@@ -133,7 +138,13 @@ func ParsePlugin(raw []byte) (Plugin, *pb.Manifest, error) {
 	var p Plugin
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if len(raw) > 16384 || d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF || p.Schema != "torveth.plugin/v1" || !pluginID.MatchString(p.ID) || !pluginVersion.MatchString(p.Version) || !buildDigest.MatchString(p.Build) || strings.TrimSpace(p.Name) == "" || len(p.Name) > 128 || strings.ContainsAny(p.Name, "<>&\u2028\u2029") || (p.Kind != "agent" && p.Kind != "tool") || (p.Language != "go" && p.Language != "python") || p.Entrypoint != "triage" || p.SDK != "1" || p.Permissions == nil || len(p.Permissions) != 0 || !slices.Equal(p.Required, []string{"structured-output"}) || p.Input != "triage-v1.json#/$defs/input" || p.Output != "triage-v1.json#/$defs/output" || !p.Config.valid() {
+	if len(raw) > 16384 || !utf8.Valid(raw) || d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF ||
+		p.Schema != "torveth.plugin/v1" || !pluginID.MatchString(p.ID) || !pluginVersion.MatchString(p.Version) ||
+		!buildDigest.MatchString(p.Build) || strings.TrimSpace(p.Name) == "" || len(p.Name) > 128 ||
+		strings.ContainsAny(p.Name, "<>&\u2028\u2029") || (p.Kind != "agent" && p.Kind != "tool") ||
+		(p.Language != "go" && p.Language != "python") || p.Entrypoint != "triage" || p.SDK != "1" ||
+		p.Permissions == nil || len(p.Permissions) != 0 || !slices.Equal(p.Required, []string{"structured-output"}) ||
+		p.Input != "triage-v1.json#/$defs/input" || p.Output != "triage-v1.json#/$defs/output" || !p.Config.valid() {
 		return Plugin{}, nil, badPlugin
 	}
 	// Encode through an object with sorted keys, mirroring the Python SDK.
