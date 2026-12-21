@@ -77,6 +77,7 @@ type descriptor struct{ inputs, outputs ports }
 
 // Closed fixture catalog. The graph cannot supply its own port declarations.
 var catalog = map[string]descriptor{
+	"merge@1.0.0":     {ports{"left": "Analysis", "right": "Analysis"}, ports{"analysis": "Analysis"}},
 	"spec@1.0.0":      {nil, ports{"spec": "Spec"}},
 	"retrieve@1.0.0":  {ports{"spec": "Spec"}, ports{"context": "Context"}},
 	"filter@1.0.0":    {ports{"context": "Context"}, ports{"context": "Context"}},

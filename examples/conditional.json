@@ -1,0 +1,31 @@
+{
+  "version":"torveth.graph/v0.1",
+  "nodes":[
+    {"id":"spec","component":"spec@1.0.0"},
+    {"id":"knowledge","component":"retrieve@1.0.0"},
+    {"id":"plan","component":"planner@1.0.0"},
+    {"id":"review","component":"approval@1.0.0"},
+    {"id":"generate","component":"generate@1.0.0"},
+    {"id":"execute","component":"http@1.0.0","config":{"version":1,"timeout_seconds":5}},
+    {"id":"verdict","component":"condition@1.0.0"},
+    {"id":"passed","component":"triage@1.0.0"},
+    {"id":"failed","component":"triage@1.0.0"},
+    {"id":"combine","component":"merge@1.0.0"},
+    {"id":"report","component":"report@1.0.0"}
+  ],
+  "edges":[
+    {"from":"spec","output":"spec","to":"knowledge","input":"spec"},
+    {"from":"spec","output":"spec","to":"plan","input":"spec"},
+    {"from":"knowledge","output":"context","to":"plan","input":"context"},
+    {"from":"plan","output":"plan","to":"review","input":"plan"},
+    {"from":"review","output":"approved","to":"generate","input":"plan"},
+    {"from":"generate","output":"tests","to":"execute","input":"tests"},
+    {"from":"execute","output":"result","to":"verdict","input":"result"},
+    {"from":"verdict","output":"pass","to":"passed","input":"result"},
+    {"from":"verdict","output":"fail","to":"failed","input":"result"},
+    {"from":"passed","output":"analysis","to":"combine","input":"left"},
+    {"from":"failed","output":"analysis","to":"combine","input":"right"},
+    {"from":"execute","output":"result","to":"report","input":"result"},
+    {"from":"combine","output":"analysis","to":"report","input":"analysis"}
+  ]
+}
