@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { importManifest, publishChoices } from './plugin'
+import { importManifest, publishChoices, readPluginPackage } from './plugin'
 import { starter } from './graph'
 import { type Component } from './control'
 
@@ -45,6 +45,17 @@ describe('SDK manifests', () => {
     expect(() =>
       importManifest(JSON.stringify({ ...manifest, description: 'x'.repeat(1024 * 1024) })),
     ).toThrow('at most 1 MiB')
+  })
+  it('round-trips real SDK package envelopes for both runtimes and wraps raw manifests once', () => {
+    for (const language of ['go', 'python']) {
+      const inner = { ...manifest, language, id: `qa.${language}-summary` }
+      const envelope = { manifest: inner }
+      const exported = readPluginPackage(envelope)
+      expect(exported).toEqual(envelope)
+      expect(importManifest(JSON.stringify(exported))).toEqual(inner)
+      expect({ manifest: importManifest(JSON.stringify(inner)) }).toEqual(envelope)
+    }
+    expect(() => importManifest(JSON.stringify({ manifest: { manifest } }))).toThrow(/Choose a torveth/)
   })
   it('binds approved agents to a fixture triage slot while retaining legacy selection', () => {
     const items = [

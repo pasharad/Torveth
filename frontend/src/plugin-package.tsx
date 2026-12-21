@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { type Component, type Identified, useWrite } from './control'
-import { downloadJson, importManifest, readManifest, type PluginManifest } from './plugin'
+import { downloadJson, importManifest, readManifest, readPluginPackage, type PluginManifest } from './plugin'
 import { Dialog, ErrorNotice } from './ui'
 
 export function PluginMetadata({ manifest }: { manifest: PluginManifest }) {
@@ -90,8 +90,8 @@ export function ImportPlugin({ path, close, done }: { path: string; close: () =>
   return (
     <Dialog title="Import plugin manifest" close={close} busy={save.isPending}>
       <p>
-        Import a JSON manifest to register package metadata. An operator installs and configures trusted
-        workers separately. Choose a file that contains no secrets.
+        Import an SDK package or a raw JSON manifest to register package metadata. An operator installs and
+        configures trusted workers separately. Choose a file that contains no secrets.
       </p>
       <form
         className="stack"
@@ -148,12 +148,11 @@ export function ImportPlugin({ path, close, done }: { path: string; close: () =>
 export function ExportPlugin({ path, component }: { path: string; component: Component }) {
   const download = useWrite(
     async (api) => {
-      const result = await api<{ manifest: unknown }>(`${path}/${component.id}/export`)
-      const manifest = readManifest(result?.manifest)
-      if (!manifest) throw new Error('Control did not return a usable plugin manifest.')
-      return manifest
+      const result = readPluginPackage(await api<unknown>(`${path}/${component.id}/export`))
+      if (!result) throw new Error('Control did not return a usable plugin package.')
+      return result
     },
-    (manifest) => downloadJson(manifest, `${manifest.id}-${manifest.version}.json`.replace(/[^\w.-]/g, '_')),
+    (pkg) => downloadJson(pkg, `${pkg.manifest.id}-${pkg.manifest.version}.json`.replace(/[^\w.-]/g, '_')),
   )
   return (
     <>

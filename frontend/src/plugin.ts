@@ -15,6 +15,8 @@ export type PluginManifest = Record<string, unknown> & {
   config_schema?: unknown
 }
 
+export type PluginPackage = { manifest: PluginManifest }
+
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
@@ -35,6 +37,11 @@ export function readManifest(value: unknown): PluginManifest | undefined {
   )
     return
   return value as PluginManifest
+}
+
+export function readPluginPackage(value: unknown): PluginPackage | undefined {
+  const manifest = isRecord(value) && readManifest(value.manifest)
+  return manifest ? { manifest } : undefined
 }
 
 export const isSdk = (component: Component) =>
@@ -65,9 +72,8 @@ export function importManifest(text: string): PluginManifest {
   } catch {
     throw new Error('The file is not valid JSON.')
   }
-  const manifest = readManifest(object)
-  if (!manifest)
-    throw new Error('Choose a torveth.plugin/v1 agent or tool manifest with its package metadata.')
+  const manifest = readPluginPackage(object)?.manifest ?? readManifest(object)
+  if (!manifest) throw new Error('Choose a torveth.plugin/v1 agent or tool package, or its raw manifest.')
   if (new TextEncoder().encode(JSON.stringify({ manifest })).length > 1024 * 1024)
     throw new Error('The import request must be at most 1 MiB.')
   return manifest

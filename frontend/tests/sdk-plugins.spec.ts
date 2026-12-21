@@ -168,7 +168,7 @@ test('validates and imports SDK metadata, changes trust, and exports a re-import
   await file.setInputFiles({
     name: 'sdk.json',
     mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(sdkManifest)),
+    buffer: Buffer.from(JSON.stringify({ manifest: sdkManifest })),
   })
   await expect(
     dialog.getByRole('region', { name: 'Manifest preview' }).getByText('None declared'),
@@ -195,7 +195,15 @@ test('validates and imports SDK metadata, changes trust, and exports a re-import
   await exportButton.click()
   const fileDownload = await download
   expect(fileDownload.suggestedFilename()).toBe('qa.health-1.0.0.json')
-  expect(JSON.parse(await readFile((await fileDownload.path())!, 'utf8'))).toEqual(sdkManifest)
+  const exportedPath = (await fileDownload.path())!
+  expect(JSON.parse(await readFile(exportedPath, 'utf8'))).toEqual({ manifest: sdkManifest })
+  await launch.click()
+  await file.setInputFiles(exportedPath)
+  await expect(
+    dialog.getByRole('region', { name: 'Manifest preview' }).getByText('Health agent'),
+  ).toBeVisible()
+  await expect(submit).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByRole('button', { name: 'Register component' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
