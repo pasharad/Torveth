@@ -1,0 +1,12 @@
+{
+  "id": "test-result-row",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:292",
+    "componentName": "Order confirmation API",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative 580x117 result row, radius 12, with failure eyebrow, title, duration and evidence affordance. Passed variant is 76:296 (Cart totals calculation). Outcome states unknown/skipped must remain distinct from failed per matrix."
+}

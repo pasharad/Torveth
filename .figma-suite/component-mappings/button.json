@@ -1,0 +1,12 @@
+{
+  "id": "button",
+  "status": "figma-only",
+  "figma": {
+    "fileKey": "ZRZjQ5WgESaUtThQsqRWCl",
+    "nodeId": "76:64",
+    "componentName": "New project",
+    "properties": [],
+    "published": false
+  },
+  "notes": "Representative primary button frame 76:64 (New project, 112x43, radius 9) and dialog actions 76:93/76:95. Primary fill #254337 with #fffcf5 text; secondary is surface with #d7ddcf border. Hover, pressed, disabled, loading and focus states are not drawn."
+}

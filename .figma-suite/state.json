@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "suiteVersion": null,
+  "syncedAt": "2026-12-21T15:27:13.733Z",
+  "tokens": {
+    "files": {
+      "docs/handoff/tokens.json": "sha256:16c82005d1c1f43f",
+      "docs/handoff/tokens.css": "sha256:0dc37e607b4f1ec4",
+      "docs/handoff/tailwind.preset.cjs": "sha256:6557d0cbf3bb58cf"
+    }
+  },
+  "designMd": {
+    "blocks": {
+      "tokens": "sha256:90728fdffa8475cf",
+      "bindings": "sha256:f74e1ea35735c2e2"
+    }
+  },
+  "mappings": {
+    "button": "sha256:6ced909640513af3",
+    "compact-navigation": "sha256:20fc4619a58b03a1",
+    "dialog": "sha256:ab616213cb85340d",
+    "evidence-drawer": "sha256:3a8ee1e982f7e8f3",
+    "form-field": "sha256:06663ef7dbe70a68",
+    "node-card": "sha256:f2c394a17fb49fbb",
+    "node-inspector": "sha256:53093ebf2c3a2f5f",
+    "project-card": "sha256:70b8b8efe01a1b48",
+    "sidebar-navigation": "sha256:4b7a640ed362b349",
+    "status-pill": "sha256:fffc55fbebe1df26",
+    "test-result-row": "sha256:aaf66519e8f51121",
+    "workflow-canvas": "sha256:b1b0f6e15979ba04",
+    "workflow-card": "sha256:fb6c1e85031aa69b"
+  }
+}
