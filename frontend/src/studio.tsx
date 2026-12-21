@@ -1,8 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation, useMatch, useNavigate } from 'react-router'
 import { type Workspace, type Project, useRead } from './control'
 import { CreateDialog, Dialog, Header, Resource } from './ui'
 import { Components } from './components'
+
+const Workflows = lazy(() => import('./workflows'))
 
 export function Studio({ actor, logout }: { actor: string; logout: () => void }) {
   const spaces = useRead<Workspace[]>('/workspaces')
@@ -130,6 +132,7 @@ function WorkspaceView({ workspace, base }: { workspace: Workspace; base: string
   const target = pathname === `${base}/runs` ? 'runs' : 'workflows'
   const selecting = pathname === `${base}/${target}`
   const projectId = useMatch('/workspaces/:workspace/projects/:project/*')?.params.project
+  const draftId = useMatch('/workspaces/:workspace/projects/:project/workflows/:draft')?.params.draft
   function content(items: Project[]): ReactNode {
     if (projectId) {
       const project = items.find((p) => p.id === projectId)
@@ -139,10 +142,11 @@ function WorkspaceView({ workspace, base }: { workspace: Workspace; base: string
             Project unavailable. <Link to={`${base}/projects`}>Return to projects</Link>
           </p>
         )
+      const scope = { workspace, project, editable, base: `${base}/projects/${project.id}` }
       return (
-        <Header path={workspace.name} title={project.name}>
-          <p>{project.description}</p>
-        </Header>
+        <Suspense fallback={<p role="status">Loading workflow studio…</p>}>
+          <Workflows key={project.id} scope={scope} draftId={draftId} />
+        </Suspense>
       )
     }
     return (

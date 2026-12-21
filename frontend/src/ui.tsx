@@ -22,7 +22,7 @@ export function Resource<T>({
   children: (data: T) => ReactNode
 }) {
   if (query.isPending) return <p role="status">Loading {name}…</p>
-  if (query.isError)
+  if (query.isError && query.data === undefined)
     return (
       <div className="stack">
         <ErrorNotice error={query.error}>Could not load {name}.</ErrorNotice>
@@ -36,7 +36,7 @@ export function Resource<T>({
       <span className="sr-only" role="status">
         Loaded {name}.
       </span>
-      {children(query.data)}
+      {children(query.data!)}
     </>
   )
 }
