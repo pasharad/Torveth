@@ -1,0 +1,121 @@
+.builder {
+  min-width: 0;
+}
+.builder > .stack {
+  gap: var(--space-4);
+}
+.builder header {
+  margin-bottom: 0;
+}
+.builder header p {
+  margin-bottom: var(--space-1);
+}
+.graph-controls label {
+  flex: 1;
+  max-width: 420px;
+}
+.graph-controls {
+  align-items: end;
+}
+.node-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-text-muted);
+  border-radius: var(--radius-card);
+  width: 220px;
+  min-height: 112px;
+}
+.node-card.selected {
+  background: var(--color-surface-subtle);
+  border: 2px solid var(--color-selected);
+}
+.node-card.invalid {
+  border: 2px solid var(--color-error-text);
+}
+.node-inspect {
+  border: 0;
+  background: transparent;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  text-align: left;
+  cursor: inherit;
+}
+.node-inspect:hover:not(:disabled) {
+  cursor: pointer;
+}
+.node-inspect strong {
+  font-size: var(--text-card-title);
+  line-height: var(--leading-card-title);
+}
+.node-card .react-flow__handle {
+  width: 14px;
+  height: 14px;
+  background: var(--color-text-heading);
+  border: 2px solid var(--color-surface);
+}
+.flow {
+  height: clamp(295px, 44vh, 480px);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: var(--color-surface-muted);
+  --xy-edge-stroke-default: var(--color-text-muted);
+  --xy-edge-stroke-width-default: 2;
+}
+.flow .react-flow__attribution {
+  display: none;
+}
+summary {
+  min-height: var(--layout-control-height);
+  cursor: pointer;
+  font-weight: var(--weight-body-strong);
+  padding: var(--space-3) var(--space-2);
+}
+.wire {
+  padding-block: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+.node-index button {
+  justify-content: start;
+  text-align: start;
+}
+.node-index button[aria-pressed='true'] {
+  background: var(--color-surface-subtle);
+}
+dialog.inspector {
+  height: calc(100dvh - var(--layout-compact-nav-height));
+  max-height: none;
+  margin: var(--layout-compact-nav-height) 0 0 auto;
+  border-radius: 0;
+  width: var(--layout-drawer-tablet);
+  max-width: 100%;
+}
+.inspector ul,
+.builder ul {
+  margin-block: var(--space-1);
+  padding-left: var(--space-6);
+}
+@media (width>=1200px) {
+  .builder.with-inspector {
+    padding-right: var(--layout-inspector-desktop);
+  }
+  aside.inspector {
+    position: fixed;
+    width: var(--layout-inspector-desktop);
+    right: 0;
+    inset-block: 0;
+    overflow: auto;
+    padding: var(--space-6);
+    background: var(--color-surface);
+    border-left: 1px solid var(--color-border);
+    z-index: 10;
+  }
+}
+@media (width<768px) {
+  dialog.inspector {
+    width: 100%;
+  }
+}

@@ -1,5 +1,5 @@
 openapi: 3.0.3
-info: {title: Torveth local Control Plane, version: 0.1.0}
+info: {title: Torveth local Control Plane, version: 0.2.0}
 servers: [{url: 'http://127.0.0.1:8080'}]
 security: [{bearer: []}]
 components:
@@ -16,12 +16,118 @@ components:
       required: [version, nodes, edges]
       properties:
         version: {type: string, enum: [torveth.graph/v0.1]}
-        nodes: {type: array, maxItems: 128, items: {type: object}}
-        edges: {type: array, items: {type: object}}
+        nodes:
+          type: array
+          maxItems: 128
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, component]
+            properties:
+              id: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+              component: {type: string, example: 'http@1.0.0'}
+        edges:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, output, to, input]
+            properties: {from: {type: string}, output: {type: string}, to: {type: string}, input: {type: string}}
     Draft: &draft
       type: object
       required: [name, graph]
       properties: {name: *name, graph: {type: object}, revision: {type: integer, minimum: 1}}
+    Workspace: &workspaceRow
+      type: object
+      required: [id, name, role]
+      properties: {id: *uuid, name: *name, role: {type: string, enum: [owner, editor, viewer]}}
+    Project: &projectRow
+      type: object
+      required: [id, name, description]
+      properties: {id: *uuid, name: *name, description: {type: string, maxLength: 500}}
+    Component: &componentRow
+      type: object
+      required: [id, component, framework, version, digest, approved, manifest]
+      properties:
+        id: *uuid
+        component: {type: string}
+        framework: {type: string, enum: [eino, langgraph]}
+        version: {type: string}
+        digest: {type: string}
+        manifest: {type: object}
+        approved: {type: boolean}
+    Published: &versionRow
+      type: object
+      required: [id, draft, revision, component, digest, graph]
+      properties: {id: *uuid, draft: *uuid, revision: {type: integer}, component: *uuid, digest: {type: string}, graph: *graph}
+    Approval: &approval
+      type: object
+      required: [ID, Test, Decision]
+      properties:
+        ID: {type: string}
+        Test:
+          type: object
+          required: [Target, Method, Path, Expected]
+          properties: {Target: {type: string}, Method: {type: string}, Path: {type: string}, Expected: {type: integer}}
+        Decision: {type: string, enum: ['', approve, reject]}
+        Actor: *uuid
+        Reason: {type: string, maxLength: 500}
+        DecidedAt: &timestamp {type: string, format: date-time}
+    Report: &report
+      type: object
+      nullable: true
+      required: [State, GraphDigest, Nodes]
+      properties:
+        State: {type: string}
+        GraphDigest: {type: string}
+        Nodes:
+          type: object
+          additionalProperties:
+            type: object
+            required: [State]
+            properties:
+              State: {type: string, enum: [PENDING, RUNNING, WAITING_APPROVAL, SKIPPED, SUCCEEDED, FAILED, BLOCKED, CANCELLED]}
+              Approval: *approval
+              ExecutionID: {type: string}
+              Summary: {type: string}
+              Evidence:
+                type: object
+                required: [Actual, Verdict, BodyDigest]
+                properties: {Actual: {type: integer}, Verdict: {type: string, enum: [PASS, FAIL]}, BodyDigest: {type: string}}
+    Run: &runRow
+      type: object
+      required: [id, version, state, created_at]
+      properties:
+        id: *uuid
+        version: *uuid
+        state: &runState {type: string, enum: [PENDING_START, RUNNING, WAITING_APPROVAL, CANCELLING, COMPLETED, CANCELLED, FAILED, OUTCOME_UNKNOWN]}
+        created_at: *timestamp
+    RunDetail: &detail
+      allOf:
+        - *runRow
+        - type: object
+          required: [digest, plan, report, temporal_run, updated_at]
+          properties:
+            digest: {type: string}
+            temporal_run: {type: string, nullable: true}
+            updated_at: *timestamp
+            report: *report
+            plan:
+              type: object
+              properties:
+                Workspace: *uuid
+                Project: *uuid
+                Version: *uuid
+                Component: *uuid
+                Interpreter: {type: string}
+                GraphDigest: {type: string}
+                Graph: *graph
+                Framework: {type: string}
+                Digest: {type: string}
+                SchemaDigest: {type: string}
+                Target: {type: string}
+                Policy: {type: string}
+                Scenario: {type: string, enum: [healthy, unavailable]}
   responses:
     Object: &object
       description: JSON result
@@ -33,23 +139,23 @@ components:
       description: Request rejected or service unavailable
       content:
         application/json:
-          schema: {type: object, required: [error, request_id], properties: {error: {type: string}, request_id: *uuid}}
+          schema: {type: object, required: [error, request_id], properties: {error: {type: string}, request_id: *uuid, node_id: {type: string}}}
 paths:
   /health:
     get: {security: [], summary: Liveness, responses: &one {'200': *object, default: *error}}
   /ready:
     get: {security: [], summary: Check application database and Temporal, responses: *one}
   /v1/me:
-    get: {summary: Current principal, responses: *one}
+    get: {summary: Current principal, responses: &idResult {'200': {description: Resource identifier, content: {application/json: {schema: {type: object, required: [id], properties: {id: *uuid}}}}}, default: *error}}
   /v1/workspaces:
-    get: {summary: List memberships, responses: &many {'200': *list, default: *error}}
+    get: {summary: List memberships, responses: {'200': {description: Workspaces, content: {application/json: {schema: {type: array, items: *workspaceRow}}}}, default: *error}}
     post:
       summary: Create workspace and owner membership
       requestBody: &named {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: *name}}}}}
-      responses: *one
+      responses: *idResult
   /v1/workspaces/{workspace}/members:
     parameters: [*ws]
-    get: {summary: List workspace roles as owner, responses: *many}
+    get: {summary: List workspace roles as owner, responses: &many {'200': *list, default: *error}}
   /v1/workspaces/{workspace}/members/{actor}:
     parameters: [*ws, {name: actor, in: path, required: true, schema: *uuid}]
     put:
@@ -65,11 +171,14 @@ paths:
     get: {summary: Last 200 audit entries for owner, responses: *many}
   /v1/workspaces/{workspace}/projects:
     parameters: [*ws]
-    get: {summary: List projects, responses: *many}
-    post: {summary: Create project, requestBody: *named, responses: *one}
+    get: {summary: List projects, responses: {'200': {description: Projects, content: {application/json: {schema: {type: array, items: *projectRow}}}}, default: *error}}
+    post:
+      summary: Create project
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: *name, description: {type: string, maxLength: 500}}}}}}
+      responses: *idResult
   /v1/workspaces/{workspace}/components:
     parameters: [*ws]
-    get: {summary: List registered versions and trust, responses: *many}
+    get: {summary: List registered versions and trust, responses: {'200': {description: Registered components, content: {application/json: {schema: {type: array, items: *componentRow}}}}, default: *error}}
     post:
       summary: Register an installed triage manifest
       requestBody:
@@ -77,7 +186,7 @@ paths:
         content:
           application/json:
             schema: {type: object, required: [framework], properties: {framework: {type: string, enum: [eino, langgraph]}, digest: {type: string}}}
-      responses: *one
+      responses: &digestResult {'200': {description: Pinned identifier and digest, content: {application/json: {schema: {type: object, required: [id, digest], properties: {id: *uuid, digest: {type: string}}}}}}, default: *error}
   /v1/workspaces/{workspace}/components/{component}/trust:
     parameters: [*ws, {name: component, in: path, required: true, schema: *uuid}]
     put:
@@ -86,14 +195,17 @@ paths:
       responses: *one
   /v1/workspaces/{workspace}/projects/{project}/workflows:
     parameters: [*ws, *project]
-    get: {summary: List drafts, responses: *many}
-    post: {summary: Create draft, requestBody: &save {required: true, content: {application/json: {schema: *draft}}}, responses: *one}
+    get: {summary: List drafts, responses: {'200': {description: Drafts, content: {application/json: {schema: {type: array, items: {allOf: [*draft, {type: object, required: [id, revision], properties: {id: *uuid}}]}}}}}, default: *error}}
+    post:
+      summary: Create draft
+      requestBody: {required: true, content: {application/json: {schema: *draft}}}
+      responses: &saved {'200': {description: Saved draft, content: {application/json: {schema: {type: object, required: [id, revision], properties: {id: *uuid, revision: {type: integer}}}}}}, default: *error}
   /v1/workspaces/{workspace}/projects/{project}/workflows/{draft}:
     parameters: &draftpath [*ws, *project, {name: draft, in: path, required: true, schema: *uuid}]
     put:
       summary: Replace draft at current revision
       requestBody: {required: true, content: {application/json: {schema: {allOf: [*draft, {type: object, required: [revision]}]}}}}
-      responses: *one
+      responses: *saved
   /v1/workspaces/{workspace}/projects/{project}/workflows/validate:
     parameters: [*ws, *project]
     post: {summary: Compile a raw graph, requestBody: {required: true, content: {application/json: {schema: *graph}}}, responses: *one}
@@ -102,29 +214,42 @@ paths:
     post:
       summary: Freeze this draft revision with an approved component
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [revision, component], properties: {revision: {type: integer}, component: *uuid}}}}}
-      responses: *one
+      responses: *digestResult
   /v1/workspaces/{workspace}/projects/{project}/versions:
     parameters: [*ws, *project]
-    get: {summary: List published workflow versions, responses: *many}
+    get: {summary: List published workflow versions, responses: {'200': {description: Published versions, content: {application/json: {schema: {type: array, items: *versionRow}}}}, default: *error}}
   /v1/workspaces/{workspace}/projects/{project}/runs:
     parameters: [*ws, *project]
-    get: {summary: Last 100 runs, responses: *many}
+    get: {summary: Last 100 runs, responses: {'200': {description: Recent runs, content: {application/json: {schema: {type: array, items: *runRow}}}}, default: *error}}
     post:
       summary: Record an idempotent run intent
       parameters: [{name: Idempotency-Key, in: header, required: true, schema: *name}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [version, scenario], properties: {version: *uuid, scenario: {type: string, enum: [healthy, unavailable]}}}}}}
-      responses: *one
+      responses: *idResult
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}:
     parameters: &runpath [*ws, *project, *run]
-    get: {summary: Read plan and latest run projection, responses: *one}
+    get: {summary: Read plan and latest run projection, responses: {'200': {description: Run detail, content: {application/json: {schema: *detail}}}, default: *error}}
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}/events:
     parameters: *runpath
-    get: {summary: Read observed projection changes in sequence order, responses: *many}
+    get:
+      summary: Read observed projection changes in sequence order
+      responses:
+        '200':
+          description: Observed projection changes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [seq, state, report, occurred_at]
+                  properties: {seq: {type: integer}, state: *runState, report: *report, occurred_at: *timestamp}
+        default: *error
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}/decisions:
     parameters: *runpath
     post:
       summary: Decide a pending approval
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [id, action], properties: {id: {type: string}, action: {type: string, enum: [approve, reject]}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [id, action], properties: {id: {type: string}, action: {type: string, enum: [approve, reject]}, reason: {type: string, minLength: 1, maxLength: 500}}}}}}
       responses: *one
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}/cancel:
     parameters: *runpath

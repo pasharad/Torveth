@@ -1,16 +1,28 @@
 package control
 
 import (
+	"strings"
+	"unicode/utf8"
+
 	"go.temporal.io/sdk/client"
 	"torveth/internal/fixture"
 )
 
 func (a *API) decide(q *request) (any, error) {
-	var input struct{ ID, Action string }
+	var input struct {
+		ID, Action string
+		Reason     *string
+	}
 	if q.decode(&input) != nil || len(input.ID) != 64 || (input.Action != "approve" && input.Action != "reject") {
 		return nil, invalid
 	}
 	d := fixture.Decision{ID: input.ID, Action: input.Action, Actor: q.actor}
+	if input.Reason != nil {
+		d.Reason = strings.TrimSpace(*input.Reason)
+		if d.Reason == "" || utf8.RuneCountInString(d.Reason) > 500 {
+			return nil, invalid
+		}
+	}
 	id := q.PathValue("run")
 	state, rid, err := q.lockRun()
 	if err != nil {
