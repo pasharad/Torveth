@@ -40,9 +40,19 @@ export const catalog: Readonly<Record<string, Descriptor>> = {
     outputs: { tests: 'TestSuite' },
   },
   'http@1.0.0': { name: 'Run HTTP test', inputs: { tests: 'TestSuite' }, outputs: { result: 'TestResult' } },
+  'condition@1.0.0': {
+    name: 'Branch on test verdict',
+    inputs: { result: 'TestResult' },
+    outputs: { pass: 'TestResult', fail: 'TestResult' },
+  },
   'triage@1.0.0': {
     name: 'Triage result',
     inputs: { result: 'TestResult' },
+    outputs: { analysis: 'Analysis' },
+  },
+  'merge@1.0.0': {
+    name: 'Merge analyses',
+    inputs: { left: 'Analysis', right: 'Analysis' },
     outputs: { analysis: 'Analysis' },
   },
   'report@1.0.0': {
@@ -53,6 +63,36 @@ export const catalog: Readonly<Record<string, Descriptor>> = {
 }
 export const descriptor = (ref: string) => (Object.hasOwn(catalog, ref) ? catalog[ref] : undefined)
 export const starter: Graph = example
+export const conditionalStarter: Graph = {
+  ...starter,
+  nodes: starter.nodes.flatMap((n) =>
+    n.component === 'triage@1.0.0'
+      ? [
+          { id: 'verdict', component: 'condition@1.0.0' },
+          {
+            id: 'triage-pass',
+            component: 'triage@1.0.0',
+            config: { version: 1, label: 'Triage passing test' },
+          },
+          {
+            id: 'triage-fail',
+            component: 'triage@1.0.0',
+            config: { version: 1, label: 'Triage failing test' },
+          },
+          { id: 'merge', component: 'merge@1.0.0' },
+        ]
+      : [n],
+  ),
+  edges: [
+    ...starter.edges.filter((e) => e.from !== 'triage' && e.to !== 'triage'),
+    { from: 'execute', output: 'result', to: 'verdict', input: 'result' },
+    { from: 'verdict', output: 'pass', to: 'triage-pass', input: 'result' },
+    { from: 'verdict', output: 'fail', to: 'triage-fail', input: 'result' },
+    { from: 'triage-pass', output: 'analysis', to: 'merge', input: 'left' },
+    { from: 'triage-fail', output: 'analysis', to: 'merge', input: 'right' },
+    { from: 'merge', output: 'analysis', to: 'report', input: 'analysis' },
+  ],
+}
 export const validId = (id: string) => /^[a-z][a-z0-9_-]{0,63}$/.test(id)
 export const positionLimit = 100_000
 export const supportsTimeout = (component: string) => ['http@1.0.0', 'triage@1.0.0'].includes(component)

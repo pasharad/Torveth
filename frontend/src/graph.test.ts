@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { connectionIssue, layout, moveNode, parseGraph, starter, validate } from './graph'
+import {
+  conditionalStarter,
+  connectionIssue,
+  layout,
+  moveNode,
+  parseGraph,
+  reviseSettings,
+  starter,
+  validate,
+} from './graph'
 
 describe('graph editor contract', () => {
   it('loads and validates the original API QA graph', () => {
@@ -21,6 +30,14 @@ describe('graph editor contract', () => {
       extra: 'graph',
     }
     expect(parseGraph(graph)).toBe(graph)
+    expect(reviseSettings(node, 'Ignored', 8)).toBe(node)
+    expect(
+      reviseSettings(
+        { ...node, config: { version: 1, extra: ['keep'], timeout_seconds: 8 } },
+        'Renamed',
+        undefined,
+      ).config,
+    ).toEqual({ version: 1, label: 'Renamed', extra: ['keep'] })
     expect(layout(graph).get('spec')).toMatchObject({ x: 14, y: -25 })
     expect(moveNode(node, { x: 101_000, y: -23.255 })).toEqual({
       ...node,
@@ -79,5 +96,24 @@ describe('graph editor contract', () => {
       node: 'knowledge',
       message: 'knowledge: connect the required spec input.',
     })
+  })
+  it('routes both verdict branches through separate triage nodes into a merge', () => {
+    expect(validate(conditionalStarter)).toEqual([])
+    expect(conditionalStarter.edges.filter((w) => w.from === 'verdict').map((w) => [w.output, w.to])).toEqual(
+      [
+        ['pass', 'triage-pass'],
+        ['fail', 'triage-fail'],
+      ],
+    )
+    expect(conditionalStarter.edges.filter((w) => w.to === 'report').map((w) => [w.input, w.from])).toEqual([
+      ['result', 'execute'],
+      ['analysis', 'merge'],
+    ])
+    expect(
+      connectionIssue(conditionalStarter, { from: 'verdict', output: 'fail', to: 'merge', input: 'right' }),
+    ).toMatch(/TestResult cannot connect to Analysis/)
+    expect(
+      validate({ ...conditionalStarter, edges: conditionalStarter.edges.filter((e) => e.input !== 'right') }),
+    ).toContainEqual({ node: 'merge', message: 'merge: connect the required right input.' })
   })
 })

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -7,6 +7,7 @@ import {
   Background,
   MarkerType,
   useReactFlow,
+  useUpdateNodeInternals,
   type Connection,
   type Node,
   type NodeProps,
@@ -34,6 +35,9 @@ const arc = (c: Connection): Wire => ({
 })
 function NodeCard({ id, data }: NodeProps<FlowNode>) {
   const step = descriptor(data.component)
+  const showPorts = ['condition@1.0.0', 'merge@1.0.0'].includes(data.component)
+  const updateInternals = useUpdateNodeInternals()
+  useEffect(() => updateInternals(id), [data.component, id, updateInternals])
   return (
     <div className={`node-card ${data.selected ? 'selected' : ''} ${data.invalid ? 'invalid' : ''}`}>
       <div className="node-step overline">
@@ -50,18 +54,23 @@ function NodeCard({ id, data }: NodeProps<FlowNode>) {
         <strong>{data.label}</strong>
         <small>{id}</small>
       </button>
-      {(['inputs', 'outputs'] as const).map((direction) =>
-        Object.entries(step?.[direction] ?? {}).map(([name, type], i) => (
-          <Handle
-            key={`${direction}-${name}`}
-            id={name}
-            type={direction === 'inputs' ? 'target' : 'source'}
-            position={direction === 'inputs' ? Position.Left : Position.Right}
-            style={{ top: 50 + i * 24 }}
-            title={`${name}: ${type}`}
-          />
-        )),
-      )}
+      <div className={showPorts ? 'node-ports' : 'node-ports node-ports-overlay'}>
+        {(['inputs', 'outputs'] as const).map((direction) => (
+          <div key={direction} className={`ports-${direction}`}>
+            {Object.entries(step?.[direction] ?? {}).map(([name, type]) => (
+              <div key={name} className="node-port">
+                {showPorts && <span>{name}</span>}
+                <Handle
+                  id={name}
+                  type={direction === 'inputs' ? 'target' : 'source'}
+                  position={direction === 'inputs' ? Position.Left : Position.Right}
+                  title={`${name}: ${type}`}
+                />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

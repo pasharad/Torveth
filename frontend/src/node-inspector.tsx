@@ -15,6 +15,8 @@ import {
   type Step,
 } from './graph'
 import { Dialog } from './ui'
+import { BranchConnections } from './branch-connections'
+import type { Wire } from './graph'
 
 const media = '(width < 1200px)'
 function subscribe(fn: () => void) {
@@ -29,6 +31,7 @@ export function NodeInspector({
   onClose,
   apply,
   remove,
+  connect,
 }: {
   graph: Graph
   node?: Step
@@ -36,6 +39,7 @@ export function NodeInspector({
   onClose: () => void
   apply: (step: Step) => void
   remove: () => void
+  connect: (edges: Wire[]) => void
 }) {
   const compact = useSyncExternalStore(subscribe, () => matchMedia(media).matches)
   const [id, setId] = useState(node?.id ?? '')
@@ -240,9 +244,11 @@ export function NodeInspector({
       )}
     </form>
   )
+  const wiring = node && <BranchConnections graph={graph} node={node} editable={editable} change={connect} />
   return compact ? (
     <Dialog variant="inspector" title={title} close={close}>
       {content}
+      {wiring}
     </Dialog>
   ) : (
     <aside
@@ -256,6 +262,7 @@ export function NodeInspector({
         {title}
       </h2>
       {content}
+      {wiring}
     </aside>
   )
 }

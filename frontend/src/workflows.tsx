@@ -3,6 +3,7 @@ import { Link, useBlocker, useNavigate } from 'react-router'
 import { ControlError, type Identified, type Scope, useRead, useWrite, validName } from './control'
 import { CreateDialog, Dialog, ErrorNotice, Header, Resource } from './ui'
 import {
+  conditionalStarter,
   parseGraph,
   moveNode,
   starter,
@@ -115,7 +116,18 @@ export default function Workflows({ scope, draftId }: { scope: Scope; draftId?: 
         <CreateDialog
           kind="workflow"
           path={path}
-          graph={starter}
+          workflowTemplates={[
+            {
+              label: 'API QA',
+              description: 'Run an HTTP check, then triage and summarize the result.',
+              graph: starter,
+            },
+            {
+              label: 'API QA with pass/fail branches',
+              description: 'Route each verdict to its own triage node and merge the analyses for the report.',
+              graph: conditionalStarter,
+            },
+          ]}
           close={() => setCreating(false)}
           created={async (id) => {
             setCreating(false)
@@ -402,6 +414,7 @@ function Builder({
           editable={scope.editable && !busy}
           onClose={closeInspect}
           apply={apply}
+          connect={(edges) => change({ ...graph, edges })}
           remove={() => {
             change({
               ...graph,
