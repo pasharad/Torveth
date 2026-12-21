@@ -60,16 +60,26 @@ type DAGReport struct {
 	Nodes       map[string]*NodeStatus
 }
 
-// Each v1 component has at most one output. Compile checks the source port and
-// its nominal type before we bind a destination input to its producer.
+// Keep the selected output on each dependency. A conditional producer can
+// succeed even when a particular edge is inactive.
+type dependency struct {
+	*step
+	output string
+}
+
+func (d dependency) inactive() bool {
+	return d.State == "SKIPPED" || (d.State == "SUCCEEDED" && d.selected != "" && d.selected != d.output)
+}
+
 type step struct {
 	*NodeStatus
-	node    graph.Node
-	inputs  map[string]*step
-	parents []*step
-	test    TestCase
-	context string
-	future  workflow.Future
+	node     graph.Node
+	inputs   map[string]*step
+	parents  []dependency
+	selected string
+	test     TestCase
+	context  string
+	future   workflow.Future
 }
 
 func RunDAGV1(ctx workflow.Context, in DAGInput) (DAGReport, error) {
@@ -122,7 +132,7 @@ func runDAG(ctx workflow.Context, in DAGInput, version int) (DAGReport, error) {
 	for _, e := range p.Workflow.Edges {
 		s := byID[e.To]
 		s.inputs[e.Input] = byID[e.From]
-		s.parents = append(s.parents, byID[e.From])
+		s.parents = append(s.parents, dependency{byID[e.From], e.Output})
 	}
 	var steps []*step
 	for _, level := range p.Levels {

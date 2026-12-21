@@ -77,15 +77,16 @@ type descriptor struct{ inputs, outputs ports }
 
 // Closed fixture catalog. The graph cannot supply its own port declarations.
 var catalog = map[string]descriptor{
-	"spec@1.0.0":     {nil, ports{"spec": "Spec"}},
-	"retrieve@1.0.0": {ports{"spec": "Spec"}, ports{"context": "Context"}},
-	"filter@1.0.0":   {ports{"context": "Context"}, ports{"context": "Context"}},
-	"planner@1.0.0":  {ports{"spec": "Spec", "context": "Context"}, ports{"plan": "TestPlan"}},
-	"approval@1.0.0": {ports{"plan": "TestPlan"}, ports{"approved": "ApprovedPlan"}},
-	"generate@1.0.0": {ports{"plan": "ApprovedPlan"}, ports{"tests": "TestSuite"}},
-	"http@1.0.0":     {ports{"tests": "TestSuite"}, ports{"result": "TestResult"}},
-	"triage@1.0.0":   {ports{"result": "TestResult"}, ports{"analysis": "Analysis"}},
-	"report@1.0.0":   {ports{"result": "TestResult", "analysis": "Analysis"}, nil},
+	"spec@1.0.0":      {nil, ports{"spec": "Spec"}},
+	"retrieve@1.0.0":  {ports{"spec": "Spec"}, ports{"context": "Context"}},
+	"filter@1.0.0":    {ports{"context": "Context"}, ports{"context": "Context"}},
+	"planner@1.0.0":   {ports{"spec": "Spec", "context": "Context"}, ports{"plan": "TestPlan"}},
+	"approval@1.0.0":  {ports{"plan": "TestPlan"}, ports{"approved": "ApprovedPlan"}},
+	"generate@1.0.0":  {ports{"plan": "ApprovedPlan"}, ports{"tests": "TestSuite"}},
+	"http@1.0.0":      {ports{"tests": "TestSuite"}, ports{"result": "TestResult"}},
+	"condition@1.0.0": {ports{"result": "TestResult"}, ports{"pass": "TestResult", "fail": "TestResult"}},
+	"triage@1.0.0":    {ports{"result": "TestResult"}, ports{"analysis": "Analysis"}},
+	"report@1.0.0":    {ports{"result": "TestResult", "analysis": "Analysis"}, nil},
 }
 
 var nodeID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)

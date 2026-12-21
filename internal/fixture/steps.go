@@ -15,7 +15,7 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 	switch s.State {
 	case "PENDING":
 		for _, parent := range s.parents {
-			if parent.State == "SKIPPED" {
+			if parent.inactive() {
 				s.State = "SKIPPED"
 				return nil
 			}
@@ -91,6 +91,13 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		s.future = workflow.ExecuteActivity(ctx, CheckV1, s.test)
 		s.State = "RUNNING"
 		return nil
+	case "condition@1.0.0":
+		source := s.inputs["result"]
+		s.test, s.Evidence = source.test, source.Evidence
+		s.selected = "fail"
+		if source.Evidence.Verdict == "PASS" {
+			s.selected = "pass"
+		}
 	case "triage@1.0.0":
 		source := s.inputs["result"]
 		if remoteTriage {
