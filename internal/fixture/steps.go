@@ -3,6 +3,7 @@ package fixture
 import (
 	"crypto/sha256"
 	"fmt"
+	"time"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -55,6 +56,9 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		return nil
 	}
 
+	if cfg := s.node.Config; cfg != nil && cfg.Timeout != nil {
+		ctx = workflow.WithStartToCloseTimeout(ctx, time.Duration(*cfg.Timeout)*time.Second)
+	}
 	switch s.node.Component {
 	case "spec@1.0.0":
 		s.test = plan(in.Scenario)

@@ -1,4 +1,4 @@
-// Package graph compiles the unconditional, required-port subset of Torveth graphs.
+// Package graph compiles typed Torveth workflow snapshots.
 package graph
 
 import (
@@ -9,11 +9,48 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strings"
+	"unicode/utf8"
 )
 
 type Node struct {
-	ID        string `json:"id"`
-	Component string `json:"component"`
+	ID        string    `json:"id"`
+	Component string    `json:"component"`
+	Position  *Position `json:"position,omitempty"`
+	Config    *Config   `json:"config,omitempty"`
+}
+
+type Position struct {
+	X *float64 `json:"x"`
+	Y *float64 `json:"y"`
+}
+
+type Config struct {
+	Version int     `json:"version"`
+	Label   *string `json:"label,omitempty"`
+	Timeout *int    `json:"timeout_seconds,omitempty"`
+}
+
+func (n Node) validateSettings() error {
+	if pos := n.Position; pos != nil {
+		for _, v := range []*float64{pos.X, pos.Y} {
+			if v == nil || *v < -100000 || *v > 100000 {
+				return &NodeError{n.ID, "position requires x and y between -100000 and 100000"}
+			}
+		}
+	}
+	if c := n.Config; c != nil {
+		if c.Version != 1 {
+			return &NodeError{n.ID, "expected node config version 1"}
+		}
+		if c.Label != nil && (strings.TrimSpace(*c.Label) == "" || utf8.RuneCountInString(*c.Label) > 80) {
+			return &NodeError{n.ID, "label must contain 1–80 characters"}
+		}
+		if c.Timeout != nil && (*c.Timeout < 1 || *c.Timeout > 30 || (n.Component != "http@1.0.0" && n.Component != "triage@1.0.0")) {
+			return &NodeError{n.ID, "only HTTP and triage support a 1–30 second timeout"}
+		}
+	}
+	return nil
 }
 
 type Edge struct {
@@ -104,6 +141,9 @@ func (w Workflow) validate() ([][]string, error) {
 		d, ok := catalog[n.Component]
 		if !ok {
 			return nil, &NodeError{n.ID, fmt.Sprintf("%s: unknown component", n.ID)}
+		}
+		if err := n.validateSettings(); err != nil {
+			return nil, err
 		}
 		nodes[n.ID] = d
 		if len(d.inputs) == 0 {

@@ -87,3 +87,33 @@ func TestRejectInvalidWorkflow(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeSettings(t *testing.T) {
+	w := example(t)
+	label := "Health check"
+	seconds := 8
+	x, y := 5.25, -100000.0
+	for i, n := range w.Nodes {
+		if n.ID == "execute" {
+			w.Nodes[i].Position = &graph.Position{X: &x, Y: &y}
+			w.Nodes[i].Config = &graph.Config{Version: 1, Timeout: &seconds, Label: &label}
+		}
+	}
+	if _, err := compile(t, w); err != nil {
+		t.Fatal(err)
+	}
+	seconds = 31
+	if _, err := compile(t, w); err == nil {
+		t.Fatal("accepted unbounded timeout")
+	}
+	seconds = 1
+	y = -100001
+	if _, err := compile(t, w); err == nil {
+		t.Fatal("accepted invalid position")
+	}
+	y = 2
+	w.Nodes[0].Config = &graph.Config{Version: 1, Timeout: &seconds}
+	if _, err := compile(t, w); err == nil {
+		t.Fatal("accepted spec timeout")
+	}
+}
