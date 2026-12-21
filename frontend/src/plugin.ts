@@ -1,4 +1,5 @@
 import type { Component } from './control'
+import type { Graph } from './graph'
 
 export type PluginManifest = Record<string, unknown> & {
   schema: 'torveth.plugin/v1'
@@ -38,6 +39,24 @@ export function readManifest(value: unknown): PluginManifest | undefined {
 
 export const isSdk = (component: Component) =>
   component.sdk === true || ['sdk-go', 'sdk-python'].includes(component.framework)
+
+export function publishChoices(
+  components: Component[],
+  graph: Graph,
+): { component: Component; manifest?: PluginManifest }[] {
+  const triage = graph.nodes.some((n) => n.component === 'triage@1.0.0')
+  return components.flatMap((component) => {
+    if (!component.approved) return []
+    if (!isSdk(component))
+      return graph.nodes.some((n) => n.component === `${component.component}@${component.version}`)
+        ? [{ component }]
+        : []
+    const manifest = readManifest(component.manifest)
+    return triage && manifest?.kind === 'agent' && manifest.entrypoint === 'triage'
+      ? [{ component, manifest }]
+      : []
+  })
+}
 
 export function importManifest(text: string): PluginManifest {
   let object: unknown

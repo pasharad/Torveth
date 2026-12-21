@@ -5,6 +5,7 @@ import { type Draft, type Version } from './graph'
 import { active, date, runStatus, type RunListEntry, type Scenario } from './run-model'
 import { Badge, Dialog, ErrorNotice, Header, Resource } from './ui'
 import { RunMonitor } from './run-monitor'
+import { AgentConfigSummary } from './agent-config-summary'
 import './runs.css'
 
 export default function Runs({ scope, id }: { scope: Scope; id?: string }) {
@@ -93,7 +94,7 @@ function StartRun({
     (api) => api<Identified>(`${scope.base}/runs`, { version, scenario }, 'POST', idempotency.trim()),
     (r) => started(r.id),
   )
-  const matched = versions.data?.some((v) => v.id === version)
+  const matched = versions.data?.find((v) => v.id === version)
   const uncertain =
     frozen &&
     start.error instanceof ControlError &&
@@ -152,6 +153,12 @@ function StartRun({
             )
           }
         </Resource>
+        {matched?.config != null && (
+          <details>
+            <summary>Saved agent configuration</summary>
+            <AgentConfigSummary config={matched.config} />
+          </details>
+        )}
         <label>
           Scenario
           <select

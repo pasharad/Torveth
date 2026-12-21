@@ -17,6 +17,7 @@ import {
 import { WorkflowCanvas } from './workflow-canvas'
 import { NodeInspector } from './node-inspector'
 import { Publish } from './publish'
+import { AgentConfigSummary } from './agent-config-summary'
 
 export default function Workflows({ scope, draftId }: { scope: Scope; draftId?: string }) {
   const path = `${scope.base}/workflows`
@@ -405,6 +406,31 @@ function Builder({
             change({ ...graph, nodes: graph.nodes.map((n) => (n.id === id ? moveNode(n, position) : n)) })
           }
         />
+        {!!matches.length && (
+          <section className="panel stack" aria-label="Published versions">
+            <h3>Published versions</h3>
+            <p>Each version keeps the selected component and configuration from publication.</p>
+            {[...matches].reverse().map((version) => (
+              <details key={version.id}>
+                <summary>Published revision {version.revision}</summary>
+                <div className="stack">
+                  <dl className="facts plugin-facts">
+                    <div>
+                      <dt>Version ID</dt>
+                      <dd>{version.id}</dd>
+                    </div>
+                    <div>
+                      <dt>Component ID</dt>
+                      <dd>{version.component}</dd>
+                    </div>
+                  </dl>
+                  <h3>Saved agent configuration</h3>
+                  <AgentConfigSummary config={version.config} />
+                </div>
+              </details>
+            ))}
+          </section>
+        )}
       </div>
       {selection !== undefined && (
         <NodeInspector

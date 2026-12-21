@@ -14,6 +14,7 @@ export type Version = {
   component: string
   digest: string
   graph: Graph
+  config?: unknown
 }
 export type Issue = { message: string; node?: string }
 type Ports = Record<string, string>
