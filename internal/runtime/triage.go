@@ -30,6 +30,33 @@ type triageServer struct {
 	example  *pb.ExecuteRequest
 	model    triageModel
 	dispatch sync.Mutex
+	plugin   *contracts.Plugin
+	handler  PluginHandler
+}
+
+type PluginHandler func(context.Context, *pb.ExecuteRequest, func(int) error) ([]byte, error)
+
+// NewPluginServer runs inside the operator's separate trusted worker process.
+func NewPluginServer(w *Worker, descriptor []byte, handler PluginHandler) (*grpc.Server, error) {
+	p, m, err := contracts.ParsePlugin(descriptor)
+	if err != nil || p.Language != "go" || handler == nil {
+		return nil, errors.New("invalid Go plugin")
+	}
+	example := new(pb.ExecuteRequest)
+	if err = prototext.Unmarshal([]byte(contracts.DemoExecute), example); err != nil {
+		return nil, err
+	}
+	example.ComponentRef = m.Component
+	server := grpc.NewServer(grpc.MaxRecvMsgSize(int(example.Limits.MaxOutputBytes)))
+	pb.RegisterRuntimeWorkerServer(server, &triageServer{worker: w, example: example, manifest: m, plugin: &p, handler: handler})
+	return server, nil
+}
+
+func (s *triageServer) validConfig(raw []byte) bool {
+	if s.plugin != nil {
+		return s.plugin.Config.Validate(raw) == nil
+	}
+	return contracts.Valid("config", raw)
 }
 
 func NewTriageServer(ctx context.Context) (*grpc.Server, error) {
@@ -67,18 +94,22 @@ func (s *triageServer) ValidateConfig(ctx context.Context, r *pb.ConfigRequest) 
 	}
 	raw, err := canonicalJSON(r.Config.GetJson())
 	result := &pb.ConfigValidation{}
-	if err != nil || !contracts.Valid("config", raw) {
+	if err != nil || !s.validConfig(raw) {
 		result.Errors = []*pb.FieldError{{Path: "config", Message: "invalid triage configuration"}}
 	}
 	return result, nil
 }
 
 func (s *triageServer) Health(context.Context, *pb.HealthRequest) (*pb.HealthResponse, error) {
-	return &pb.HealthResponse{Ready: s.model != nil && s.manifest != nil}, nil
+	return &pb.HealthResponse{Ready: (s.model != nil || s.handler != nil) && s.manifest != nil}, nil
 }
 
 func (s *triageServer) Capabilities(context.Context, *pb.CapabilitiesRequest) (*pb.CapabilitiesResponse, error) {
-	return &pb.CapabilitiesResponse{Versions: []*pb.ProtocolVersion{{Major: 1}}, Languages: []string{"go"}, Features: []string{"structured-output", "cancellation", "event-replay", "eino"}}, nil
+	framework := "eino"
+	if s.plugin != nil {
+		framework = "sdk-go"
+	}
+	return &pb.CapabilitiesResponse{Versions: []*pb.ProtocolVersion{{Major: 1}}, Languages: []string{"go"}, Features: []string{"structured-output", "cancellation", "event-replay", framework}}, nil
 }
 
 func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.Execution, error) {
@@ -108,10 +139,10 @@ func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.E
 	input, err := canonicalJSON(r.Input.GetJson())
 	config, configErr := canonicalJSON(r.Config.GetJson())
 	held := string(config) == `{"hold":true}`
-	if !proto.Equal(want, r) || r.RunId == "" || r.NodeRunId == "" || r.AttemptId == "" || err != nil || configErr != nil || (!held && string(config) != "{}") {
+	if !proto.Equal(want, r) || r.RunId == "" || r.NodeRunId == "" || r.AttemptId == "" || err != nil || configErr != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid demo request")
 	}
-	if !contracts.Valid("input", input) || !contracts.Valid("config", config) || !r.Limits.Deadline.AsTime().After(time.Now()) {
+	if !contracts.Valid("input", input) || !s.validConfig(config) || !r.Limits.Deadline.AsTime().After(time.Now()) {
 		return nil, status.Error(codes.InvalidArgument, "expected actual, expected and verdict")
 	}
 	var in struct {
@@ -152,7 +183,19 @@ func (s *triageServer) Execute(ctx context.Context, r *pb.ExecuteRequest) (*pb.E
 		return nil, status.Error(codes.InvalidArgument, "invalid admission")
 	}
 	if !held && e.State == Running {
-		out, modelErr := s.model(ctx, input)
+		var out []byte
+		var modelErr error
+		if s.plugin != nil {
+			call, cancel := context.WithDeadline(ctx, r.Limits.Deadline.AsTime())
+			defer cancel()
+			if !s.worker.beginCall(ref.ExecutionId, cancel) {
+				return wireExecution(s.worker.Get(ref.WorkspaceId, ref.ExecutionId))
+			}
+			defer s.worker.endCall(ref.ExecutionId)
+			out, modelErr = s.handler(call, r, func(n int) error { return s.worker.progress(ref.ExecutionId, n) })
+		} else {
+			out, modelErr = s.model(ctx, input)
+		}
 		if modelErr != nil || uint64(len(out)) > r.Limits.MaxOutputBytes || !contracts.Valid("output", out) {
 			return wireExecution(s.worker.failModel(ref.WorkspaceId, ref.ExecutionId))
 		}
@@ -173,6 +216,8 @@ func wireExecution(e Execution, err error) (*pb.Execution, error) {
 	switch e.State {
 	case Running:
 		out.State = pb.State_STATE_RUNNING
+	case CancelRequested:
+		out.State = pb.State_STATE_CANCEL_REQUESTED
 	case Unknown:
 		out.State = pb.State_STATE_OUTCOME_UNKNOWN
 		out.EndedAt = fixtureTime(e.LastEvent)
@@ -223,12 +268,15 @@ func (s *triageServer) StreamEvents(r *pb.StreamRequest, stream grpc.ServerStrea
 				Sequence: event.Sequence, Type: event.Type,
 				OccurredAt: fixtureTime(event.Sequence), PayloadSchemaVersion: "1",
 			}
+			if event.Type == "PROGRESS" {
+				wire.Payload = &pb.Value{Content: &pb.Value_Json{Json: event.Payload}}
+			}
 			if err := stream.Send(&pb.StreamItem{Item: &pb.StreamItem_Event{Event: wire}}); err != nil {
 				return err
 			}
 			after = event.Sequence
 		}
-		if snapshot.State != Running {
+		if snapshot.State != Running && snapshot.State != CancelRequested {
 			return nil
 		}
 		select {

@@ -66,7 +66,7 @@ func (s ConfigSchema) valid() bool {
 		seen[k] = true
 	}
 	for k, p := range s.Properties {
-		if !pluginID.MatchString(k) || k == "hold" || k == "constructor" || k == "prototype" {
+		if !pluginID.MatchString(k) || k == "hold" || k == "suspend" || k == "constructor" || k == "prototype" {
 			return false
 		}
 		if p.Type != "integer" && (p.Minimum != nil || p.Maximum != nil) {

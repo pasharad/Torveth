@@ -58,7 +58,7 @@ func OpenWorker(path string) (*Worker, error) {
 		var cfg struct {
 			Hold bool `json:"hold"`
 		}
-		if e.State == Running && (json.Unmarshal(e.Request.Config, &cfg) != nil || !cfg.Hold) {
+		if e.State == CancelRequested || e.State == Running && (json.Unmarshal(e.Request.Config, &cfg) != nil || !cfg.Hold) {
 			e.State = Unknown
 			w.appendLocked(id, "OUTCOME_UNKNOWN", nil)
 			w.commitLocked("recovery", id)
