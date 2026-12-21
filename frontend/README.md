@@ -22,8 +22,8 @@ The Workflows and Runs navigation lists are project-scoped. Selecting either des
 
 ## SDK plugins
 
-- Editors and owners can use **Components → Import plugin manifest** to register a `torveth.plugin/v1` JSON file. The preview shows package kind, language, entrypoint, compatibility, permissions and required features. Import registers metadata; an operator must install and configure the trusted worker separately. **Register component** remains available for bundled builds.
-- Owners can approve or revoke component trust. Workspace readers can inspect trust and export the SDK manifest as JSON. Export contains the server’s manifest and can be used as an import file. SDK tool packages are available through the SDK or local tools; Studio publishes approved agents into the existing triage slot.
+- Editors and owners can use **Components → Import plugin manifest** to register either an SDK package (`{"manifest": {...}}`) or a raw `torveth.plugin/v1` manifest. The preview shows package kind, language, entrypoint, compatibility, permissions and required features. Import registers metadata; an operator must install and configure the trusted worker separately. **Register component** remains available for bundled builds.
+- Owners can approve or revoke component trust. Workspace readers can inspect trust and export the SDK package as JSON. The download uses the canonical `{"manifest": {...}}` format and can be re-imported as-is. SDK tool packages are available through the SDK or local tools; Studio publishes approved agents into the existing triage slot.
 - In **Publish**, select an approved SDK agent and fill its declared string, boolean and integer fields. Optional values can be omitted. An agent without configured values is published with `{}`. Configuration is pinned to the version and shown in the workflow’s **Published versions**, the start dialog and the run overview. These values are visible to workspace readers, so keep credentials and secrets out of files and configuration.
 
 Polls read the status projection and timeline separately. Status may lag an accepted action. After an uncertain approval response, check the gate before retrying. Refresh and export operate on the same run and do not start another one.
@@ -38,3 +38,20 @@ npm run test:e2e
 ```
 
 Playwright builds Studio and serves the preview over loopback, with the same Control proxy as the development server. The suite covers the branch editor, persisted draft settings, execution paths, evidence, and read-only role behavior with test API adapters. For the live journey, set `TORVETH_TEST_CREDENTIAL_FILE` to a local provisioning JSON file containing `token`. Use a disposable Control database; the live test creates workspaces, projects, drafts, published versions and runs. Set `TORVETH_TEST_CHROME=1` to use a locally installed Chrome. The Playwright config disables traces, screenshots and video because the browser test enters a real development credential.
+
+### Live SDK example journey
+
+Generate a package with either example from the repository root. The Python command uses the local interop environment with the Python SDK installed.
+
+```sh
+go run ./examples/plugins/go > "$TMPDIR/torveth-go-summary.json"
+./bin/interop/bin/python examples/plugins/python/summary.py > "$TMPDIR/torveth-python-summary.json"
+```
+
+Start the matching example worker with `--database` and `--port`, and bind the generated package’s digest to that worker in Control. Run this from `frontend/`, setting `TORVETH_TEST_CREDENTIAL_FILE` as above:
+
+```sh
+TORVETH_TEST_PLUGIN_FILE="$TMPDIR/torveth-go-summary.json" npm run test:e2e -- sdk-plugin-live.spec.ts
+```
+
+Run the same command with `torveth-python-summary.json` for Python. The journey imports and approves the package, publishes the conditional starter with a custom `prefix`, approves a healthy run, and checks the custom summary and observed/skipped paths. It is skipped unless both environment variables are set.
