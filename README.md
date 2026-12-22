@@ -1,4 +1,31 @@
-# Torveth
+<p align="center">
+  <img src="docs/assets/torveth-banner.svg" alt="Torveth — checked graphs, approved plans, durable runs" width="900">
+</p>
+
+<h1 align="center">Torveth</h1>
+
+<p align="center">
+  <strong>Local stack:</strong> <code>make up</code> &nbsp;·&nbsp; <strong>Docs:</strong> <a href="docs/control.md">Control Plane</a> &nbsp;·&nbsp; <strong>API:</strong> <a href="docs/control.openapi.yaml">OpenAPI</a> &nbsp;·&nbsp; <strong>Studio:</strong> <a href="frontend/README.md">guide</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-254337.svg" alt="License: MIT"></a>
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.25%2B-00ADD8.svg?logo=go&amp;logoColor=white" alt="Go 1.25 or later"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Node.js-22.12%2B%20%7C%2024-339933.svg?logo=nodedotjs&amp;logoColor=white" alt="Node.js 22.12+ or 24"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12-3776AB.svg?logo=python&amp;logoColor=white" alt="Python 3.12"></a>
+  <a href="compose.yaml"><img src="https://img.shields.io/badge/PostgreSQL-14%2B-4169E1.svg?logo=postgresql&amp;logoColor=white" alt="PostgreSQL 14 or later"></a>
+  <a href="docs/control.md"><img src="https://img.shields.io/badge/Temporal-dev%20server-254337.svg" alt="Temporal development server"></a>
+  <a href="docs/architecture-review.md"><img src="https://img.shields.io/badge/Status-early%20development-orange.svg" alt="Status: early development"></a>
+</p>
+
+<p align="center">
+  <a href="docs/control.md"><img src="https://img.shields.io/badge/Docs-Control%20Plane-4c6457.svg" alt="Documentation: Control Plane guide"></a>
+  <a href="docs/control.openapi.yaml"><img src="https://img.shields.io/badge/OpenAPI-control.openapi.yaml-a8c9a3.svg?logo=openapiinitiative&amp;logoColor=254337" alt="API contract: OpenAPI"></a>
+  <a href="#workflow-studio"><img src="https://img.shields.io/badge/Studio-Workflow%20UI-254337.svg" alt="Workflow Studio"></a>
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/Contributing-guide-2ea44f.svg" alt="Contributing guide"></a>
+  <a href="SECURITY.md"><img src="https://img.shields.io/badge/Security-policy-E5534B.svg" alt="Security policy"></a>
+  <a href="ACCESSIBILITY.md"><img src="https://img.shields.io/badge/Accessibility-WCAG%202.2%20AA%20goal-0969da.svg" alt="Accessibility: WCAG 2.2 AA goal"></a>
+</p>
 
 Torveth is a QA workflow platform in early development. The offline compiler validates a workflow and prints a normalized graph, its SHA-256 digest and dependency levels. A local Temporal fixture exercises approval, HTTP assertions and reporting.
 

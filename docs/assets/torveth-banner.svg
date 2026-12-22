@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">Torveth</title>
+  <desc id="desc">Torveth wordmark with a workflow graph mark: checked nodes for specification, plan, review with approval check, execution, and report.</desc>
+  <defs>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fffcf5"/>
+      <stop offset="0.55" stop-color="#f2f6e9"/>
+      <stop offset="1" stop-color="#e3efdb"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#a8c9a3" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#a8c9a3" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#254337" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#254337" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="cardClip"><rect x="150" y="65" width="900" height="500" rx="28"/></clipPath>
+  </defs>
+
+  <rect width="1200" height="630" fill="#0b100e"/>
+  <rect x="150" y="65" width="900" height="500" rx="28" fill="url(#card)"/>
+  <g clip-path="url(#cardClip)">
+    <ellipse cx="330" cy="520" rx="340" ry="190" fill="url(#glowA)"/>
+    <ellipse cx="920" cy="130" rx="380" ry="210" fill="url(#glowB)"/>
+  </g>
+
+  <!-- corner brackets, echoing the reference banner -->
+  <g fill="none" stroke="#4c6457" stroke-width="5" stroke-linecap="round">
+    <path d="M215 175 V140 H250"/>
+    <path d="M950 140 H985 V175"/>
+    <path d="M215 455 V490 H250"/>
+    <path d="M950 490 H985 V455"/>
+  </g>
+
+  <!-- left: workflow graph mark (spec -> plan -> review -> execute -> report) -->
+  <g>
+    <path d="M388 300 L448 262 L508 241" fill="none" stroke="#254337" stroke-width="5"/>
+    <path d="M508 241 L520 308" fill="none" stroke="#254337" stroke-width="5"/>
+    <path d="M520 308 L450 375 L388 343" fill="none" stroke="#254337" stroke-width="5"/>
+    <path d="M450 375 L322 360" fill="none" stroke="#254337" stroke-width="5"/>
+    <path d="M322 360 L368 280 L388 300" fill="none" stroke="#254337" stroke-width="5"/>
+
+    <circle cx="388" cy="300" r="11" fill="#254337"/>
+    <circle cx="448" cy="262" r="11" fill="#254337"/>
+    <circle cx="508" cy="241" r="11" fill="#254337"/>
+    <circle cx="520" cy="308" r="11" fill="#254337"/>
+    <circle cx="450" cy="375" r="11" fill="#254337"/>
+    <circle cx="322" cy="360" r="11" fill="#254337"/>
+    <circle cx="368" cy="280" r="11" fill="#254337"/>
+
+    <!-- approval check on the review node -->
+    <circle cx="520" cy="308" r="24" fill="#254337"/>
+    <path d="M509 308 l8 8 l15 -17" fill="none" stroke="#fffcf5" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <text x="578" y="338" font-family="Inter, Helvetica, Arial, sans-serif" font-size="102" font-weight="700" fill="#254337" letter-spacing="-1">Torveth</text>
+  <text x="582" y="390" font-family="Inter, Helvetica, Arial, sans-serif" font-size="26" fill="#4c6457">checked graphs · durable runs</text>
+</svg>
