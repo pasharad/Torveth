@@ -6,6 +6,7 @@ import { Components } from './components'
 
 const Workflows = lazy(() => import('./workflows'))
 const Runs = lazy(() => import('./runs'))
+const GatewayRegistry = lazy(() => import('./gateway-registry'))
 
 export function Studio({ actor, logout }: { actor: string; logout: () => void }) {
   const spaces = useRead<Workspace[]>('/workspaces')
@@ -38,6 +39,8 @@ export function Studio({ actor, logout }: { actor: string; logout: () => void })
             </NavLink>
             <NavLink to={`${projectBase}/workflows`}>Workflows</NavLink>
             <NavLink to={`${base}/components`}>Components</NavLink>
+            <NavLink to={`${base}/environments`}>Environments</NavLink>
+            <NavLink to={`${base}/runners`}>Runners</NavLink>
             <NavLink to={`${projectBase}/runs`}>Runs</NavLink>
           </nav>
         </>
@@ -125,6 +128,20 @@ export function Studio({ actor, logout }: { actor: string; logout: () => void })
 }
 
 function WorkspaceView({ workspace, base }: { workspace: Workspace; base: string }) {
+  const { pathname } = useLocation()
+  if (pathname === `${base}/components`) return <Components workspace={workspace} base={base} />
+  for (const kind of ['environments', 'runners'] as const) {
+    if (pathname === `${base}/${kind}`)
+      return (
+        <Suspense fallback={<p role="status">Loading {kind}…</p>}>
+          <GatewayRegistry key={kind} base={base} workspace={workspace} kind={kind} />
+        </Suspense>
+      )
+  }
+  return <Projects workspace={workspace} base={base} />
+}
+
+function Projects({ workspace, base }: { workspace: Workspace; base: string }) {
   const projects = useRead<Project[]>(`${base}/projects`)
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState(false)
@@ -202,7 +219,6 @@ function WorkspaceView({ workspace, base }: { workspace: Workspace; base: string
       </>
     )
   }
-  if (pathname === `${base}/components`) return <Components workspace={workspace} base={base} />
   return (
     <Resource query={projects} name="projects">
       {content}
