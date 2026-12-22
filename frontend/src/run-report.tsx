@@ -87,7 +87,7 @@ function EvidenceDrawer({ row, updated, close }: { row: TestRow; updated: string
       {row.summary && (
         <section>
           <h3>Triage summary</h3>
-          <p>{row.summary}</p>
+          <p className="node-summary">{row.summary}</p>
         </section>
       )}
       <section className="notice">

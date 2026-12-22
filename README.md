@@ -14,6 +14,21 @@ The example connects specification, retrieval, planning, approval, test generati
 
 ## Workflow Studio
 
+For a single-user macOS development setup, install Go 1.25+, Node 22.12+ with npm, Python 3, uv, the PostgreSQL command-line tools and server, and Temporal CLI (`temporal` on PATH or `bin/temporal`). From the repo root:
+
+```sh
+make up
+make status
+make logs
+make down
+```
+
+`make up` builds both services, migrates a private socket-only PostgreSQL cluster, starts the development services and serves the built Studio at `http://127.0.0.1:5173`. Use the token in `bin/manual/owner.json` (on macOS, `jq -j .token bin/manual/owner.json | pbcopy`). `make down` preserves that account and local state. For a separate instance set `TORVETH_LOCAL_DIR` to a short private directory for all four commands. Ports are shared; run one stack at a time. This is a trusted local development environment with unauthenticated loopback runtimes.
+
+### Conditional graphs
+
+See [conditional.json](examples/conditional.json). `condition@1.0.0` forwards the HTTP result to either `pass` or `fail`. An inactive required edge skips its dependent. `merge@1.0.0` waits for both analysis inputs, joins active summaries in left/right order (8192 bytes maximum) and skips when neither input is active. Execution errors still fail the workflow. Node positions and [versioned settings](contracts/node-config-v1.json) are preserved in published graphs. HTTP and triage timeouts apply per activity attempt within the existing 30-second overall activity budget.
+
 Follow the [Studio guide](frontend/README.md) to edit and publish a workflow in the browser, review approvals, monitor a run and export its JSON report. Start the [local Control Plane](docs/control.md) and run the latest database migrations first. Studio uses the provisioned bearer token in memory and proxies requests to the local API.
 
 ## Local Control Plane

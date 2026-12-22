@@ -3,6 +3,8 @@ package fixture
 import (
 	"crypto/sha256"
 	"fmt"
+	"strings"
+	"time"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -13,8 +15,11 @@ import (
 func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, gates map[string]*Approval, remoteTriage bool) error {
 	switch s.State {
 	case "PENDING":
+		if s.node.Component == "merge@1.0.0" {
+			return s.merge()
+		}
 		for _, parent := range s.parents {
-			if parent.State == "SKIPPED" {
+			if parent.inactive() {
 				s.State = "SKIPPED"
 				return nil
 			}
@@ -55,6 +60,9 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		return nil
 	}
 
+	if cfg := s.node.Config; cfg != nil && cfg.Timeout != nil {
+		ctx = workflow.WithStartToCloseTimeout(ctx, time.Duration(*cfg.Timeout)*time.Second)
+	}
 	switch s.node.Component {
 	case "spec@1.0.0":
 		s.test = plan(in.Scenario)
@@ -87,6 +95,13 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		s.future = workflow.ExecuteActivity(ctx, CheckV1, s.test)
 		s.State = "RUNNING"
 		return nil
+	case "condition@1.0.0":
+		source := s.inputs["result"]
+		s.test, s.Evidence = source.test, source.Evidence
+		s.selected = "fail"
+		if source.Evidence.Verdict == "PASS" {
+			s.selected = "pass"
+		}
 	case "triage@1.0.0":
 		source := s.inputs["result"]
 		if remoteTriage {
@@ -109,6 +124,35 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		s.Summary = s.inputs["analysis"].Summary
 	default:
 		return temporal.NewNonRetryableApplicationError("unknown fixture component", "InvalidGraph", nil)
+	}
+	s.State = "SUCCEEDED"
+	return nil
+}
+
+// merge waits for both inputs to settle, independent of completion order.
+func (s *step) merge() error {
+	var summaries []string
+	for _, port := range []string{"left", "right"} {
+		parent := s.inputs[port]
+		switch parent.State {
+		case "SKIPPED":
+			continue
+		case "SUCCEEDED":
+			summaries = append(summaries, parent.Summary)
+		case "FAILED", "BLOCKED", "CANCELLED":
+			s.State = "BLOCKED"
+			return nil
+		default:
+			return nil
+		}
+	}
+	if len(summaries) == 0 {
+		s.State = "SKIPPED"
+		return nil
+	}
+	s.Summary = strings.Join(summaries, "\n")
+	if len(s.Summary) > 8192 {
+		return temporal.NewNonRetryableApplicationError("merged analysis exceeds 8192 bytes", "InvalidOutput", nil)
 	}
 	s.State = "SUCCEEDED"
 	return nil

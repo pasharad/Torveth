@@ -1,4 +1,4 @@
-import type { Graph } from './graph'
+import type { Graph, Wire } from './graph'
 
 export type Scenario = 'healthy' | 'unavailable'
 export type DecisionAction = 'approve' | 'reject'
@@ -38,6 +38,85 @@ export type Run = RunListEntry & {
 }
 export type RunEvent = { seq: number; state: string; report: Report | null; occurred_at: string }
 export type TestRow = { id: string; state?: string; evidence?: Evidence; test?: TestCase; summary?: string }
+
+export type EdgeExecution = 'observed' | 'skipped' | 'unconfirmed'
+
+export function nodeStatus(state?: string): { label: string; tone?: string } {
+  switch (state) {
+    case 'PENDING':
+      return { label: 'Pending' }
+    case 'RUNNING':
+      return { label: 'Running' }
+    case 'WAITING_APPROVAL':
+      return { label: 'Waiting for approval', tone: 'warning' }
+    case 'SUCCEEDED':
+      return { label: 'Succeeded', tone: 'success' }
+    case 'FAILED':
+      return { label: 'Failed', tone: 'error' }
+    case 'SKIPPED':
+      return { label: 'Skipped' }
+    case 'BLOCKED':
+      return { label: 'Blocked', tone: 'warning' }
+    case 'CANCELLED':
+      return { label: 'Cancelled' }
+    case undefined:
+      return { label: 'No status reported' }
+    default:
+      return { label: 'Status unknown', tone: 'warning' }
+  }
+}
+
+// Conditions route the original TestResult. Only traverse outputs consistent
+// with the recorded verdict and the projected condition state.
+function resultSource(run: Run, consumer: string): string | undefined {
+  const { nodes, edges } = run.plan.Graph
+  const statuses = run.report?.Nodes
+  const resultInput = (id: string) => edges.find((e) => e.to === id && e.input === 'result')
+  let wire = resultInput(consumer)
+  const visited = new Set<string>()
+  const conditions: Wire[] = []
+  while (wire && !visited.has(wire.from)) {
+    const { from, output } = wire
+    visited.add(from)
+    const component = nodes.find((n) => n.id === from)?.component
+    if (component === 'http@1.0.0' && output === 'result') {
+      const verdict = statuses?.[from]?.Evidence?.Verdict
+      const selected = verdict === 'PASS' ? 'pass' : verdict === 'FAIL' ? 'fail' : undefined
+      return conditions.every((w) => statuses?.[w.from]?.State === 'SUCCEEDED' && selected === w.output)
+        ? from
+        : undefined
+    }
+    if (component !== 'condition@1.0.0') return
+    conditions.push(wire)
+    wire = resultInput(from)
+  }
+}
+
+export function conditionOutput(run: Run, node: string): 'pass' | 'fail' | undefined {
+  const statuses = run.report?.Nodes
+  if (statuses?.[node]?.State !== 'SUCCEEDED') return
+  const recorded = statuses[node]?.Evidence?.Verdict
+  if (recorded === 'PASS') return 'pass'
+  if (recorded === 'FAIL') return 'fail'
+  const upstream = resultSource(run, node)
+  const verdict = upstream && statuses[upstream]?.Evidence?.Verdict
+  return verdict === 'PASS' ? 'pass' : verdict === 'FAIL' ? 'fail' : undefined
+}
+
+export function wireExecution(run: Run, wire: Wire): EdgeExecution {
+  const statuses = run.report?.Nodes
+  const source = statuses?.[wire.from]?.State
+  const target = statuses?.[wire.to]?.State
+  if (source === 'SKIPPED') return 'skipped'
+  if (source !== 'SUCCEEDED') return 'unconfirmed'
+  if (run.plan.Graph.nodes.some((n) => n.id === wire.from && n.component === 'condition@1.0.0')) {
+    const selected = conditionOutput(run, wire.from)
+    return selected ? (selected === wire.output ? 'observed' : 'skipped') : 'unconfirmed'
+  }
+  if (target === 'SKIPPED') return 'skipped'
+  if (target && ['RUNNING', 'WAITING_APPROVAL', 'SUCCEEDED', 'FAILED'].includes(target)) return 'observed'
+  return 'unconfirmed'
+}
 
 export const active = (state: string | undefined) =>
   !!state && ['PENDING_START', 'RUNNING', 'WAITING_APPROVAL', 'CANCELLING'].includes(state)
@@ -85,16 +164,21 @@ export function testRows(run: Run): TestRow[] {
     .map((n) => {
       const generator = source(n.id, 'tests')
       const gate = generator && source(generator, 'plan')
-      const triage = nodes.find(
-        (step) =>
-          step.component === 'triage@1.0.0' && source(step.id, 'result') === n.id && status[step.id]?.Summary,
-      )
+      const summaries = nodes
+        .filter(
+          (step) =>
+            step.component === 'triage@1.0.0' &&
+            status[step.id]?.State === 'SUCCEEDED' &&
+            resultSource(run, step.id) === n.id &&
+            status[step.id]?.Summary,
+        )
+        .map((step) => status[step.id].Summary!)
       return {
         id: n.id,
         state: status[n.id]?.State,
         evidence: status[n.id]?.Evidence,
         test: gate ? status[gate]?.Approval?.Test : undefined,
-        summary: triage ? status[triage.id]?.Summary : undefined,
+        summary: summaries.length ? summaries.join('\n') : undefined,
       }
     })
 }

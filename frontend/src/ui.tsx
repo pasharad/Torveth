@@ -107,28 +107,34 @@ export function CreateDialog({
   kind,
   path,
   graph,
+  workflowTemplates,
   close,
   created,
 }: {
   kind: 'workspace' | 'project' | 'workflow'
   path: string
   graph?: unknown
+  workflowTemplates?: { label: string; description: string; graph: unknown }[]
   close: () => void
   created: (id: string) => void
 }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [invalid, setInvalid] = useState(false)
+  const [template, setTemplate] = useState(0)
   const input = useRef<HTMLInputElement>(null)
   const save = useWrite(
     (api) =>
-      api<Identified>(path, { name: name.trim(), graph, description: description.trim() || undefined }),
+      api<Identified>(path, {
+        name: name.trim(),
+        graph: workflowTemplates?.[template].graph ?? graph,
+        description: description.trim() || undefined,
+      }),
     (result) => created(result.id),
   )
   const label = kind[0].toUpperCase() + kind.slice(1) + ' name'
   return (
     <Dialog title={`Create ${kind}`} close={close} busy={save.isPending}>
-      {!!graph && <p>Start with the API QA graph. You can edit each step before publishing.</p>}
       <small>* Required</small>
       <form
         className="stack"
@@ -173,6 +179,24 @@ export function CreateDialog({
               readOnly={save.isPending}
               onChange={(e) => setDescription(e.target.value)}
             />
+          </label>
+        )}
+        {workflowTemplates && (
+          <label>
+            Starter workflow
+            <select
+              value={template}
+              onChange={(e) => setTemplate(Number(e.target.value))}
+              disabled={save.isPending}
+              aria-describedby="workflow-template-description"
+            >
+              {workflowTemplates.map((option, i) => (
+                <option key={option.label} value={i}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <small id="workflow-template-description">{workflowTemplates[template].description}</small>
           </label>
         )}
         <ErrorNotice error={save.error}>
