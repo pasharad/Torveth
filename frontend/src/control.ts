@@ -65,12 +65,13 @@ export function control(token: string, expired: () => void): Request {
 }
 
 export const API = createContext<Request | null>(null)
-export function useRead<T>(path: string, poll?: (query: Query<T>) => number | false) {
+export function useRead<T>(path: string, poll?: (query: Query<T>) => number | false, enabled = true) {
   const request = useContext(API)!
   return useQuery<T>({
     queryKey: [path],
     queryFn: ({ signal }) => request<T>(path, undefined, undefined, undefined, signal),
     refetchInterval: poll,
+    enabled,
   })
 }
 

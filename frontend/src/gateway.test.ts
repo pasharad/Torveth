@@ -1,0 +1,54 @@
+import { expect, it } from 'vitest'
+import { matchingRunners, resolveStart, type Environment, type Runner, type RunSelection } from './gateway'
+
+const env: Environment = {
+  id: 'env-1',
+  name: 'Staging',
+  mode: 'local',
+  enabled: true,
+  target: 'checkout',
+  adapters: ['http', 'pytest'],
+}
+const selected: RunSelection = { mode: 'environment', environment: env.id, adapter: 'pytest' }
+
+it('keeps the fixture request shape and sends environment requests without a scenario', () => {
+  expect(resolveStart('v1', { mode: 'fixture', scenario: 'healthy' }, undefined)).toEqual({
+    version: 'v1',
+    scenario: 'healthy',
+  })
+  expect(resolveStart('v1', selected, [env])).toEqual({
+    version: 'v1',
+    environment: env.id,
+    adapter: 'pytest',
+  })
+})
+it('never substitutes a fixture for an unavailable or unsupported environment selection', () => {
+  for (const environments of [
+    undefined,
+    [],
+    [{ ...env, enabled: false }],
+    [{ ...env, mode: 'cloud' as const }],
+    [{ ...env, adapters: ['http'] }],
+  ]) {
+    expect(resolveStart('v1', selected, environments)).toBeUndefined()
+  }
+  expect(
+    resolveStart('v1', { ...selected, adapter: 'other' }, [{ ...env, adapters: ['other'] }]),
+  ).toBeUndefined()
+})
+it('only matches enabled runners for the exact mode, adapter and target, regardless of heartbeat', () => {
+  const runner: Runner = { ...env, id: 'runner-1', last_seen: null, online: false }
+  expect(
+    matchingRunners(
+      [
+        runner,
+        { ...runner, enabled: false },
+        { ...runner, mode: 'cloud' },
+        { ...runner, target: 'dev' },
+        { ...runner, adapters: ['http'] },
+      ],
+      env,
+      'pytest',
+    ),
+  ).toEqual([runner])
+})

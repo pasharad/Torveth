@@ -23,3 +23,22 @@ export function matchingRunners(runners: Runner[], environment: Environment, ada
       r.adapters.includes(adapter),
   )
 }
+
+export type RunSelection =
+  { mode: 'fixture'; scenario: Scenario } | { mode: 'environment'; environment: string; adapter: string }
+export type StartBody =
+  { version: string; scenario: Scenario } | { version: string; environment: string; adapter: Adapter }
+
+export function resolveStart(
+  version: string,
+  selection: RunSelection,
+  environments: Environment[] | undefined,
+): StartBody | undefined {
+  if (!version) return
+  if (selection.mode === 'fixture') return { version, scenario: selection.scenario }
+  const environment = environments?.find((e) => e.enabled && e.id === selection.environment)
+  const adapter = environment && localAdapters(environment).find((a) => a === selection.adapter)
+  if (!environment || !adapter) return
+  return { version, environment: environment.id, adapter }
+}
+import type { Scenario } from './run-model'
