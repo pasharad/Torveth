@@ -20,6 +20,7 @@ func (d Dispatcher) Register(w worker.Worker) {
 	w.RegisterActivity(fixture.CheckV1)
 	w.RegisterActivityWithOptions(d.Check, activity.RegisterOptions{Name: fixture.JobActivity})
 	w.RegisterActivityWithOptions(d.Triage, activity.RegisterOptions{Name: fixture.RegistryActivity})
+	w.RegisterActivityWithOptions(d.Intelligence, activity.RegisterOptions{Name: fixture.IntelligenceActivity})
 }
 
 func (d Dispatcher) Triage(ctx context.Context, in fixture.TriageInput) (string, error) {

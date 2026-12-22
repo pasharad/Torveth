@@ -1,0 +1,209 @@
+//go:build integration && interop
+
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/worker"
+	"torveth/examples"
+	pb "torveth/gen/platform/runtime/v1"
+	"torveth/internal/control"
+	"torveth/internal/fixture"
+)
+
+func TestIntelligenceJourney(t *testing.T) {
+	dsn := os.Getenv("TORVETH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set TORVETH_TEST_DATABASE_URL to a disposable database")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	store, err := control.Open(ctx, dsn)
+	require.NoError(t, err)
+	defer store.Close()
+	require.NoError(t, store.Migrate(ctx))
+	path, _ := exec.LookPath("temporal")
+	server, err := testsuite.StartDevServer(ctx, testsuite.DevServerOptions{ExistingPath: path})
+	require.NoError(t, err)
+	defer server.Stop()
+	api := control.API{Store: store, Temporal: server.Client()}
+	d := control.Dispatcher{Store: store, Clients: map[string]pb.RuntimeWorkerClient{}}
+	w := worker.New(api.Temporal, fixture.ControlQueue, worker.Options{})
+	d.Register(w)
+	require.NoError(t, w.Start())
+	defer w.Stop()
+	srv := httptest.NewServer(api.Handler())
+	defer srv.Close()
+	_, owner, err := store.Provision(ctx, uuid.NewString())
+	require.NoError(t, err)
+
+	call := func(token, method, route, body, key string) (int, []byte) {
+		req, err := http.NewRequestWithContext(ctx, method, srv.URL+route, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Idempotency-Key", key)
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		var b bytes.Buffer
+		_, err = b.ReadFrom(res.Body)
+		require.NoError(t, err)
+		return res.StatusCode, b.Bytes()
+	}
+	check := func(token, method, route, body, key string, expected int) response {
+		t.Helper()
+		code, b := call(token, method, route, body, key)
+		require.Equal(t, expected, code, "%s: %s", route, b)
+		var res response
+		if len(b) > 0 && b[0] == '[' {
+			var rows []response
+			require.NoError(t, json.Unmarshal(b, &rows))
+			return response{"count": len(rows)}
+		}
+		require.NoError(t, json.Unmarshal(b, &res))
+		return res
+	}
+	idOf := func(route, body string) string {
+		t.Helper()
+		return check(owner, "POST", route, body, "", 200)["id"].(string)
+	}
+	waitState := func(id string, states ...string) string {
+		t.Helper()
+		var got string
+		require.Eventually(t, func() bool {
+			_ = api.Reconcile(ctx, id)
+			var s string
+			if err := store.QueryRow(ctx, "SELECT state FROM projections WHERE run=$1", id).Scan(&s); err != nil {
+				return false
+			}
+			got = s
+			for _, want := range states {
+				if s == want {
+					return true
+				}
+			}
+			return false
+		}, 30*time.Second, 100*time.Millisecond, "want %v got %s", states, got)
+		return got
+	}
+
+	wsID := idOf("/v1/workspaces", `{"name":"intel"}`)
+	ws := "/v1/workspaces/" + wsID
+	project := ws + "/projects/" + idOf(ws+"/projects", `{"name":"QA","description":"Intel checks"}`)
+
+	// Credentials: secret is write-only, only a fingerprint is listed.
+	credID := idOf(ws+"/credentials", `{"name":"local-key","secret":"test-secret-value-123"}`)
+	code, b := call(owner, "GET", ws+"/credentials", "", "")
+	require.Equal(t, 200, code)
+	require.NotContains(t, string(b), "test-secret-value-123")
+	require.Contains(t, string(b), "sha256:")
+
+	providerID := idOf(ws+"/model-providers", `{"name":"offline-local","kind":"offline"}`)
+	profileBody := fmt.Sprintf(`{"name":"qa-offline","provider":%q,"model":"offline-qa-v1","credential":%q,"token_budget":100000}`, providerID, credID)
+	profileID := idOf(ws+"/model-profiles", profileBody)
+	tinyID := idOf(ws+"/model-profiles", fmt.Sprintf(`{"name":"qa-tiny","provider":%q,"model":"offline-qa-v1","token_budget":1}`, providerID))
+
+	// Knowledge before any grant: query denied.
+	sourceID := idOf(ws+"/knowledge-sources", `{"name":"runbooks"}`)
+	docBody := `{"title":"Health endpoint runbook","version":"v1","body":"The health endpoint GET /health returns HTTP 200 when the fixture target is healthy. The healthy scenario serves a health check on path /health."}`
+	check(owner, "POST", ws+"/knowledge-sources/"+sourceID+"/documents", docBody, "", 200)
+	check(owner, "POST", ws+"/knowledge/query", `{"agent":"test-planner","query":"health endpoint"}`, "", 403)
+	check(owner, "POST", ws+"/tool-grants/defaults", `{}`, "", 200)
+	code, b = call(owner, "POST", ws+"/knowledge/query", `{"agent":"test-planner","query":"health endpoint"}`, "")
+	require.Equal(t, 200, code, "%s", b)
+	require.Contains(t, string(b), "Health endpoint runbook")
+
+	// Cross-workspace isolation: a second workspace sees no documents.
+	otherID := idOf("/v1/workspaces", `{"name":"other-ws"}`)
+	code, b = call(owner, "GET", "/v1/workspaces/"+otherID+"/knowledge-documents", "", "")
+	require.Equal(t, 200, code)
+	require.Equal(t, "[]", strings.TrimSpace(string(b)))
+
+	// Publish the canonical graph with an approved eino component.
+	component := idOf(ws+"/components", `{"framework":"eino"}`)
+	check(owner, "PUT", ws+"/components/"+component+"/trust", `{"approved":true}`, "", 200)
+	draft := project + "/workflows/" + idOf(project+"/workflows", `{"name":"test","graph":`+examples.APIQA+`}`)
+	version := idOf(draft+"/publish", fmt.Sprintf(`{"component":%q,"revision":1}`, component))
+
+	startRun := func(profile, key string) string {
+		t.Helper()
+		body := fmt.Sprintf(`{"version":%q,"scenario":"healthy","model_profile":%q}`, version, profile)
+		return check(owner, "POST", project+"/runs", body, key, 200)["id"].(string)
+	}
+	approve := func(runID string) {
+		t.Helper()
+		current := check(owner, "GET", project+"/runs/"+runID, "", "", 200)
+		gate := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)["ID"].(string)
+		check(owner, "POST", project+"/runs/"+runID+"/decisions", fmt.Sprintf(`{"id":%q,"action":"approve","reason":"Checked intelligence run"}`, gate), "", 200)
+	}
+
+	// Happy path: all five agent nodes complete with cited, persisted outputs.
+	runID := startRun(profileID, "intel-healthy")
+	waitState(runID, "WAITING_APPROVAL")
+	approve(runID)
+	waitState(runID, "COMPLETED")
+	code, b = call(owner, "GET", project+"/runs/"+runID+"/intelligence", "", "")
+	require.Equal(t, 200, code, "%s", b)
+	var outputs []struct {
+		Node      string `json:"node"`
+		Agent     string `json:"agent"`
+		Provider  string `json:"provider"`
+		Model     string `json:"model"`
+		Citations []struct {
+			Title string `json:"title"`
+		} `json:"citations"`
+		Output struct {
+			Summary string `json:"summary"`
+		} `json:"output"`
+	}
+	require.NoError(t, json.Unmarshal(b, &outputs))
+	require.Len(t, outputs, 5)
+	agents := map[string]bool{}
+	cited := 0
+	for _, o := range outputs {
+		agents[o.Agent] = true
+		require.Equal(t, "offline-local", o.Provider)
+		require.NotEmpty(t, o.Output.Summary)
+		cited += len(o.Citations)
+	}
+	for _, want := range []string{"knowledge-retriever", "test-planner", "api-test-generator", "failure-analysis", "report-agent"} {
+		require.True(t, agents[want], "missing agent %s in %v", want, agents)
+	}
+	require.Positive(t, cited, "expected at least one citation")
+	usage := check(owner, "GET", ws+"/model-usage", "", "", 200)
+	require.GreaterOrEqual(t, usage["count"].(int), 4)
+
+	// Over-budget profile: the unbudgeted retriever persists, but no
+	// model-charged agent output is written and the run fails.
+	tinyRun := startRun(tinyID, "intel-tiny")
+	waitState(tinyRun, "FAILED")
+	code, b = call(owner, "GET", project+"/runs/"+tinyRun+"/intelligence", "", "")
+	require.Equal(t, 200, code)
+	var tinyOutputs []struct {
+		Agent string `json:"agent"`
+	}
+	require.NoError(t, json.Unmarshal(b, &tinyOutputs))
+	for _, o := range tinyOutputs {
+		require.Equal(t, "knowledge-retriever", o.Agent)
+	}
+
+	// Revoked credential blocks new runs pinning the profile.
+	check(owner, "PUT", ws+"/credentials/"+credID, `{"revoked":true}`, "", 200)
+	body := fmt.Sprintf(`{"version":%q,"scenario":"healthy","model_profile":%q}`, version, profileID)
+	code, b = call(owner, "POST", project+"/runs", body, "intel-revoked")
+	require.Equal(t, 404, code, "%s", b)
+}

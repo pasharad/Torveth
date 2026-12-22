@@ -17,11 +17,12 @@ const RuntimeQueue = "torveth-runtime-v2"
 
 // Only the validated graph snapshot crosses the workflow boundary, never a file path.
 type DAGInput struct {
-	Execution *Execution `json:",omitempty"`
-	Binding   *Binding   `json:",omitempty"`
-	Route     *Route     `json:",omitempty"`
-	Graph     graph.Workflow
-	Scenario  string
+	Execution    *Execution       `json:",omitempty"`
+	Binding      *Binding         `json:",omitempty"`
+	Route        *Route           `json:",omitempty"`
+	Intelligence *IntelligenceRef `json:",omitempty"`
+	Graph        graph.Workflow
+	Scenario     string
 }
 
 // Execution carries the approved operation, never an endpoint or credential.
@@ -66,11 +67,12 @@ func compileDAG(r io.Reader, scenario string) (graph.Plan, error) {
 }
 
 type NodeStatus struct {
-	ExecutionID string `json:",omitempty"`
-	State       string
-	Approval    *Approval `json:",omitempty"`
-	Evidence    *Evidence `json:",omitempty"`
-	Summary     string    `json:",omitempty"`
+	ExecutionID  string `json:",omitempty"`
+	State        string
+	Approval     *Approval           `json:",omitempty"`
+	Evidence     *Evidence           `json:",omitempty"`
+	Intelligence *IntelligenceResult `json:",omitempty"`
+	Summary      string              `json:",omitempty"`
 }
 
 type DAGReport struct {
@@ -93,13 +95,14 @@ func (d dependency) inactive() bool {
 
 type step struct {
 	*NodeStatus
-	node     graph.Node
-	inputs   map[string]*step
-	parents  []dependency
-	selected string
-	test     TestCase
-	context  string
-	future   workflow.Future
+	node      graph.Node
+	inputs    map[string]*step
+	parents   []dependency
+	selected  string
+	test      TestCase
+	context   string
+	future    workflow.Future
+	wantIntel bool
 }
 
 func RunDAGV1(ctx workflow.Context, in DAGInput) (DAGReport, error) {
@@ -119,6 +122,9 @@ type Binding struct{ Run, Component, Digest, Plan string }
 func RunDAGV3(ctx workflow.Context, in DAGInput) (DAGReport, error) { return runDAG(ctx, in, 3) }
 
 func runDAG(ctx workflow.Context, in DAGInput, version int) (DAGReport, error) {
+	if in.Intelligence != nil && (version != 3 || in.Intelligence.Profile == "" || in.Intelligence.Provider == "" || in.Intelligence.Model == "") {
+		return DAGReport{}, temporal.NewNonRetryableApplicationError("invalid intelligence binding", "InvalidConfig", nil)
+	}
 	if version == 3 {
 		if in.Route != nil || in.Binding == nil || in.Binding.Plan == "" || in.Binding.Run != workflow.GetInfo(ctx).WorkflowExecution.ID || workflow.GetInfo(ctx).TaskQueueName != ControlQueue {
 			return DAGReport{}, temporal.NewNonRetryableApplicationError("invalid execution binding", "InvalidConfig", nil)

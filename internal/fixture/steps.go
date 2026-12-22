@@ -31,6 +31,22 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		if !s.future.IsReady() {
 			return nil
 		}
+		if s.wantIntel {
+			var r IntelligenceResult
+			if err := s.future.Get(ctx, &r); err != nil {
+				return err
+			}
+			if r.Agent == "" || r.Digest == "" || r.Provider == "" || r.Model == "" || len(r.Summary) == 0 || len(r.Summary) > 4096 {
+				return temporal.NewNonRetryableApplicationError("invalid intelligence output", "InvalidOutput", nil)
+			}
+			s.Intelligence = &r
+			s.Summary = r.Summary
+			if s.node.Component == "retrieve@1.0.0" {
+				s.context = r.Digest
+			}
+			s.State = "SUCCEEDED"
+			return nil
+		}
 		if s.ExecutionID != "" {
 			if err := s.future.Get(ctx, &s.Summary); err != nil {
 				return err
@@ -71,11 +87,22 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 			s.test.Path = e.Path
 		}
 	case "retrieve@1.0.0":
-		s.context = s.inputs["spec"].test.Target
+		s.test = s.inputs["spec"].test
+		if in.Intelligence != nil {
+			s.launchIntel(ctx, in, IntelligenceInput{Binding: in.Binding, Node: s.node.ID, Agent: AgentKnowledgeRetriever, Query: s.test.Target + " " + s.test.Method + " " + s.test.Path, Target: s.test.Target, Method: s.test.Method, Path: s.test.Path, Expected: s.test.Expected})
+			s.State = "RUNNING"
+			return nil
+		}
+		s.context = s.test.Target
 	case "filter@1.0.0":
 		s.context = s.inputs["context"].context
 	case "planner@1.0.0":
 		s.test = s.inputs["spec"].test
+		if in.Intelligence != nil {
+			s.launchIntel(ctx, in, IntelligenceInput{Binding: in.Binding, Node: s.node.ID, Agent: AgentTestPlanner, Query: s.test.Target + " " + s.test.Method + " " + s.test.Path, Target: s.test.Target, Method: s.test.Method, Path: s.test.Path, Expected: s.test.Expected})
+			s.State = "RUNNING"
+			return nil
+		}
 		if s.inputs["context"].context != s.test.Target {
 			return temporal.NewNonRetryableApplicationError("context target mismatch", "InvalidInput", nil)
 		}
@@ -94,6 +121,11 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		return nil
 	case "generate@1.0.0":
 		s.test = s.inputs["plan"].test
+		if in.Intelligence != nil {
+			s.launchIntel(ctx, in, IntelligenceInput{Binding: in.Binding, Node: s.node.ID, Agent: AgentAPITestGenerator, Query: s.test.Target + " " + s.test.Method + " " + s.test.Path, Target: s.test.Target, Method: s.test.Method, Path: s.test.Path, Expected: s.test.Expected})
+			s.State = "RUNNING"
+			return nil
+		}
 	case "http@1.0.0":
 		s.test = s.inputs["tests"].test
 		if in.Execution != nil {
@@ -117,6 +149,12 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		}
 	case "triage@1.0.0":
 		source := s.inputs["result"]
+		s.test = source.test
+		if in.Intelligence != nil {
+			s.launchIntel(ctx, in, IntelligenceInput{Binding: in.Binding, Node: s.node.ID, Agent: AgentFailureAnalysis, Query: source.test.Target + " " + source.test.Method + " " + source.test.Path, Target: source.test.Target, Method: source.test.Method, Path: source.test.Path, Expected: source.test.Expected, Actual: source.Evidence.Actual, Verdict: source.Evidence.Verdict})
+			s.State = "RUNNING"
+			return nil
+		}
 		if remoteTriage {
 			s.ExecutionID = runID + "/" + s.node.ID + "/1"
 			name := in.Route.activityName()
@@ -134,12 +172,29 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		s.Summary = fmt.Sprintf("%s: %s %s expected HTTP %d, received %d", source.node.ID, source.test.Method, source.test.Path, source.test.Expected, source.Evidence.Actual)
 	case "report@1.0.0":
 		s.Evidence = s.inputs["result"].Evidence
+		s.test = s.inputs["result"].test
+		if in.Intelligence != nil {
+			s.launchIntel(ctx, in, IntelligenceInput{Binding: in.Binding, Node: s.node.ID, Agent: AgentReport, Query: s.test.Target + " " + s.test.Method + " " + s.test.Path, Target: s.test.Target, Method: s.test.Method, Path: s.test.Path, Expected: s.test.Expected, Actual: s.Evidence.Actual, Verdict: s.Evidence.Verdict, Analysis: s.inputs["analysis"].Summary})
+			s.State = "RUNNING"
+			return nil
+		}
 		s.Summary = s.inputs["analysis"].Summary
 	default:
 		return temporal.NewNonRetryableApplicationError("unknown fixture component", "InvalidGraph", nil)
 	}
 	s.State = "SUCCEEDED"
 	return nil
+}
+
+// launchIntel schedules one intelligence activity. The deterministic test
+// case stays pinned by the graph inputs; the activity only plans, retrieves
+// and reports on it.
+func (s *step) launchIntel(ctx workflow.Context, in DAGInput, input IntelligenceInput) {
+	if c := s.node.Config; c != nil && c.Timeout != nil {
+		ctx = workflow.WithStartToCloseTimeout(ctx, time.Duration(*c.Timeout)*time.Second)
+	}
+	s.wantIntel = true
+	s.future = workflow.ExecuteActivity(ctx, IntelligenceActivity, input)
 }
 
 // merge waits for both inputs to settle, independent of completion order.

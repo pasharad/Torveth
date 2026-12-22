@@ -9,8 +9,9 @@ import (
 )
 
 type plan struct {
-	Execution                                  *fixture.Execution `json:",omitempty"`
-	Config                                     map[string]any     `json:",omitempty"`
+	Execution                                  *fixture.Execution       `json:",omitempty"`
+	Intelligence                               *fixture.IntelligenceRef `json:",omitempty"`
+	Config                                     map[string]any           `json:",omitempty"`
 	Workspace, Project                         string
 	Interpreter, Version, GraphDigest          string
 	Graph                                      graph.Workflow
@@ -30,7 +31,7 @@ func (p plan) validTarget() bool {
 	return p.Policy == "demo-policy/rev1" && p.Target == "fixture/v1/"+p.Scenario
 }
 func (p plan) input(id string) fixture.DAGInput {
-	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Execution: p.Execution, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
+	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Execution: p.Execution, Intelligence: p.Intelligence, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
 }
 
 func (q *request) snapshot(version, scenario string) (plan, error) {

@@ -1,0 +1,545 @@
+package control
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
+	"torveth/internal/fixture"
+)
+
+var allowedAgents = map[string]bool{
+	fixture.AgentKnowledgeRetriever: true,
+	fixture.AgentTestPlanner:        true,
+	fixture.AgentAPITestGenerator:   true,
+	fixture.AgentFailureAnalysis:    true,
+	fixture.AgentReport:             true,
+}
+
+var allowedTools = map[string]bool{
+	"knowledge.query": true,
+	"model.complete":  true,
+	"evidence.read":   true,
+}
+
+// requiredTools are the Tool Gateway grants an agent activity must hold.
+var requiredTools = map[string][]string{
+	fixture.AgentKnowledgeRetriever: {"knowledge.query"},
+	fixture.AgentTestPlanner:        {"model.complete"},
+	fixture.AgentAPITestGenerator:   {"model.complete"},
+	fixture.AgentFailureAnalysis:    {"model.complete", "evidence.read"},
+	fixture.AgentReport:             {"model.complete", "evidence.read"},
+}
+
+var defaultGrants = [][2]string{
+	{fixture.AgentKnowledgeRetriever, "knowledge.query"},
+	{fixture.AgentTestPlanner, "model.complete"},
+	{fixture.AgentTestPlanner, "knowledge.query"},
+	{fixture.AgentAPITestGenerator, "model.complete"},
+	{fixture.AgentAPITestGenerator, "knowledge.query"},
+	{fixture.AgentFailureAnalysis, "model.complete"},
+	{fixture.AgentFailureAnalysis, "evidence.read"},
+	{fixture.AgentFailureAnalysis, "knowledge.query"},
+	{fixture.AgentReport, "model.complete"},
+	{fixture.AgentReport, "evidence.read"},
+}
+
+func chunkText(body string) []string {
+	var chunks []string
+	var cur strings.Builder
+	flush := func() {
+		if s := strings.TrimSpace(cur.String()); s != "" {
+			chunks = append(chunks, s)
+		}
+		cur.Reset()
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if utf8.RuneCountInString(cur.String())+utf8.RuneCountInString(line) > 600 && cur.Len() > 0 {
+			flush()
+		}
+		cur.WriteString(line)
+		cur.WriteString("\n")
+	}
+	flush()
+	return chunks
+}
+
+func tokenEstimate(s string) int {
+	n := utf8.RuneCountInString(s)/4 + 8
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
+func queryTerms(query string) []string {
+	seen := map[string]bool{}
+	var terms []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(query), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		if len(w) >= 3 && !seen[w] {
+			seen[w] = true
+			terms = append(terms, w)
+		}
+	}
+	return terms
+}
+
+type rowQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+type scoredChunk struct {
+	citation fixture.Citation
+	score    int
+}
+
+func retrieveCitations(ctx context.Context, q rowQuerier, workspace, query string, limit int) ([]fixture.Citation, error) {
+	rows, err := q.Query(ctx, `SELECT s.name,d.id::text,d.title,d.version,c.section,c.text,c.digest FROM knowledge_chunks c JOIN knowledge_documents d ON d.workspace=c.workspace AND d.id=c.document JOIN knowledge_sources s ON s.workspace=d.workspace AND s.id=d.source WHERE c.workspace=$1 AND s.enabled ORDER BY d.title,c.section`, workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	terms := queryTerms(query)
+	var scored []scoredChunk
+	for rows.Next() {
+		var c fixture.Citation
+		var text string
+		if err := rows.Scan(&c.Source, &c.Document, &c.Title, &c.Version, &c.Chunk, &text, &c.Digest); err != nil {
+			return nil, err
+		}
+		lower := strings.ToLower(c.Title + " " + text)
+		score := 0
+		for _, t := range terms {
+			score += strings.Count(lower, t)
+		}
+		if len(terms) > 0 && score == 0 {
+			continue
+		}
+		runes := []rune(text)
+		if len(runes) > 240 {
+			c.Excerpt = string(runes[:240])
+		} else {
+			c.Excerpt = text
+		}
+		scored = append(scored, scoredChunk{c, score})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.SliceStable(scored, func(i, j int) bool {
+		if scored[i].score != scored[j].score {
+			return scored[i].score > scored[j].score
+		}
+		if scored[i].citation.Title != scored[j].citation.Title {
+			return scored[i].citation.Title < scored[j].citation.Title
+		}
+		return scored[i].citation.Chunk < scored[j].citation.Chunk
+	})
+	out := []fixture.Citation{}
+	for i, s := range scored {
+		if i >= limit {
+			break
+		}
+		out = append(out, s.citation)
+	}
+	return out, nil
+}
+
+func (a *API) intelligence(m *http.ServeMux) {
+	// Credentials: values are write-only over this API; only fingerprints list.
+	m.HandleFunc("GET "+root+"/credentials", a.wrap("viewer", func(q *request) (any, error) {
+		return q.list(`SELECT id,name,kind,fingerprint,revoked,created_at FROM credentials WHERE workspace=$1 ORDER BY name`, q.workspace)
+	}))
+	m.HandleFunc("POST "+root+"/credentials", a.wrap("owner", func(q *request) (any, error) {
+		var in struct {
+			Name   string `json:"name"`
+			Kind   string `json:"kind"`
+			Secret string `json:"secret"`
+		}
+		if q.decode(&in) != nil || !validName(in.Name) || len(in.Secret) < 1 || len(in.Secret) > 512 {
+			return nil, invalid
+		}
+		kind := in.Kind
+		if kind == "" {
+			kind = "api-key"
+		}
+		if kind != "api-key" && kind != "bearer" {
+			return nil, invalid
+		}
+		fp := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(in.Secret)))
+		var id string
+		err := q.tx.QueryRow(q, `INSERT INTO credentials(workspace,name,kind,fingerprint) VALUES($1,$2,$3,$4) RETURNING id::text`, q.workspace, in.Name, kind, fp).Scan(&id)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := q.tx.Exec(q, `INSERT INTO credential_secrets(workspace,id,secret) VALUES($1,$2,$3)`, q.workspace, id, []byte(in.Secret)); err != nil {
+			return nil, err
+		}
+		return object{"id": id, "fingerprint": fp}, q.audit("credential.create", id)
+	}))
+	m.HandleFunc("PUT "+root+"/credentials/{id}", a.wrap("owner", func(q *request) (any, error) {
+		var in struct {
+			Revoked *bool `json:"revoked"`
+		}
+		id := q.PathValue("id")
+		if !validID(id) || q.decode(&in) != nil || in.Revoked == nil {
+			return nil, invalid
+		}
+		tag, err := q.tx.Exec(q, `UPDATE credentials SET revoked=$3 WHERE workspace=$1 AND id=$2`, q.workspace, id, *in.Revoked)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, missing
+		}
+		return object{"revoked": *in.Revoked}, q.audit("credential.revoked", id)
+	}))
+
+	// Model providers and profiles (offline provider in this release).
+	m.HandleFunc("GET "+root+"/model-providers", a.wrap("viewer", func(q *request) (any, error) {
+		return q.list(`SELECT id,name,kind,enabled,created_at FROM model_providers WHERE workspace=$1 ORDER BY name`, q.workspace)
+	}))
+	m.HandleFunc("POST "+root+"/model-providers", a.wrap("owner", func(q *request) (any, error) {
+		var in struct {
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+		}
+		if q.decode(&in) != nil || !validName(in.Name) {
+			return nil, invalid
+		}
+		kind := in.Kind
+		if kind == "" {
+			kind = "offline"
+		}
+		if kind != "offline" {
+			return nil, invalid
+		}
+		var id string
+		err := q.tx.QueryRow(q, `INSERT INTO model_providers(workspace,name,kind) VALUES($1,$2,$3) RETURNING id::text`, q.workspace, in.Name, kind).Scan(&id)
+		if err != nil {
+			return nil, err
+		}
+		return object{"id": id}, q.audit("model-provider.create", id)
+	}))
+	m.HandleFunc("PUT "+root+"/model-providers/{id}", a.wrap("owner", toggleModel("model_providers")))
+	m.HandleFunc("GET "+root+"/model-profiles", a.wrap("viewer", func(q *request) (any, error) {
+		return q.list(`SELECT mp.id,mp.name,mp.model,mp.token_budget,mp.enabled,mp.created_at,p.name provider,c.name credential,coalesce((SELECT sum(input_tokens+output_tokens) FROM model_usage u WHERE u.workspace=mp.workspace AND u.profile=mp.id),0) used_tokens FROM model_profiles mp JOIN model_providers p ON p.workspace=mp.workspace AND p.id=mp.provider LEFT JOIN credentials c ON c.workspace=mp.workspace AND c.id=mp.credential WHERE mp.workspace=$1 ORDER BY mp.name`, q.workspace)
+	}))
+	m.HandleFunc("POST "+root+"/model-profiles", a.wrap("owner", func(q *request) (any, error) {
+		var in struct {
+			Name        string  `json:"name"`
+			Provider    string  `json:"provider"`
+			Model       string  `json:"model"`
+			Credential  *string `json:"credential"`
+			TokenBudget int64   `json:"token_budget"`
+		}
+		if q.decode(&in) != nil || !validName(in.Name) || !validID(in.Provider) || !validName(in.Model) || len(in.Model) > 128 || (in.Credential != nil && !validID(*in.Credential)) {
+			return nil, invalid
+		}
+		budget := in.TokenBudget
+		if budget == 0 {
+			budget = 100000
+		}
+		if budget < 1 || budget > 100000000 {
+			return nil, invalid
+		}
+		var cred any
+		if in.Credential != nil {
+			cred = *in.Credential
+		}
+		var id string
+		err := q.tx.QueryRow(q, `INSERT INTO model_profiles(workspace,name,provider,model,credential,token_budget) VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, q.workspace, in.Name, in.Provider, in.Model, cred, budget).Scan(&id)
+		if err != nil {
+			return nil, err
+		}
+		return object{"id": id}, q.audit("model-profile.create", id)
+	}))
+	m.HandleFunc("PUT "+root+"/model-profiles/{id}", a.wrap("owner", toggleModel("model_profiles")))
+	m.HandleFunc("GET "+root+"/model-usage", a.wrap("viewer", func(q *request) (any, error) {
+		return q.list(`SELECT profile,run,node,agent,provider,model,input_tokens,output_tokens,created_at FROM model_usage WHERE workspace=$1 ORDER BY created_at DESC LIMIT 200`, q.workspace)
+	}))
+
+	// Knowledge sources and documents.
+	m.HandleFunc("GET "+root+"/knowledge-sources", a.wrap("viewer", func(q *request) (any, error) {
+		return q.list(`SELECT id,name,kind,enabled,created_at FROM knowledge_sources WHERE workspace=$1 ORDER BY name`, q.workspace)
+	}))
+	m.HandleFunc("POST "+root+"/knowledge-sources", a.wrap("owner", func(q *request) (any, error) {
+		var in struct {
+			Name string `json:"name"`
+		}
+		if q.decode(&in) != nil || !validName(in.Name) {
+			return nil, invalid
+		}
+		var id string
+		err := q.tx.QueryRow(q, `INSERT INTO knowledge_sources(workspace,name) VALUES($1,$2) RETURNING id::text`, q.workspace, in.Name).Scan(&id)
+		if err != nil {
+			return nil, err
+		}
+		return object{"id": id}, q.audit("knowledge-source.create", id)
+	}))
+	m.HandleFunc("PUT "+root+"/knowledge-sources/{id}", a.wrap("owner", toggleModel("knowledge_sources")))
+	m.HandleFunc("GET "+root+"/knowledge-documents", a.wrap("viewer", func(q *request) (any, error) {
+		return q.list(`SELECT d.id,d.source,d.title,d.version,d.digest,d.created_at,char_length(d.body) body_chars,(SELECT count(*) FROM knowledge_chunks c WHERE c.workspace=d.workspace AND c.document=d.id) chunks FROM knowledge_documents d WHERE d.workspace=$1 ORDER BY d.title,d.version`, q.workspace)
+	}))
+	m.HandleFunc("POST "+root+"/knowledge-sources/{source}/documents", a.wrap("editor", func(q *request) (any, error) {
+		var in struct {
+			Title   string `json:"title"`
+			Version string `json:"version"`
+			Body    string `json:"body"`
+		}
+		source := q.PathValue("source")
+		if !validID(source) || q.decode(&in) != nil || !validName(in.Title) || !validName(in.Version) || len(in.Version) > 64 || len(in.Body) < 1 || len(in.Body) > 65536 {
+			return nil, invalid
+		}
+		chunks := chunkText(in.Body)
+		if len(chunks) == 0 || len(chunks) > 100 {
+			return nil, invalid
+		}
+		digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(in.Body)))
+		var id string
+		err := q.tx.QueryRow(q, `INSERT INTO knowledge_documents(workspace,source,title,version,body,digest) VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, q.workspace, source, in.Title, in.Version, in.Body, digest).Scan(&id)
+		if err != nil {
+			return nil, err
+		}
+		for i, ch := range chunks {
+			if _, err := q.tx.Exec(q, `INSERT INTO knowledge_chunks(workspace,document,section,text,digest) VALUES($1,$2,$3,$4,$5)`, q.workspace, id, i, ch, fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(ch)))); err != nil {
+				return nil, err
+			}
+		}
+		return object{"id": id, "digest": digest, "chunks": len(chunks)}, q.audit("knowledge-document.create", id)
+	}))
+
+	// Tool Gateway grants.
+	m.HandleFunc("GET "+root+"/tool-grants", a.wrap("viewer", func(q *request) (any, error) {
+		return q.list(`SELECT id,agent,tool,enabled,created_at FROM tool_grants WHERE workspace=$1 ORDER BY agent,tool`, q.workspace)
+	}))
+	m.HandleFunc("POST "+root+"/tool-grants", a.wrap("owner", func(q *request) (any, error) {
+		var in struct {
+			Agent string `json:"agent"`
+			Tool  string `json:"tool"`
+		}
+		if q.decode(&in) != nil || !allowedAgents[in.Agent] || !allowedTools[in.Tool] {
+			return nil, invalid
+		}
+		var id string
+		err := q.tx.QueryRow(q, `INSERT INTO tool_grants(workspace,agent,tool) VALUES($1,$2,$3) RETURNING id::text`, q.workspace, in.Agent, in.Tool).Scan(&id)
+		if err != nil {
+			return nil, err
+		}
+		return object{"id": id}, q.audit("tool-grant.create", id)
+	}))
+	m.HandleFunc("POST "+root+"/tool-grants/defaults", a.wrap("owner", func(q *request) (any, error) {
+		created := 0
+		for _, g := range defaultGrants {
+			tag, err := q.tx.Exec(q, `INSERT INTO tool_grants(workspace,agent,tool) VALUES($1,$2,$3) ON CONFLICT(workspace,agent,tool) DO NOTHING`, q.workspace, g[0], g[1])
+			if err != nil {
+				return nil, err
+			}
+			created += int(tag.RowsAffected())
+		}
+		return object{"created": created}, q.audit("tool-grant.defaults", q.workspace)
+	}))
+	m.HandleFunc("PUT "+root+"/tool-grants/{id}", a.wrap("owner", toggleModel("tool_grants")))
+
+	// Grant-checked manual knowledge query (the same path agents use).
+	m.HandleFunc("POST "+root+"/knowledge/query", a.wrap("editor", func(q *request) (any, error) {
+		var in struct {
+			Agent string `json:"agent"`
+			Query string `json:"query"`
+		}
+		if q.decode(&in) != nil || len(in.Query) < 1 || len(in.Query) > 512 {
+			return nil, invalid
+		}
+		agent := in.Agent
+		if agent == "" {
+			agent = fixture.AgentTestPlanner
+		}
+		if !allowedAgents[agent] {
+			return nil, invalid
+		}
+		var granted bool
+		err := q.tx.QueryRow(q, `SELECT enabled FROM tool_grants WHERE workspace=$1 AND agent=$2 AND tool='knowledge.query'`, q.workspace, agent).Scan(&granted)
+		if err != nil || !granted {
+			return nil, forbidden
+		}
+		citations, err := retrieveCitations(q, q.tx, q.workspace, in.Query, 5)
+		if err != nil {
+			return nil, err
+		}
+		return object{"agent": agent, "citations": citations, "count": len(citations)}, q.audit("knowledge.query", agent)
+	}))
+
+	// Persisted agent outputs for a run, with citations.
+	m.HandleFunc("GET "+runPath+"/intelligence", a.wrap("viewer", func(q *request) (any, error) {
+		return q.list(`SELECT node,agent,provider,model,output,citations,digest,created_at FROM agent_outputs WHERE workspace=$1 AND run=$2 ORDER BY created_at,node`, q.workspace, q.PathValue("run"))
+	}))
+}
+
+func toggleModel(table string) endpoint {
+	return func(q *request) (any, error) {
+		var in struct {
+			Enabled *bool `json:"enabled"`
+		}
+		id := q.PathValue("id")
+		if !validID(id) || q.decode(&in) != nil || in.Enabled == nil {
+			return nil, invalid
+		}
+		tag, err := q.tx.Exec(q, `UPDATE `+table+` SET enabled=$3 WHERE workspace=$1 AND id=$2`, q.workspace, id, *in.Enabled)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, missing
+		}
+		return object{"enabled": *in.Enabled}, q.audit(table+".enabled", id)
+	}
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+// Intelligence is the Tool/Model/Knowledge gateway activity. It revalidates
+// the run binding and profile pin, enforces grants and token budget, then
+// generates a deterministic offline result whose citations and usage are
+// persisted idempotently. The graph's test case is never invented here.
+func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInput) (fixture.IntelligenceResult, error) {
+	denied := temporal.NewNonRetryableApplicationError("unapproved intelligence binding", "PermissionDenied", nil)
+	b := in.Binding
+	if b == nil || !validID(b.Run) || !validID(b.Component) || !allowedAgents[in.Agent] {
+		return fixture.IntelligenceResult{}, denied
+	}
+	tx, err := d.Store.Begin(ctx)
+	if err != nil {
+		return fixture.IntelligenceResult{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var p plan
+	var approved bool
+	var digest string
+	var descriptor []byte
+	info := activity.GetInfo(ctx).WorkflowExecution.RunID
+	err = tx.QueryRow(ctx, `SELECT r.plan,t.approved,c.digest,c.descriptor FROM runs r
+  JOIN projections x ON x.run=r.id AND (x.temporal_run IS NULL OR x.temporal_run=$4) AND x.state IN ('PENDING_START','RUNNING','WAITING_APPROVAL')
+  JOIN versions v ON (v.workspace,v.project,v.id)=(r.workspace,r.project,r.version)
+  JOIN components c ON c.workspace=r.workspace AND c.id=v.component
+  JOIN trust t ON t.workspace=c.workspace AND t.component=c.id
+  WHERE r.id=$1 AND c.id=$2 AND r.digest=$3`, b.Run, b.Component, b.Plan, info).Scan(&p, &approved, &digest, &descriptor)
+	if err != nil || !approved || p.hash() != b.Plan || digest != b.Digest || p.Digest != digest || !p.validTarget() || p.Intelligence == nil {
+		return fixture.IntelligenceResult{}, denied
+	}
+	_ = descriptor
+	// Idempotent replay: return the persisted output without re-charging.
+	var outRaw, citRaw json.RawMessage
+	var provider, model string
+	err = tx.QueryRow(ctx, `SELECT provider,model,output,citations FROM agent_outputs WHERE workspace=$1 AND run=$2 AND node=$3 AND agent=$4`, p.Workspace, b.Run, in.Node, in.Agent).Scan(&provider, &model, &outRaw, &citRaw)
+	if err == nil {
+		var out struct {
+			Summary string `json:"summary"`
+		}
+		var cits []fixture.Citation
+		_ = json.Unmarshal(outRaw, &out)
+		_ = json.Unmarshal(citRaw, &cits)
+		if cits == nil {
+			cits = []fixture.Citation{}
+		}
+		return fixture.IntelligenceResult{Agent: in.Agent, Provider: provider, Model: model, Summary: out.Summary, Citations: cits, Digest: digestOf(append(append([]byte{}, outRaw...), citRaw...))}, nil
+	}
+	// Profile must still be enabled, credential unrevoked, pin consistent.
+	var profileID, profProvider, profModel string
+	var budget int64
+	var profEnabled, provEnabled, credRevoked bool
+	var hasCred bool
+	err = tx.QueryRow(ctx, `SELECT mp.id::text,mp.model,mp.token_budget,mp.enabled,pr.name,pr.enabled,c.id IS NOT NULL,coalesce(c.revoked,false) FROM model_profiles mp JOIN model_providers pr ON pr.workspace=mp.workspace AND pr.id=mp.provider LEFT JOIN credentials c ON c.workspace=mp.workspace AND c.id=mp.credential WHERE mp.workspace=$1 AND mp.id=$2`, p.Workspace, p.Intelligence.Profile).Scan(&profileID, &profModel, &budget, &profEnabled, &profProvider, &provEnabled, &hasCred, &credRevoked)
+	if err != nil || !profEnabled || !provEnabled || (hasCred && credRevoked) || profProvider != p.Intelligence.Provider || profModel != p.Intelligence.Model {
+		return fixture.IntelligenceResult{}, denied
+	}
+	grant := func(tool string) bool {
+		var enabled bool
+		e := tx.QueryRow(ctx, `SELECT enabled FROM tool_grants WHERE workspace=$1 AND agent=$2 AND tool=$3`, p.Workspace, in.Agent, tool).Scan(&enabled)
+		return e == nil && enabled
+	}
+	for _, tool := range requiredTools[in.Agent] {
+		if !grant(tool) {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("tool grant missing: "+tool, "PermissionDenied", nil)
+		}
+	}
+	citations := []fixture.Citation{}
+	if in.Agent == fixture.AgentKnowledgeRetriever || grant("knowledge.query") {
+		q := in.Query
+		if q == "" {
+			q = in.Target + " " + in.Method + " " + in.Path
+		}
+		citations, err = retrieveCitations(ctx, tx, p.Workspace, q, 5)
+		if err != nil {
+			return fixture.IntelligenceResult{}, err
+		}
+	}
+	var summary string
+	switch in.Agent {
+	case fixture.AgentKnowledgeRetriever:
+		summary = fmt.Sprintf("Retrieved %d cited knowledge chunks for %s %s.", len(citations), in.Method, in.Path)
+	case fixture.AgentTestPlanner:
+		summary = fmt.Sprintf("Planned %s %s against %s expecting HTTP %d, with %d citation(s).", in.Method, in.Path, in.Target, in.Expected, len(citations))
+	case fixture.AgentAPITestGenerator:
+		summary = fmt.Sprintf("Generated API test: %s %s against %s expecting HTTP %d, with %d citation(s).", in.Method, in.Path, in.Target, in.Expected, len(citations))
+	case fixture.AgentFailureAnalysis:
+		if in.Verdict == "PASS" {
+			summary = fmt.Sprintf("No failure: %s %s returned expected HTTP %d.", in.Method, in.Path, in.Expected)
+		} else {
+			summary = fmt.Sprintf("Failure analysis: %s %s expected HTTP %d, received %d (%s).", in.Method, in.Path, in.Expected, in.Actual, in.Verdict)
+		}
+	case fixture.AgentReport:
+		summary = fmt.Sprintf("Report: %s %s verdict %s (expected HTTP %d, received %d). Analysis: %s", in.Method, in.Path, in.Verdict, in.Expected, in.Actual, truncateRunes(in.Analysis, 512))
+	}
+	isRetriever := in.Agent == fixture.AgentKnowledgeRetriever
+	prompt := strings.Join([]string{in.Agent, in.Query, in.Target, in.Method, in.Path, in.Analysis}, " ")
+	inTokens, outTokens := 0, 0
+	if !isRetriever {
+		inTokens, outTokens = tokenEstimate(prompt), tokenEstimate(summary)
+		var used int64
+		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(input_tokens+output_tokens),0) FROM model_usage WHERE workspace=$1 AND profile=$2`, p.Workspace, profileID).Scan(&used); err != nil {
+			return fixture.IntelligenceResult{}, err
+		}
+		if used+int64(inTokens+outTokens) > budget {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model token budget exceeded", "BudgetExceeded", nil)
+		}
+	}
+	outputObj := object{
+		"agent": in.Agent, "summary": summary, "target": in.Target, "method": in.Method, "path": in.Path,
+		"expected": in.Expected, "actual": in.Actual, "verdict": in.Verdict,
+	}
+	if in.Analysis != "" {
+		outputObj["analysis"] = truncateRunes(in.Analysis, 512)
+	}
+	outJSON, _ := json.Marshal(outputObj)
+	citJSON, _ := json.Marshal(citations)
+	digestOut := digestOf(append(append([]byte{}, outJSON...), citJSON...))
+	if !isRetriever {
+		if _, err := tx.Exec(ctx, `INSERT INTO model_usage(workspace,profile,run,node,agent,provider,model,input_tokens,output_tokens) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(workspace,run,node,agent) DO NOTHING`, p.Workspace, profileID, b.Run, in.Node, in.Agent, profProvider, profModel, inTokens, outTokens); err != nil {
+			return fixture.IntelligenceResult{}, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO agent_outputs(workspace,run,node,agent,provider,model,output,citations,digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(workspace,run,node,agent) DO NOTHING`, p.Workspace, b.Run, in.Node, in.Agent, profProvider, profModel, outJSON, citJSON, digestOut); err != nil {
+		return fixture.IntelligenceResult{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fixture.IntelligenceResult{}, err
+	}
+	return fixture.IntelligenceResult{Agent: in.Agent, Provider: profProvider, Model: profModel, Summary: summary, Citations: citations, InputTokens: inTokens, OutputTokens: outTokens, Digest: digestOut}, nil
+}
