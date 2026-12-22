@@ -134,7 +134,7 @@ func (r *Runner) Poll(ctx context.Context) error {
 }
 
 func (r *Runner) execute(ctx context.Context, adapter string) receipt {
-	if adapter != "http" {
+	if adapter != "http" && adapter != "pytest" {
 		return receipt{Error: "adapter"}
 	}
 	c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32768}, Timeout: 10 * time.Second, CheckRedirect: noRedirect}
@@ -153,6 +153,9 @@ func (r *Runner) execute(ctx context.Context, adapter string) receipt {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil || len(data) > 1<<20 || (resp.StatusCode != 200 && (resp.StatusCode < 400 || resp.StatusCode > 599)) || strings.TrimSpace(resp.Header.Get("Content-Encoding")) != "" {
 		return receipt{Error: "unsupported_response"}
+	}
+	if adapter == "pytest" && r.pytest(ctx, resp.StatusCode) != nil {
+		return receipt{Error: "adapter"}
 	}
 	return receipt{Actual: resp.StatusCode, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}
 }
