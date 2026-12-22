@@ -152,6 +152,31 @@ config (or README) naming which live journeys will skip and why.
    in [monetization](monetization.md) depends on.
 5. F9/F10/F11/F12 expectation-setting passes.
 
+## Resolutions in milestone/manual-quick-wins
+
+- **F2** — Sign-in now names the `make up` token file, shows the macOS
+  copy command under the field, and repeats the reload consequence at the
+  point of entry (`frontend/src/main.tsx`).
+- **F3** — Creating an environment for an unenrolled alias returns a 400
+  naming the exact `make enroll` order instead of an opaque insert
+  failure; empty states and the create dialog repeat the order
+  (`internal/control/environments.go`, `frontend/src/gateway-registry.tsx`).
+  Covered by the runner integration test.
+- **F4** — `make doctor` checks every prerequisite with versions and
+  install hints (`scripts/local.py`); `up()` failures point to it.
+- **F5** — `make status` shows stored workspace/principal counts;
+  `TORVETH_CONFIRM_RESET=1 make reset` wipes the local data directory
+  after confirmation.
+- **F6/F8** — README gained a numbered first-run checklist; the
+  Playwright-vs-stack-Studio lock workaround is documented in
+  `frontend/README.md`.
+- **F7** — Enrollment prints what happens next and when the runner goes
+  online; the Runners list distinguishes "Awaiting heartbeat" (enrolled,
+  never seen) from "Offline" (seen, now stale).
+
+Still open by design: **F1** (members UI — next structural milestone),
+**F9–F12** (expectation-setting passes).
+
 ## Honest scope note
 
 This audit walked automated equivalents of the manual journeys (live

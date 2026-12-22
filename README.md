@@ -53,16 +53,14 @@ The example connects specification, retrieval, planning, approval, test generati
 
 ## Workflow Studio
 
-For a single-user macOS development setup, install Go 1.25+, Node 22.12+ with npm, Python 3, uv, the PostgreSQL command-line tools and server, and Temporal CLI (`temporal` on PATH or `bin/temporal`). From the repo root:
+For a single-user macOS development setup, install Go 1.25+, Node 22.12+ with npm, Python 3, uv, the PostgreSQL command-line tools and server, and Temporal CLI (`temporal` on PATH or `bin/temporal`). Check everything at once with `make doctor` (prints present/missing prerequisites with install hints). First run, from the repo root:
 
-```sh
-make up
-make status
-make logs
-make down
-```
+1. `make doctor` — fix any MISSING lines.
+2. `make up` (or `make sdk-up` for the SDK example workers) — builds both services, migrates a private socket-only PostgreSQL cluster, and serves the built Studio at `http://127.0.0.1:5173`.
+3. Copy the local token (`jq -j .token bin/manual/owner.json | pbcopy` on macOS; elsewhere open the file and copy the `token` value) and paste it into Studio's sign-in form. It is kept only in memory — reloading the page asks again.
+4. Create a workspace and project, approve the bundled Eino component under **Components**, then create, publish, and run a workflow from the [Studio guide](frontend/README.md).
 
-`make up` builds both services, migrates a private socket-only PostgreSQL cluster, starts the development services and serves the built Studio at `http://127.0.0.1:5173`. Use the token in `bin/manual/owner.json` (on macOS, `jq -j .token bin/manual/owner.json | pbcopy`). `make down` preserves that account and local state. For a separate instance set `TORVETH_LOCAL_DIR` to a short private directory for all four commands. Ports are shared; run one stack at a time. This is a trusted local development environment with unauthenticated loopback runtimes.
+Daily helpers: `make status` (now also shows how many workspaces/principals are stored locally), `make logs`, `make down`. `make down` preserves state; to start completely clean, `TORVETH_CONFIRM_RESET=1 make reset` stops the stack and deletes the local data directory. For a separate instance set `TORVETH_LOCAL_DIR` to a short private directory for all commands. Ports are shared; run one stack at a time. This is a trusted local development environment with unauthenticated loopback runtimes.
 
 ### Run an approved application check
 

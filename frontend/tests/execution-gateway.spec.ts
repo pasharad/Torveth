@@ -161,7 +161,7 @@ test('owners create from approved aliases and toggle environment and runner acce
   await page.getByRole('dialog').getByRole('button', { name: 'Disable environment' }).click()
   await expect(page.getByRole('button', { name: 'Enable environment' })).toBeVisible()
   await page.getByRole('navigation').getByRole('link', { name: 'Runners' }).click()
-  await expect(page.getByText('Offline', { exact: true })).toBeVisible()
+  await expect(page.getByText('Awaiting heartbeat', { exact: true })).toBeVisible()
   await expect(page.getByText('No heartbeat recorded')).toBeVisible()
   await page.getByRole('button', { name: 'Disable runner' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Disable runner' }).click()

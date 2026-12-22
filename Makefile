@@ -1,5 +1,5 @@
-.PHONY: up sdk-up down status logs
-up sdk-up down status logs:
+.PHONY: up sdk-up down status logs doctor reset
+up sdk-up down status logs doctor reset:
 	@python3 scripts/local.py $@
 
 .PHONY: enroll

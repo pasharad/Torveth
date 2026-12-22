@@ -30,8 +30,9 @@ function Login({ start }: { start: (token: string, actor: string) => void }) {
         <div className="overline">Local control plane</div>
         <h1>Torveth Studio</h1>
         <p>
-          Enter the bearer token printed by <strong>control provision</strong>. Reloading or signing out
-          clears it from memory.
+          Enter the bearer token printed by <strong>control provision</strong> — for <code>make up</code>,
+          it is the <code>token</code> value in <code>bin/manual/owner.json</code>. Paste it below; it is
+          kept only in memory, and reloading or signing out clears it.
         </p>
         <label>
           Bearer token
@@ -42,8 +43,13 @@ function Login({ start }: { start: (token: string, actor: string) => void }) {
             value={token}
             readOnly={login.isPending}
             onChange={(e) => setToken(e.target.value)}
+            aria-describedby="token-hint"
           />
         </label>
+        <small id="token-hint">
+          Tip: on macOS, <code>jq -j .token bin/manual/owner.json | pbcopy</code> copies the local token.
+          Reloading this page will ask for it again.
+        </small>
         <ErrorNotice error={login.error}>Could not sign in.</ErrorNotice>
         <button className="primary" disabled={!token.trim() || login.isPending}>
           {login.isPending ? 'Signing in…' : 'Sign in'}
