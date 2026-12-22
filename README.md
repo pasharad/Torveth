@@ -194,3 +194,5 @@ See the [architecture review](docs/architecture-review.md) and [original decisio
 - [Security policy](SECURITY.md) — supported versions and how to report a vulnerability.
 - [Accessibility](ACCESSIBILITY.md) — WCAG 2.2 AA commitment, supported environments, known limitations, and how to report barriers.
 - [License](LICENSE) — MIT.
+- [Monetization](docs/monetization.md) — open-core model, tiers, and metering decision record.
+- [Manual-test audit](docs/manual-audit.md) — first-run friction backlog from a clean-stack walkthrough.
