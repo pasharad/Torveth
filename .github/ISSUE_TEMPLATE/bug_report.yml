@@ -1,0 +1,39 @@
+name: Bug report
+description: Something in Torveth is not working as documented
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not include credentials, tokens, or exploit details — see SECURITY.md for vulnerabilities and never paste the contents of `bin/manual/owner.json`.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the behavior you saw and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can it be reproduced?
+      description: Steps, commands, or a minimal graph/example. Include the exact command and the relevant log or API response (secrets removed).
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Torveth commit or branch
+      placeholder: e.g. main at f54db6d, or milestone/<name>
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Go/Node/Python/PostgreSQL versions, and whether you used `make up` or `make sdk-up`.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or additional context
+      description: Relevant excerpts from `make logs` or the run report, with tokens and personal data removed.

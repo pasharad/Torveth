@@ -1,0 +1,40 @@
+name: Accessibility barrier
+description: Report something in Studio that is hard or impossible to use
+title: "[Accessibility]: "
+labels: [accessibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a barrier — accessibility issues are bugs. See ACCESSIBILITY.md for our WCAG 2.2 AA goal and known limitations (for example the drag-only canvas, which has Browse nodes / Canvas position alternatives).
+  - type: textarea
+    id: goal
+    attributes:
+      label: What were you trying to do?
+      description: The task and where it happens (page, dialog, or control).
+    validations:
+      required: true
+  - type: textarea
+    id: barrier
+    attributes:
+      label: The barrier
+      description: What happened, what you expected, and the impact on completing the task.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: Browser + version, OS, viewport size, assistive technology (if any)
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Workaround
+      description: Did a keyboard path, the node list, numeric position entry, or anything else work around it? You can describe this even if the answer is no.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots, recordings, or extra detail
+      description: Optional and never required. Remove any tokens or personal data first.

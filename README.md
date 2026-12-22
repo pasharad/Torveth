@@ -2,6 +2,18 @@
 
 Torveth is a QA workflow platform in early development. The offline compiler validates a workflow and prints a normalized graph, its SHA-256 digest and dependency levels. A local Temporal fixture exercises approval, HTTP assertions and reporting.
 
+## Project goals
+
+Torveth exists to make API and browser QA workflows explicit, reviewable, and reproducible:
+
+- **Workflows as checked graphs.** A QA workflow is a typed graph that is validated offline before anything runs. The compiler normalizes it, digests it, and rejects wiring that skips review — so what executes is exactly what was approved.
+- **Human approval bound to the plan.** Approval binds the whole plan hash: graph, components, configuration, target, policy, and execution pin. Changing the target after approval changes the hash and is rejected, so a reviewed plan cannot silently become a different run.
+- **Durable, recoverable execution.** A Go control plane owns application state in PostgreSQL while a Temporal interpreter owns execution. Runs survive worker restarts, lost acknowledgements surface as explicit unknown outcomes instead of silent retries, and replay is pinned to the interpreter version that ran the plan.
+- **Hybrid evidence, honestly scoped.** Fixture runs stay in-process; authorized runs go through enrolled runners to pre-approved targets (HTTP, pytest, Playwright) and return artifacts with provenance. Execution never falls back to a different mode or fixture.
+- **Local-first and inspectable.** The supported setup is a single-user loopback stack with no public signup and no telemetry. Contracts live in `contracts/` and `docs/control.openapi.yaml`, and every milestone is verified with unit, integration, and live browser tests before it merges.
+
+The [architecture review](docs/architecture-review.md) records the G0 decisions and the one deferred item (cross-language fingerprint normalization). See [Workflow Studio](#workflow-studio) below to try it.
+
 ## Try it with Go 1.25+
 
 ```sh
@@ -147,3 +159,11 @@ Run `go test -tags interop ./internal/runtime -run TestLostAcknowledgement -coun
 - The [runtime draft](contracts/platform/runtime/v1/runtime.proto) describes the gateway-to-worker API. `go test ./contracts` compiles it in Go, parses the [example exchange](contracts/testdata) against the RPC descriptors and checks matching identities and JSON syntax. No system `protoc` required.
 
 See the [architecture review](docs/architecture-review.md) and [original decisions](agentic-qa-architecture/README.md).
+
+## Project information
+
+- [Contributing](CONTRIBUTING.md) — milestone workflow, local setup, and checks.
+- [Code of Conduct](CODE_OF_CONDUCT.md) — community standards and enforcement.
+- [Security policy](SECURITY.md) — supported versions and how to report a vulnerability.
+- [Accessibility](ACCESSIBILITY.md) — WCAG 2.2 AA commitment, supported environments, known limitations, and how to report barriers.
+- [License](LICENSE) — MIT.
