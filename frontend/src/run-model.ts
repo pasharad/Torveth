@@ -1,4 +1,5 @@
 import type { Graph, Wire } from './graph'
+import type { Execution } from './gateway'
 
 export type Scenario = 'healthy' | 'unavailable'
 export type DecisionAction = 'approve' | 'reject'
@@ -27,7 +28,8 @@ export type Run = RunListEntry & {
     GraphDigest: string
     Framework: string
     Component: string
-    Scenario: Scenario
+    Scenario: Scenario | 'external'
+    Execution?: Execution
     Target: string
     Policy: string
     Config?: unknown

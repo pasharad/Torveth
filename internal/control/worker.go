@@ -18,6 +18,7 @@ type Dispatcher struct {
 func (d Dispatcher) Register(w worker.Worker) {
 	w.RegisterWorkflow(fixture.RunDAGV3)
 	w.RegisterActivity(fixture.CheckV1)
+	w.RegisterActivityWithOptions(d.Check, activity.RegisterOptions{Name: fixture.JobActivity})
 	w.RegisterActivityWithOptions(d.Triage, activity.RegisterOptions{Name: fixture.RegistryActivity})
 }
 
@@ -38,7 +39,7 @@ func (d Dispatcher) Triage(ctx context.Context, in fixture.TriageInput) (string,
  JOIN components c ON c.workspace=r.workspace AND c.id=v.component
  JOIN trust t ON t.workspace=c.workspace AND t.component=c.id
  WHERE r.id=$1 AND c.id=$2 AND r.digest=$3`, b.Run, b.Component, b.Plan, info.WorkflowExecution.RunID).Scan(&p, &approved, &digest, &descriptor)
-	if err != nil || !approved || p.hash() != b.Plan || digest != b.Digest || p.Digest != digest || p.Policy != "demo-policy/rev1" || p.Target != "fixture/v1/"+p.Scenario {
+	if err != nil || !approved || p.hash() != b.Plan || digest != b.Digest || p.Digest != digest || !p.validTarget() {
 		return "", denied
 	}
 	agent, err := contracts.Installed(p.Framework, descriptor)

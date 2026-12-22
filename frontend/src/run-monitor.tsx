@@ -15,6 +15,9 @@ import {
 import { Badge, Dialog, ErrorNotice, Header, Resource } from './ui'
 import { RunReport } from './run-report'
 import { AgentConfigSummary } from './agent-config-summary'
+import { ExecutionDetails } from './execution-selection'
+import { RunJobs } from './run-jobs'
+import type { Execution } from './gateway'
 
 const RunPath = lazy(() => import('./run-path'))
 
@@ -135,10 +138,12 @@ function Overview({
             <dt>Projection updated</dt>
             <dd>{date(run.updated_at)}</dd>
           </div>
-          <div>
-            <dt>Fixture target</dt>
-            <dd>{run.plan.Target}</dd>
-          </div>
+          {!run.plan.Execution && (
+            <div>
+              <dt>{run.plan.Scenario === 'external' ? 'Target alias' : 'Fixture target'}</dt>
+              <dd>{run.plan.Target}</dd>
+            </div>
+          )}
           <div>
             <dt>Triage framework</dt>
             <dd>{run.plan.Framework}</dd>
@@ -148,6 +153,12 @@ function Overview({
             <dd>{run.plan.Policy}</dd>
           </div>
         </dl>
+        {run.plan.Execution && <ExecutionDetails execution={run.plan.Execution} />}
+        {run.plan.Scenario === 'external' && !run.plan.Execution && (
+          <p role="alert" className="notice warning">
+            Execution details are missing. Refresh status before approving this run.
+          </p>
+        )}
         {!terminal(run.state) && (
           <p>Control’s projection can lag behind the worker. Refreshing only reads this run.</p>
         )}
@@ -191,6 +202,12 @@ function Overview({
               {approval.Test.Method} {approval.Test.Path} on {approval.Test.Target}. Expected HTTP{' '}
               {approval.Test.Expected}.
             </p>
+            {run.plan.Execution && <ExecutionDetails execution={run.plan.Execution} />}
+            {pending && run.plan.Execution && run.plan.Execution.target !== approval.Test.Target && (
+              <p role="alert" className="notice warning">
+                The approval target differs from the pinned execution target. Approval is unavailable.
+              </p>
+            )}
             {approval.Reason && <p>Reason: {approval.Reason}</p>}
             {approval.Actor && <small>Actor: {approval.Actor}</small>}
             {approval.DecidedAt && <small>Decided: {date(approval.DecidedAt)}</small>}
@@ -202,6 +219,10 @@ function Overview({
                 <div className="actions">
                   <button
                     className="primary"
+                    disabled={
+                      (run.plan.Scenario === 'external' && !run.plan.Execution) ||
+                      (!!run.plan.Execution && run.plan.Execution.target !== approval.Test.Target)
+                    }
                     onClick={() => setSelected({ gate: approval, action: 'approve', node: name })}
                   >
                     Approve
@@ -215,6 +236,7 @@ function Overview({
           </div>
         ))}
       </section>
+      {run.plan.Execution && <RunJobs path={path} runState={run.state} />}
       <section className="panel stack" aria-label="Observed events">
         <div className="actions between">
           <h3>Observed events</h3>
@@ -243,6 +265,12 @@ function Overview({
       {selected && (
         <Decide
           path={path}
+          execution={run.plan.Execution}
+          stale={
+            stale ||
+            !gates.some((g) => g.pending && g.approval.ID === selected.gate.ID) ||
+            !['RUNNING', 'WAITING_APPROVAL'].includes(run.state)
+          }
           {...selected}
           close={() => setSelected(undefined)}
           refresh={refresh}
@@ -271,6 +299,8 @@ function Overview({
 
 function Decide({
   path,
+  execution,
+  stale,
   gate,
   action,
   node,
@@ -279,6 +309,8 @@ function Decide({
   done,
 }: {
   path: string
+  execution?: Execution
+  stale: boolean
   gate: Approval
   action: DecisionAction
   node: string
@@ -329,16 +361,30 @@ function Decide({
   return (
     <Dialog title={title} close={close} busy={busy}>
       <p>
-        <strong>{node}</strong>: {gate.Test.Method} {gate.Test.Path} on {gate.Test.Target}.{' '}
+        <strong>{node}</strong>: {gate.Test.Method} {gate.Test.Path} on {gate.Test.Target}. Expected HTTP{' '}
+        {gate.Test.Expected}.{' '}
         {action === 'approve'
           ? 'The approved plan can continue.'
           : 'Steps depending on this gate will be skipped.'}
       </p>
+      {execution && (
+        <>
+          <ExecutionDetails execution={execution} />
+          <p className="notice">
+            This decision applies to the pinned environment. The run cannot switch to a fixture.
+          </p>
+        </>
+      )}
+      {stale && (
+        <p role="alert" className="notice warning">
+          The pending gate could not be confirmed. Check the latest run status.
+        </p>
+      )}
       <form
         className="stack"
         onSubmit={(e) => {
           e.preventDefault()
-          if (busy || requiresReview || !reason.trim()) return
+          if (busy || stale || requiresReview || !reason.trim()) return
           setNote('')
           submit.mutate(undefined, {
             onError: (error) => {
@@ -381,7 +427,7 @@ function Decide({
           <button type="button" onClick={close} disabled={busy}>
             Close
           </button>
-          <button className="primary" disabled={busy || requiresReview || !reason.trim()}>
+          <button className="primary" disabled={busy || stale || requiresReview || !reason.trim()}>
             {submit.isPending ? 'Submitting decision…' : action === 'approve' ? 'Approve' : 'Reject'}
           </button>
         </div>

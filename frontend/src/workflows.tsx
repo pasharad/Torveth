@@ -65,7 +65,7 @@ export default function Workflows({ scope, draftId }: { scope: Scope; draftId?: 
   return (
     <>
       <Header path={scope.project.name} title="Workflows">
-        <p>Compose QA steps, publish an immutable version and run the fixture.</p>
+        <p>Compose QA steps, publish a version and choose where it runs.</p>
         <div className="actions">
           {scope.editable && (
             <button className="primary" onClick={() => setCreating(true)}>

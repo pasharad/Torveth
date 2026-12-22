@@ -1,5 +1,5 @@
 openapi: 3.0.3
-info: {title: Torveth local Control Plane, version: 0.3.0}
+info: {title: Torveth local Control Plane, version: 0.4.0}
 servers: [{url: 'http://127.0.0.1:8080'}]
 security: [{bearer: []}]
 components:
@@ -166,7 +166,16 @@ components:
                 SchemaDigest: {type: string}
                 Target: {type: string}
                 Policy: {type: string}
-                Scenario: {type: string, enum: [healthy, unavailable]}
+                Scenario: {type: string, enum: [healthy, unavailable, external]}
+                Execution:
+                  type: object
+                  properties:
+                    environment: *uuid
+                    name: *name
+                    target: {type: string}
+                    path: {type: string}
+                    mode: {type: string, enum: [local]}
+                    adapter: &adapter {type: string, enum: [http, pytest]}
   responses:
     Object: &object
       description: JSON result
@@ -208,6 +217,28 @@ paths:
   /v1/workspaces/{workspace}/audit:
     parameters: [*ws]
     get: {summary: Last 200 audit entries for owner, responses: *many}
+  /v1/workspaces/{workspace}/targets:
+    parameters: [*ws]
+    get: {summary: List operator-authorized aliases and capabilities, responses: *many}
+  /v1/workspaces/{workspace}/environments:
+    parameters: [*ws]
+    get: {summary: List environments, responses: *many}
+    post:
+      summary: Bind a name to an approved target as owner
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name,target], properties: {name: *name, target: {type: string}}}}}}
+      responses: *idResult
+  /v1/workspaces/{workspace}/environments/{id}:
+    parameters: &resource [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    put:
+      summary: Enable or disable an environment as owner
+      requestBody: &enabled {required: true, content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}}
+      responses: *one
+  /v1/workspaces/{workspace}/runners:
+    parameters: [*ws]
+    get: {summary: List runner availability without credentials, responses: *many}
+  /v1/workspaces/{workspace}/runners/{id}:
+    parameters: *resource
+    put: {summary: Enable or disable a runner as owner, requestBody: *enabled, responses: *one}
   /v1/workspaces/{workspace}/projects:
     parameters: [*ws]
     get: {summary: List projects, responses: {'200': {description: Projects, content: {application/json: {schema: {type: array, items: *projectRow}}}}, default: *error}}
@@ -276,11 +307,21 @@ paths:
     post:
       summary: Record an idempotent run intent
       parameters: [{name: Idempotency-Key, in: header, required: true, schema: *name}]
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [version, scenario], properties: {version: *uuid, scenario: {type: string, enum: [healthy, unavailable]}}}}}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - {type: object, additionalProperties: false, required: [version, scenario], properties: {version: *uuid, scenario: {type: string, enum: [healthy, unavailable]}}}
+                - {type: object, additionalProperties: false, required: [version, environment, adapter], properties: {version: *uuid, environment: *uuid, adapter: *adapter}}
       responses: *idResult
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}:
     parameters: &runpath [*ws, *project, *run]
     get: {summary: Read plan and latest run projection, responses: {'200': {description: Run detail, content: {application/json: {schema: *detail}}}, default: *error}}
+  /v1/workspaces/{workspace}/projects/{project}/runs/{run}/jobs:
+    parameters: *runpath
+    get: {summary: Execution jobs with runner and adapter attribution, responses: *many}
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}/events:
     parameters: *runpath
     get:

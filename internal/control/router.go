@@ -17,6 +17,7 @@ func (a *API) Handler() http.Handler {
 	a.members(m)
 	a.projects(m)
 	a.components(m)
+	a.environments(m)
 	m.HandleFunc("PUT "+root+"/components/{component}/trust", a.wrap("owner", changeTrust))
 	a.drafts(m)
 	a.runs(m)

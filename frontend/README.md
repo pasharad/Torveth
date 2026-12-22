@@ -20,6 +20,16 @@ Studio is the local browser interface for Torveth Control. It uses React, TypeSc
 
 The Workflows and Runs navigation lists are project-scoped. Selecting either destination without a project opens a project picker. Viewers can inspect existing data; editors and owners can save, publish, run, decide and cancel. Membership, provisioning and audit workflows remain outside Studio.
 
+## Local execution gateway
+
+An operator uses the CLI to enroll a runner and approve a target alias for a workspace. Addresses, runner tokens, and other credentials stay outside Studio.
+
+1. A workspace owner opens **Environments → New environment**, enters a name, and chooses an approved local alias. Owners can enable or disable environments and runners. All workspace members can inspect the registries.
+2. In **Runners**, check the target alias, adapters, enabled state, last heartbeat, and online status. The monitor refreshes every ten seconds. A disabled runner does not count toward availability.
+3. An editor or owner opens **New run**, chooses a published version, and changes **Execution mode** from the default fixture to **Authorized environment**. Select the environment and either HTTP or pytest from its allowed adapters. Studio warns when no matching enabled runner is online. The job may wait in the queue. An external request never includes a fixture scenario.
+4. At approval, review the environment, target alias, adapter, requested GET path, and expected HTTP status. After a lost start response, **Retry same request** preserves the version, execution choice, and idempotency key.
+5. Under the run overview, **Execution jobs** lists runner assignment, lifecycle state, timestamps and any reported error. The job state and HTTP verdict are separate. An unknown outcome requires investigation before another run. Fixture runs do not query the job endpoint.
+
 ## SDK plugins
 
 - Editors and owners can use **Components → Import plugin manifest** to register either an SDK package (`{"manifest": {...}}`) or a raw `torveth.plugin/v1` manifest. The preview shows package kind, language, entrypoint, compatibility, permissions and required features. Import registers metadata; an operator must install and configure the trusted worker separately. **Register component** remains available for bundled builds.

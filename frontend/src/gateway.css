@@ -1,0 +1,17 @@
+.gateway-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: var(--space-4);
+}
+.gateway-facts dd {
+  margin-top: var(--space-1);
+}
+.gateway-facts dt {
+  color: var(--color-text-muted);
+}
+@media (width < 768px) {
+  .gateway-facts {
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+  }
+}

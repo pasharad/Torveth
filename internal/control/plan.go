@@ -9,7 +9,8 @@ import (
 )
 
 type plan struct {
-	Config                                     map[string]any `json:",omitempty"`
+	Execution                                  *fixture.Execution `json:",omitempty"`
+	Config                                     map[string]any     `json:",omitempty"`
 	Workspace, Project                         string
 	Interpreter, Version, GraphDigest          string
 	Graph                                      graph.Workflow
@@ -21,8 +22,15 @@ func (p plan) hash() string {
 	raw, _ := json.Marshal(p)
 	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
 }
+
+func (p plan) validTarget() bool {
+	if p.Execution != nil {
+		return p.Scenario == "external" && p.Target == p.Execution.Target && p.Policy == "qa-get/v1"
+	}
+	return p.Policy == "demo-policy/rev1" && p.Target == "fixture/v1/"+p.Scenario
+}
 func (p plan) input(id string) fixture.DAGInput {
-	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
+	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Execution: p.Execution, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
 }
 
 func (q *request) snapshot(version, scenario string) (plan, error) {

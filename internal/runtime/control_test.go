@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +29,7 @@ import (
 	pb "torveth/gen/platform/runtime/v1"
 	"torveth/internal/control"
 	"torveth/internal/fixture"
+	"torveth/internal/runner"
 )
 
 type response map[string]any
@@ -262,6 +265,57 @@ func TestControlPlane(t *testing.T) {
 		wait(second, "WAITING_APPROVAL")
 		check(owner, "POST", runs+"/"+second+"/cancel", "", "", 200)
 		wait(second, "CANCELLED")
+		if index == 0 && os.Getenv("TORVETH_TEST_RUNNER") == "1" {
+			var hits atomic.Int32
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/health" || r.Header.Get("Authorization") != "" {
+					t.Error("invalid target request")
+				}
+				hits.Add(1)
+				w.WriteHeader(503)
+				fmt.Fprint(w, "Unavailable")
+			}))
+			defer target.Close()
+			gateway := httptest.NewTLSServer(store.RunnerHandler())
+			defer gateway.Close()
+			ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: gateway.Certificate().Raw})
+			workspace := strings.TrimPrefix(ws, "/v1/workspaces/")
+			credentials, err := store.Enroll(ctx, workspace, "local-test", "health", "local", target.URL+"/health")
+			require.NoError(t, err)
+			raw, err := json.Marshal(credentials)
+			require.NoError(t, err)
+			client, err := runner.New(raw, gateway.URL, ca)
+			require.NoError(t, err)
+			client.Python, err = exec.LookPath("python3")
+			require.NoError(t, err)
+			require.NoError(t, client.Poll(ctx))
+			check(viewer, "POST", ws+"/environments", `{"name":"Health","target":"health"}`, "", 403)
+			environment := post(ws+"/environments", `{"name":"Health","target":"health"}`)
+			for index, adapter := range []string{"http", "pytest"} {
+				payload := fmt.Sprintf(`{"version":%q,"environment":%q,"adapter":%q}`, version, environment, adapter)
+				jobRun := check(owner, "POST", runs, payload, adapter, 200)["id"].(string)
+				wait(jobRun, "WAITING_APPROVAL")
+				url := runs + "/" + jobRun
+				before := check(owner, "GET", url, "", "", 200)
+				pending := before["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)
+				require.Equal(t, "health", pending["Test"].(map[string]any)["Target"])
+				require.NoError(t, client.Poll(ctx))
+				require.EqualValues(t, index, hits.Load())
+				check(owner, "POST", url+"/decisions", fmt.Sprintf(`{"action":"approve","id":%q}`, pending["ID"]), "", 200)
+				require.Eventually(t, func() bool {
+					var ok bool
+					return store.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE run=$1 AND state='QUEUED')`, jobRun).Scan(&ok) == nil && ok
+				}, 5*time.Second, 50*time.Millisecond)
+				require.NoError(t, client.Poll(ctx))
+				require.NoError(t, client.Poll(ctx))
+				wait(jobRun, "COMPLETED")
+				require.EqualValues(t, index+1, hits.Load())
+				require.Equal(t, 1, check(owner, "GET", url+"/jobs", "", "", 200)["count"])
+				require.Contains(t, fmt.Sprint(check(owner, "GET", url, "", "", 200)["report"]), "received 503")
+			}
+			check(owner, "PUT", ws+"/runners/"+credentials["id"].(string), `{"enabled":false}`, "", 200)
+			require.Error(t, client.Poll(ctx))
+		}
 		check(owner, "PUT", trust, `{"approved":false}`, "", 200)
 		check(owner, "POST", runs, body, framework+"-revoked", 403)
 	}

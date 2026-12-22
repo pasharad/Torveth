@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ControlError, type Identified, type Scope, useRead, useWrite, validName } from './control'
 import { type Draft, type Version } from './graph'
-import { active, date, runStatus, type RunListEntry, type Scenario } from './run-model'
+import { active, date, runStatus, type RunListEntry } from './run-model'
+import { resolveStart, type Environment, type Execution, type RunSelection, type StartBody } from './gateway'
+import { ExecutionDetails, ExecutionSelection } from './execution-selection'
 import { Badge, Dialog, ErrorNotice, Header, Resource } from './ui'
 import { RunMonitor } from './run-monitor'
 import { AgentConfigSummary } from './agent-config-summary'
@@ -87,18 +89,31 @@ function StartRun({
   const versions = useRead<Version[]>(`${scope.base}/versions`)
   const drafts = useRead<Draft[]>(`${scope.base}/workflows`)
   const [version, setVersion] = useState(preselected ?? '')
-  const [scenario, setScenario] = useState<Scenario>('healthy')
+  const base = `/workspaces/${scope.workspace.id}`
+  const [selection, setSelection] = useState<RunSelection>({ mode: 'fixture', scenario: 'healthy' })
   const [idempotency, setIdempotency] = useState(() => crypto.randomUUID() as string)
-  const [frozen, setFrozen] = useState(false)
+  const [attempt, setAttempt] = useState<{ body: StartBody; key: string; execution?: Execution }>()
+  const frozen = !!attempt
+  const environments = useRead<Environment[]>(
+    `${base}/environments`,
+    () => 10000,
+    !frozen && selection.mode === 'environment',
+  )
+  const body =
+    attempt?.body ?? resolveStart(version, selection, environments.isError ? undefined : environments.data)
+  const key = attempt?.key ?? idempotency.trim()
   const start = useWrite(
-    (api) => api<Identified>(`${scope.base}/runs`, { version, scenario }, 'POST', idempotency.trim()),
+    (api) => api<Identified>(`${scope.base}/runs`, body, 'POST', key),
     (r) => started(r.id),
   )
   const matched = versions.data?.find((v) => v.id === version)
   const uncertain =
     frozen &&
     start.error instanceof ControlError &&
-    (start.error.status === 0 || start.error.status >= 500 || start.error.status === 200)
+    (start.error.status === 0 ||
+      start.error.status >= 500 ||
+      start.error.status === 200 ||
+      start.error.status === 408)
   function leave() {
     if (
       !uncertain ||
@@ -109,18 +124,35 @@ function StartRun({
   return (
     <Dialog title="Start run" close={leave} busy={start.isPending}>
       <p>
-        Choose an immutable workflow version and a local fixture scenario. Control queues the run after
-        recording the start request.
+        Choose a published workflow version and where to run it. Control records the start request before
+        execution.
       </p>
       <form
         className="stack"
         onSubmit={(e) => {
           e.preventDefault()
-          if (start.isPending || !matched || !validName(idempotency)) return
-          setFrozen(true)
+          if (start.isPending || !body || (!matched && !frozen) || !validName(key)) return
+          if (!attempt) {
+            const env =
+              'environment' in body ? environments.data?.find((e) => e.id === body.environment) : undefined
+            setAttempt({
+              body,
+              key,
+              execution:
+                env && 'environment' in body
+                  ? { ...body, name: env.name, mode: env.mode, target: env.target }
+                  : undefined,
+            })
+          }
           start.mutate(undefined, {
             onError: (error) => {
-              if (error instanceof ControlError && error.status >= 400 && error.status < 500) setFrozen(false)
+              if (
+                error instanceof ControlError &&
+                error.status >= 400 &&
+                error.status < 500 &&
+                error.status !== 408
+              )
+                setAttempt(undefined)
             },
           })
         }}
@@ -159,17 +191,27 @@ function StartRun({
             <AgentConfigSummary config={matched.config} />
           </details>
         )}
-        <label>
-          Scenario
-          <select
-            value={scenario}
-            disabled={frozen}
-            onChange={(e) => setScenario(e.target.value as Scenario)}
-          >
-            <option value="healthy">Healthy fixture</option>
-            <option value="unavailable">Unavailable fixture</option>
-          </select>
-        </label>
+        {attempt ? (
+          attempt.execution ? (
+            <ExecutionDetails execution={attempt.execution} />
+          ) : (
+            <p className="notice">
+              {'scenario' in attempt.body
+                ? `Fixture: ${attempt.body.scenario}`
+                : 'Environment start pending.'}
+            </p>
+          )
+        ) : (
+          <ExecutionSelection
+            base={base}
+            selection={selection}
+            change={(next) => {
+              setSelection(next)
+              start.reset()
+            }}
+            environments={environments}
+          />
+        )}
         <label>
           Idempotency key
           <input
@@ -181,8 +223,7 @@ function StartRun({
           />
         </label>
         <p>
-          Retry the same version and scenario with the same key to recover a lost response. Use a new key for
-          a new run.
+          Use the same key and execution settings to recover a lost response. Use a new key for a new run.
         </p>
         <ErrorNotice error={start.error}>
           {uncertain
@@ -195,7 +236,10 @@ function StartRun({
           <button type="button" onClick={leave} disabled={start.isPending}>
             Close
           </button>
-          <button className="primary" disabled={start.isPending || !matched || !validName(idempotency)}>
+          <button
+            className="primary"
+            disabled={start.isPending || (!matched && !frozen) || !body || !validName(key)}
+          >
             {start.isPending ? 'Requesting start…' : uncertain ? 'Retry same request' : 'Start run'}
           </button>
         </div>
