@@ -71,7 +71,9 @@ export default function GatewayRegistry({ base, workspace, kind }: RegistryProps
                                 ? { label: 'Availability unknown', tone: 'warning' }
                                 : runner.online
                                   ? { label: 'Online', tone: 'success' }
-                                  : { label: 'Offline', tone: 'warning' }
+                                  : runner.last_seen
+                                    ? { label: 'Offline', tone: 'warning' }
+                                    : { label: 'Awaiting heartbeat', tone: 'warning' }
                             }
                           />
                         )}
@@ -100,7 +102,11 @@ export default function GatewayRegistry({ base, workspace, kind }: RegistryProps
                       {runner && (
                         <div>
                           <dt>Last seen</dt>
-                          <dd>{runner.last_seen ? date(runner.last_seen) : 'No heartbeat recorded'}</dd>
+                          <dd>
+                            {runner.last_seen
+                              ? date(runner.last_seen)
+                              : 'No heartbeat recorded yet — a newly enrolled runner appears online within a few seconds of starting. Refresh this list if it persists.'}
+                          </dd>
                         </div>
                       )}
                     </dl>
@@ -121,10 +127,10 @@ export default function GatewayRegistry({ base, workspace, kind }: RegistryProps
           ) : (
             <p>
               {runnerView
-                ? 'No runners enrolled. An operator can enroll a runner with the CLI.'
+                ? 'No runners enrolled. An operator enrolls one from the CLI: make enroll WORKSPACE=<id> TARGET=<alias> ENDPOINT=<approved endpoint>.'
                 : owner
-                  ? 'No environments yet. Create one from an approved target.'
-                  : 'No environments yet. A workspace owner can create one.'}
+                  ? 'No environments yet. Create one from an approved target — if no target is listed, an operator must enroll a runner first (make enroll …), then refresh.'
+                  : 'No environments yet. A workspace owner can create one once an operator has enrolled a runner.'}
             </p>
           )
         }
@@ -223,7 +229,10 @@ function CreateEnvironment({ base, close, done }: { base: string; close: () => v
                 </select>
               </label>
             ) : (
-              <p>No approved targets available. Ask an operator to configure one.</p>
+              <p>
+                No approved targets available. An operator must enroll a runner first (make enroll
+                WORKSPACE=&lt;id&gt; TARGET=&lt;alias&gt; ENDPOINT=&lt;approved endpoint&gt;), then refresh this dialog.
+              </p>
             )
           }
         </Resource>

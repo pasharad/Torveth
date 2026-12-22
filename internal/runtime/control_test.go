@@ -291,6 +291,8 @@ func TestControlPlane(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, client.Poll(ctx))
 			check(viewer, "POST", ws+"/environments", `{"name":"Health","target":"health"}`, "", 403)
+			early := check(owner, "POST", ws+"/environments", `{"name":"Early","target":"not-enrolled"}`, "", 400)
+			require.Contains(t, early["error"], "make enroll")
 			environment := post(ws+"/environments", `{"name":"Health","target":"health"}`)
 			adapters := []string{"http", "pytest"}
 			if os.Getenv("TORVETH_TEST_BROWSER") == "1" {

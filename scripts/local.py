@@ -16,6 +16,21 @@ BIN = ROOT / "bin"
 DATA = Path(os.environ.get("TORVETH_LOCAL_DIR", BIN / "manual")).resolve()
 DB = DATA / "postgres"
 TEMPORAL = str(BIN / "temporal") if (BIN / "temporal").exists() else "temporal"
+# (command, label, install hint) — one canonical prerequisite list shared by
+# `make doctor`, `up()` enforcement, and the README first-run checklist.
+PREREQUISITES = [
+    ("python3", "Python 3", "install Python 3.12+ (python3.org or your package manager)"),
+    ("node", "Node.js 22.12+ or 24 LTS", "brew install node, or download from nodejs.org"),
+    ("npm", "npm (with Node.js)", "comes with Node.js from nodejs.org"),
+    ("go", "Go 1.25+", "brew install go, or download from go.dev"),
+    ("pg_ctl", "PostgreSQL tools (pg_ctl, initdb, createdb, psql)", "brew install postgresql@16 (provides all four)"),
+    ("initdb", "PostgreSQL server tools", "brew install postgresql@16 (provides all four)"),
+    ("createdb", "PostgreSQL client tools", "brew install postgresql@16 (provides all four)"),
+    ("psql", "PostgreSQL client", "brew install postgresql@16 (provides all four)"),
+    ("uv", "uv (Python environments)", "brew install uv, or see docs.astral.sh/uv"),
+    ("openssl", "OpenSSL with -addext support", "brew install openssl"),
+    (TEMPORAL, "Temporal CLI", "brew install temporal, or place the CLI at bin/temporal"),
+]
 ENV = dict(
     os.environ,
     PGHOST=str(DATA),
@@ -167,6 +182,69 @@ def ready(url):
         return response.status == 200
 
 
+def version_of(command):
+    try:
+        args = ["version"] if Path(command).name == "go" else ["--version"]
+        out = subprocess.run(
+            [command, *args], capture_output=True, text=True, timeout=5
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    line = (out.stdout or out.stderr).strip().splitlines()
+    return (" " + line[0].strip()[:60]) if line else ""
+
+
+def doctor():
+    missing = []
+    for command, label, hint in PREREQUISITES:
+        found = shutil.which(command)
+        if found:
+            print(f"ok       {label}{version_of(command)}")
+        else:
+            missing.append(label)
+            print(f"MISSING  {label} — install: {hint}")
+    interop = BIN / "interop/bin/python"
+    note = "present (stacks will reuse it)" if interop.exists() else "absent (created on first make up)"
+    print(f"info     Python interop environment: {note}")
+    if missing:
+        print(f"\n{len(missing)} prerequisite(s) missing; fix the lines above, then run make up.")
+        sys.exit(1)
+    print("\nAll prerequisites present; run make up (or make sdk-up).")
+
+
+def reset_data():
+    if os.environ.get("TORVETH_CONFIRM_RESET") != "1":
+        sys.exit(
+            "Refusing to delete local data without confirmation. "
+            "Re-run with TORVETH_CONFIRM_RESET=1 make reset to wipe "
+            f"{DATA} (PostgreSQL cluster, owner token, workspaces, runners) and start clean."
+        )
+    if DATA in (ROOT, Path("/")) or not DATA.exists():
+        sys.exit(f"Refusing to reset unexpected path: {DATA}")
+    shutil.rmtree(DATA)
+    print(f"Local data deleted: {DATA}. Run make up for a fresh stack.")
+
+
+def status_counts():
+    if not pg_running():
+        return
+    try:
+        out = run(
+            "psql",
+            "-d",
+            "torveth",
+            "-Atc",
+            "SELECT (SELECT count(*) FROM workspaces) || ' workspaces, ' || "
+            "(SELECT count(*) FROM principals) || ' principals'",
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    except Exception:
+        return
+    if out:
+        print(f"data     {out} in {DATA} (make reset wipes this)")
+
+
 def install_examples():
     run(
         "uv", "pip", "install", "--python", BIN / "interop/bin/python", "--no-deps", "."
@@ -198,20 +276,9 @@ def install_examples():
 def up(examples=False):
     if any(active(name) for name in SERVICES):
         raise RuntimeError("Stack already started; use make status or make down first")
-    for binary in [
-        "node",
-        "npm",
-        "go",
-        "pg_ctl",
-        "initdb",
-        "createdb",
-        "psql",
-        "uv",
-        "openssl",
-        TEMPORAL,
-    ]:
-        if not shutil.which(binary):
-            raise RuntimeError(f"Missing prerequisite: {binary}")
+    for command, label, hint in PREREQUISITES:
+        if not shutil.which(command):
+            raise RuntimeError(f"Missing prerequisite: {label} — install: {hint}. Run make doctor for the full list.")
     if not (BIN / "interop/bin/python").exists():
         run("uv", "venv", "--python", "3.12", BIN / "interop")
     run(
@@ -340,7 +407,15 @@ if __name__ == "__main__":
             "The local data directory must be private and owned by the current user"
         )
     names = ["postgres", *SERVICES]
-    if sys.argv[1] in ("up", "sdk-up"):
+    if sys.argv[1] == "doctor":
+        doctor()
+    elif sys.argv[1] == "reset":
+        if os.environ.get("TORVETH_CONFIRM_RESET") != "1":
+            reset_data()  # exits with the confirmation instructions
+        for name in reversed(names):
+            stop(name)
+        reset_data()
+    elif sys.argv[1] in ("up", "sdk-up"):
         up(sys.argv[1] == "sdk-up")
     elif sys.argv[1] == "enroll":
         if not active("gateway") or not all(
@@ -365,6 +440,12 @@ if __name__ == "__main__":
                 (DATA / "runner.json").unlink()
                 sys.exit("Enrollment failed; verify the workspace and target")
         launch("runner")
+        print(
+            "Runner enrolled and starting. It reports a heartbeat within a few "
+            "seconds and then shows Online under Studio → Runners (the list "
+            "refreshes every 10 seconds). Next: create the environment in "
+            "Studio, then start an authorized run."
+        )
     elif sys.argv[1] == "down":
         for name in reversed(names):
             stop(name)
@@ -376,6 +457,7 @@ if __name__ == "__main__":
                 if (pg_running() if name == "postgres" else active(name))
                 else "stopped",
             )
+        status_counts()
     elif sys.argv[1] == "logs":
         for path in sorted(DATA.glob("*.log")):
             print(path.name, flush=True)

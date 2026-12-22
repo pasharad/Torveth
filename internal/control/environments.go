@@ -65,8 +65,18 @@ func (a *API) environments(m *http.ServeMux) {
 		if q.decode(&in) != nil || !validName(in.Name) || !alias.MatchString(in.Target) {
 			return nil, invalid
 		}
+		var known bool
+		err := q.tx.QueryRow(q, `SELECT EXISTS(SELECT 1 FROM qa_targets WHERE workspace=$1 AND target=$2)`, q.workspace, in.Target).Scan(&known)
+		if err != nil {
+			return nil, err
+		}
+		if !known {
+			return nil, problem{400, fmt.Sprintf(
+				"unknown target alias %q: enroll a runner for it first (make enroll WORKSPACE=<workspace> TARGET=%s ENDPOINT=<approved endpoint>), then create the environment",
+				in.Target, in.Target)}
+		}
 		var id string
-		err := q.tx.QueryRow(q, `INSERT INTO environments(workspace,name,target) VALUES($1,$2,$3) RETURNING id::text`, q.workspace, in.Name, in.Target).Scan(&id)
+		err = q.tx.QueryRow(q, `INSERT INTO environments(workspace,name,target) VALUES($1,$2,$3) RETURNING id::text`, q.workspace, in.Name, in.Target).Scan(&id)
 		if err != nil {
 			return nil, err
 		}
