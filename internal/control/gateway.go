@@ -83,6 +83,7 @@ func claim(q *request, binding string) (any, error) {
 }
 
 type receipt struct {
+	Screenshot    []byte
 	ID, Lease     string
 	Actual        int
 	Digest, Error string
@@ -140,6 +141,15 @@ func complete(q *request) (any, error) {
 		if !same {
 			return nil, conflict
 		}
+		var prior string
+		if err = q.tx.QueryRow(q, `SELECT coalesce((SELECT digest FROM artifacts WHERE job=$1 AND kind='screenshot'),'')`, in.ID).Scan(&prior); err != nil {
+			return nil, err
+		}
+		if (prior != "" || len(in.Screenshot) > 0) && digestOf(in.Screenshot) != prior {
+			return nil, conflict
+		}
+	} else if err = recordEvidence(q, in, state, result); err != nil {
+		return nil, err
 	}
 	return object{"state": state}, nil
 }

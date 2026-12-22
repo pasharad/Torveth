@@ -122,6 +122,14 @@ func send(w http.ResponseWriter, id string, value any, err error) int {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Request-ID", id)
 	w.Header().Set("Cache-Control", "no-store")
+	if file, ok := value.(download); ok && err == nil {
+		w.Header().Set("Content-Type", file.media)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("X-Artifact-Digest", file.digest)
+		_, _ = w.Write(file.data)
+		return code
+	}
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(value)
 	return code

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { jobStatus, type JobState } from './gateway'
+import { allowedAdapters, jobStatus, type JobState } from './gateway'
 import { matchingRunners, resolveStart, type Environment, type Runner, type RunSelection } from './gateway'
 
 const env: Environment = {
@@ -64,4 +64,30 @@ it('only matches enabled runners for the exact mode, adapter and target, regardl
       'pytest',
     ),
   ).toEqual([runner])
+})
+
+it('limits cloud to HTTP and matches the same cloud target without local fallback', () => {
+  const cloud: Environment = { ...env, mode: 'cloud', adapters: ['http', 'pytest', 'playwright'] }
+  const runner: Runner = { ...cloud, id: 'cloud-worker', online: true, last_seen: null }
+  expect(allowedAdapters(cloud)).toEqual(['http'])
+  expect(resolveStart('v1', { ...selected, adapter: 'playwright' }, [cloud])).toBeUndefined()
+  expect(resolveStart('v1', { ...selected, adapter: 'http' }, [cloud])).toEqual({
+    version: 'v1',
+    environment: cloud.id,
+    adapter: 'http',
+  })
+  expect(
+    matchingRunners([{ ...runner, mode: 'local' }, { ...runner, target: 'other' }, runner], cloud, 'http'),
+  ).toEqual([runner])
+  expect(allowedAdapters({ ...cloud, adapters: ['playwright'] })).toEqual([])
+})
+
+it('only allows Playwright on a local target declaring that adapter', () => {
+  const browser = { ...selected, adapter: 'playwright' }
+  expect(resolveStart('v1', browser, [env])).toBeUndefined()
+  expect(resolveStart('v1', browser, [{ ...env, adapters: ['playwright'] }])).toEqual({
+    version: 'v1',
+    environment: env.id,
+    adapter: 'playwright',
+  })
 })

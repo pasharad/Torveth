@@ -131,11 +131,18 @@ func failedState(err error) string {
 func (a *API) Monitor(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	var nextSweep time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		}
+		if time.Now().After(nextSweep) {
+			if _, err := a.Store.Exec(ctx, `DELETE FROM artifact_objects o USING artifacts a WHERE a.id=o.artifact AND a.expires_at<=now()`); err != nil {
+				slog.Warn("artifact cleanup deferred")
+			}
+			nextSweep = time.Now().Add(time.Hour)
 		}
 		if err := a.Store.expireJobs(ctx); err != nil {
 			slog.Warn("runner reconciliation deferred")

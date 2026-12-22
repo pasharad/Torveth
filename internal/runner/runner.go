@@ -35,6 +35,7 @@ type assignment struct {
 	Expires            time.Time `json:"expires_at"`
 }
 type receipt struct {
+	Screenshot    []byte `json:",omitempty"`
 	ID, Lease     string
 	Actual        int
 	Digest, Error string
@@ -134,7 +135,7 @@ func (r *Runner) Poll(ctx context.Context) error {
 }
 
 func (r *Runner) execute(ctx context.Context, adapter string) receipt {
-	if adapter != "http" && adapter != "pytest" {
+	if adapter != "http" && adapter != "pytest" && adapter != "playwright" {
 		return receipt{Error: "adapter"}
 	}
 	c := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32768}, Timeout: 10 * time.Second, CheckRedirect: noRedirect}
@@ -157,5 +158,12 @@ func (r *Runner) execute(ctx context.Context, adapter string) receipt {
 	if adapter == "pytest" && r.pytest(ctx, resp.StatusCode) != nil {
 		return receipt{Error: "adapter"}
 	}
-	return receipt{Actual: resp.StatusCode, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}
+	result := receipt{Actual: resp.StatusCode, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}
+	if adapter == "playwright" {
+		result.Screenshot, err = r.render(ctx, data, resp.StatusCode)
+		if err != nil {
+			return receipt{Error: "adapter"}
+		}
+	}
+	return result
 }

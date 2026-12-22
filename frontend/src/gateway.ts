@@ -1,19 +1,20 @@
 import type { Scenario } from './run-model'
 
 export type Mode = 'local' | 'cloud'
-export type Adapter = 'http' | 'pytest'
+export type Adapter = 'http' | 'pytest' | 'playwright'
 export type Target = { target: string; mode: Mode; adapters: string[] }
 export type Environment = Target & { id: string; name: string; enabled: boolean }
 export type Runner = Environment & { online: boolean; last_seen: string | null }
 export type Execution = { environment: string; name: string; target: string; mode: Mode; adapter: Adapter }
 
-export function localAdapters(target: Target): Adapter[] {
+export function allowedAdapters(target: Target): Adapter[] {
+  if (target.mode === 'cloud') return target.adapters.includes('http') ? ['http'] : []
   if (target.mode !== 'local') return []
-  return target.adapters.filter((a): a is Adapter => a === 'http' || a === 'pytest')
+  return target.adapters.filter((a): a is Adapter => a === 'http' || a === 'pytest' || a === 'playwright')
 }
 
 export function adapterLabel(adapter: string) {
-  return adapter === 'http' ? 'HTTP' : adapter
+  return adapter === 'http' ? 'HTTP' : adapter === 'playwright' ? 'Playwright' : adapter
 }
 
 export function matchingRunners(runners: Runner[], environment: Environment, adapter: Adapter) {
@@ -22,7 +23,7 @@ export function matchingRunners(runners: Runner[], environment: Environment, ada
       r.enabled &&
       r.mode === environment.mode &&
       r.target === environment.target &&
-      r.adapters.includes(adapter),
+      allowedAdapters(r).includes(adapter),
   )
 }
 
@@ -39,7 +40,7 @@ export function resolveStart(
   if (!version) return
   if (selection.mode === 'fixture') return { version, scenario: selection.scenario }
   const environment = environments?.find((e) => e.enabled && e.id === selection.environment)
-  const adapter = environment && localAdapters(environment).find((a) => a === selection.adapter)
+  const adapter = environment && allowedAdapters(environment).find((a) => a === selection.adapter)
   if (!environment || !adapter) return
   return { version, environment: environment.id, adapter }
 }

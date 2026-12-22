@@ -20,15 +20,16 @@ Studio is the local browser interface for Torveth Control. It uses React, TypeSc
 
 The Workflows and Runs navigation lists are project-scoped. Selecting either destination without a project opens a project picker. Viewers can inspect existing data; editors and owners can save, publish, run, decide and cancel. Membership, provisioning and audit workflows remain outside Studio.
 
-## Local execution gateway
+## Local and cloud execution
 
 An operator uses the CLI to enroll a runner and approve a target alias for a workspace. Addresses, runner tokens, and other credentials stay outside Studio.
 
-1. A workspace owner opens **Environments → New environment**, enters a name, and chooses an approved local alias. Owners can enable or disable environments and runners. All workspace members can inspect the registries.
+1. A workspace owner opens **Environments → New environment**, enters a name, and chooses an approved local or cloud alias. Owners can enable or disable environments and runners. All workspace members can inspect the registries.
 2. In **Runners**, check the target alias, adapters, enabled state, last heartbeat, and online status. The monitor refreshes every ten seconds. A disabled runner does not count toward availability.
-3. An editor or owner opens **New run**, chooses a published version, and changes **Execution mode** from the default fixture to **Authorized environment**. Select the environment and either HTTP or pytest from its allowed adapters. Studio warns when no matching enabled runner is online. The job may wait in the queue. An external request never includes a fixture scenario.
+3. An editor or owner opens **New run**, chooses a published version, and changes **Execution mode** from the default fixture to **Authorized environment**. Select an environment and one of its allowed adapters. Cloud supports HTTP only and requires a cloud runner for the exact target alias. Local targets can offer HTTP, pytest or Playwright. Playwright checks the approved static page’s status and takes a screenshot with JavaScript and secondary requests disabled. Studio warns if no matching enabled runner is online. The job may wait in the queue; execution never falls back to a different mode or fixture.
 4. At approval, review the environment, target alias, adapter, requested GET path, and expected HTTP status. After a lost start response, **Retry same request** preserves the version, execution choice, and idempotency key.
 5. Under the run overview, **Execution jobs** lists runner assignment, lifecycle state, timestamps and any reported error. The job state and HTTP verdict are separate. An unknown outcome requires investigation before another run. Fixture runs do not query the job endpoint.
+6. On an external run, open **Artifacts** for logs, JSON reports and any PNG screenshots. Studio lists the job, runner, target, adapter, mode, digest and expiry. Select a file for its authenticated preview and download. Expired files retain metadata. The list refreshes while the view is open and execution is active. Fixture runs do not request artifacts.
 
 ## SDK plugins
 
@@ -65,3 +66,7 @@ TORVETH_TEST_PLUGIN_FILE="$TMPDIR/torveth-go-summary.json" npm run test:e2e -- s
 ```
 
 Run the same command with `torveth-python-summary.json` for Python. The journey imports and approves the package, publishes the conditional starter with a custom `prefix`, approves a healthy run, and checks the custom summary and observed/skipped paths. It is skipped unless both environment variables are set.
+
+### Live static page journey
+
+Use a dedicated test workspace, an empty project, one approved Eino component, and an online local Playwright runner for a pre-registered environment. The operator-approved page must serve HTTP 200 HTML. Set `TORVETH_TEST_CREDENTIAL_FILE` to the provisioning file, `TORVETH_TEST_WORKSPACE` to the workspace UUID, `TORVETH_TEST_PROJECT` to the project name and `TORVETH_TEST_ENVIRONMENT` to the environment name. From `frontend/`, run `npm run test:e2e -- hybrid-evidence-live.spec.ts`. This creates and publishes a workflow, approves an external browser job, checks the passing verdict and artifact records, then verifies the downloaded PNG. The test skips when any required variable is unset.
