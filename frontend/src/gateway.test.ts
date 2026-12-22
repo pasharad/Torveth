@@ -82,6 +82,31 @@ it('limits cloud to HTTP and matches the same cloud target without local fallbac
   expect(allowedAdapters({ ...cloud, adapters: ['playwright'] })).toEqual([])
 })
 
+it('pins a model profile into both start variants and omits it when unset', () => {
+  expect(resolveStart('v1', { mode: 'fixture', scenario: 'healthy' }, undefined, 'profile-1')).toEqual({
+    version: 'v1',
+    scenario: 'healthy',
+    model_profile: 'profile-1',
+  })
+  expect(resolveStart('v1', selected, [env], 'profile-1')).toEqual({
+    version: 'v1',
+    environment: env.id,
+    adapter: 'pytest',
+    model_profile: 'profile-1',
+  })
+  for (const unset of [undefined, '']) {
+    expect(resolveStart('v1', { mode: 'fixture', scenario: 'healthy' }, undefined, unset)).toEqual({
+      version: 'v1',
+      scenario: 'healthy',
+    })
+    expect(resolveStart('v1', selected, [env], unset)).toEqual({
+      version: 'v1',
+      environment: env.id,
+      adapter: 'pytest',
+    })
+  }
+})
+
 it('only allows Playwright on a local target declaring that adapter', () => {
   const browser = { ...selected, adapter: 'playwright' }
   expect(resolveStart('v1', browser, [env])).toBeUndefined()

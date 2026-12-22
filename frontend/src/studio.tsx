@@ -7,6 +7,7 @@ import { Components } from './components'
 const Workflows = lazy(() => import('./workflows'))
 const Runs = lazy(() => import('./runs'))
 const GatewayRegistry = lazy(() => import('./gateway-registry'))
+const IntelligenceView = lazy(() => import('./intelligence'))
 
 export function Studio({ actor, logout }: { actor: string; logout: () => void }) {
   const spaces = useRead<Workspace[]>('/workspaces')
@@ -41,6 +42,7 @@ export function Studio({ actor, logout }: { actor: string; logout: () => void })
             <NavLink to={`${base}/components`}>Components</NavLink>
             <NavLink to={`${base}/environments`}>Environments</NavLink>
             <NavLink to={`${base}/runners`}>Runners</NavLink>
+            <NavLink to={`${base}/intelligence`}>Intelligence</NavLink>
             <NavLink to={`${projectBase}/runs`}>Runs</NavLink>
           </nav>
         </>
@@ -130,6 +132,12 @@ export function Studio({ actor, logout }: { actor: string; logout: () => void })
 function WorkspaceView({ workspace, base }: { workspace: Workspace; base: string }) {
   const { pathname } = useLocation()
   if (pathname === `${base}/components`) return <Components workspace={workspace} base={base} />
+  if (pathname === `${base}/intelligence`)
+    return (
+      <Suspense fallback={<p role="status">Loading intelligence…</p>}>
+        <IntelligenceView key={workspace.id} workspace={workspace} base={base} />
+      </Suspense>
+    )
   for (const kind of ['environments', 'runners'] as const) {
     if (pathname === `${base}/${kind}`)
       return (

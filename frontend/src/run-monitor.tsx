@@ -21,11 +21,14 @@ import { RunArtifacts } from './run-artifacts'
 import type { Execution } from './gateway'
 
 const RunPath = lazy(() => import('./run-path'))
+const RunIntelligenceView = lazy(() =>
+  import('./run-intelligence').then((m) => ({ default: m.RunIntelligenceView })),
+)
 
 export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
   const path = `${scope.base}/runs/${id}`
   const run = useRead<Run>(path, (q) => (terminal(q.state.data?.state) ? false : q.state.error ? 5000 : 2000))
-  const [view, setView] = useState<'overview' | 'report' | 'path' | 'artifacts'>('overview')
+  const [view, setView] = useState<'overview' | 'path' | 'report' | 'artifacts' | 'intelligence'>('overview')
   return (
     <Resource query={run} name="run status">
       {(data) => (
@@ -64,6 +67,15 @@ export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
               >
                 Test report
               </button>
+              {data.plan.Intelligence && (
+                <button
+                  aria-pressed={view === 'intelligence'}
+                  className={view === 'intelligence' ? 'primary' : ''}
+                  onClick={() => setView('intelligence')}
+                >
+                  Intelligence
+                </button>
+              )}
               {data.plan.Execution && (
                 <button
                   aria-pressed={view === 'artifacts'}
@@ -93,6 +105,10 @@ export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
             ) : view === 'path' ? (
               <Suspense fallback={<p role="status">Loading execution path…</p>}>
                 <RunPath run={data} />
+              </Suspense>
+            ) : view === 'intelligence' && data.plan.Intelligence ? (
+              <Suspense fallback={<p role="status">Loading agent intelligence…</p>}>
+                <RunIntelligenceView path={path} runState={data.state} />
               </Suspense>
             ) : view === 'artifacts' && data.plan.Execution ? (
               <RunArtifacts path={path} runState={data.state} />
@@ -164,6 +180,22 @@ function Overview({
             <dt>Policy</dt>
             <dd>{run.plan.Policy}</dd>
           </div>
+          {run.plan.Intelligence && (
+            <>
+              <div>
+                <dt>Model profile</dt>
+                <dd className="wrap">{run.plan.Intelligence.profile}</dd>
+              </div>
+              <div>
+                <dt>Model provider</dt>
+                <dd>{run.plan.Intelligence.provider}</dd>
+              </div>
+              <div>
+                <dt>Model</dt>
+                <dd>{run.plan.Intelligence.model}</dd>
+              </div>
+            </>
+          )}
         </dl>
         {run.plan.Execution && <ExecutionDetails execution={run.plan.Execution} />}
         {run.plan.Scenario === 'external' && !run.plan.Execution && (

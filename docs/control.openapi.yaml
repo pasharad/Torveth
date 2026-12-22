@@ -194,6 +194,104 @@ components:
         target: {type: string}
         mode: {type: string, enum: [local]}
         runner: *uuid
+    Credential:
+      type: object
+      required: [id, name, kind, fingerprint, revoked, created_at]
+      properties:
+        id: *uuid
+        name: *name
+        kind: {type: string, enum: [api-key, bearer]}
+        fingerprint: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+        revoked: {type: boolean}
+        created_at: *timestamp
+    ModelProvider:
+      type: object
+      required: [id, name, kind, enabled, created_at]
+      properties:
+        id: *uuid
+        name: *name
+        kind: {type: string, enum: [offline]}
+        enabled: {type: boolean}
+        created_at: *timestamp
+    ModelProfile:
+      type: object
+      required: [id, name, model, token_budget, enabled, provider, used_tokens]
+      properties:
+        id: *uuid
+        name: *name
+        model: {type: string}
+        token_budget: {type: integer, minimum: 1, maximum: 100000000}
+        used_tokens: {type: integer}
+        enabled: {type: boolean}
+        provider: {type: string}
+        credential: {type: string, nullable: true}
+        created_at: *timestamp
+    ModelUsage:
+      type: object
+      required: [agent, provider, model, input_tokens, output_tokens, created_at]
+      properties:
+        profile: *uuid
+        run: {type: string, nullable: true, format: uuid}
+        node: {type: string}
+        agent: {type: string}
+        provider: {type: string}
+        model: {type: string}
+        input_tokens: {type: integer}
+        output_tokens: {type: integer}
+        created_at: *timestamp
+    KnowledgeSource:
+      type: object
+      required: [id, name, kind, enabled, created_at]
+      properties:
+        id: *uuid
+        name: *name
+        kind: {type: string}
+        enabled: {type: boolean}
+        created_at: *timestamp
+    KnowledgeDocument:
+      type: object
+      required: [id, source, title, version, digest, body_chars, chunks, created_at]
+      properties:
+        id: *uuid
+        source: *uuid
+        title: {type: string}
+        version: {type: string}
+        digest: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+        body_chars: {type: integer}
+        chunks: {type: integer}
+        created_at: *timestamp
+    ToolGrant:
+      type: object
+      required: [id, agent, tool, enabled, created_at]
+      properties:
+        id: *uuid
+        agent: {type: string, enum: [knowledge-retriever, test-planner, api-test-generator, failure-analysis, report-agent]}
+        tool: {type: string, enum: [knowledge.query, model.complete, evidence.read]}
+        enabled: {type: boolean}
+        created_at: *timestamp
+    Citation:
+      type: object
+      required: [source, document, title, version, chunk, digest, excerpt]
+      properties:
+        source: {type: string}
+        document: *uuid
+        title: {type: string}
+        version: {type: string}
+        chunk: {type: integer}
+        digest: {type: string}
+        excerpt: {type: string, maxLength: 240}
+    AgentOutput:
+      type: object
+      required: [node, agent, provider, model, output, citations, digest, created_at]
+      properties:
+        node: {type: string}
+        agent: {type: string}
+        provider: {type: string}
+        model: {type: string}
+        output: {type: object}
+        citations: {type: array, items: {$ref: '#/components/schemas/Citation'}}
+        digest: {type: string}
+        created_at: *timestamp
   responses:
     Object: &object
       description: JSON result
@@ -331,8 +429,8 @@ paths:
           application/json:
             schema:
               oneOf:
-                - {type: object, additionalProperties: false, required: [version, scenario], properties: {version: *uuid, scenario: {type: string, enum: [healthy, unavailable]}}}
-                - {type: object, additionalProperties: false, required: [version, environment, adapter], properties: {version: *uuid, environment: *uuid, adapter: *adapter}}
+                - {type: object, additionalProperties: false, required: [version, scenario], properties: {version: *uuid, scenario: {type: string, enum: [healthy, unavailable]}, model_profile: *uuid}}
+                - {type: object, additionalProperties: false, required: [version, environment, adapter], properties: {version: *uuid, environment: *uuid, adapter: *adapter, model_profile: *uuid}}
       responses: *idResult
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}:
     parameters: &runpath [*ws, *project, *run]
@@ -389,3 +487,178 @@ paths:
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}/cancel:
     parameters: *runpath
     post: {summary: Request cancellation, responses: *one}
+  /v1/workspaces/{workspace}/projects/{project}/runs/{run}/intelligence:
+    parameters: *runpath
+    get:
+      summary: Persisted agent outputs with citations for a run
+      responses:
+        '200':
+          description: Agent outputs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/AgentOutput'}
+        default: *error
+  /v1/workspaces/{workspace}/credentials:
+    parameters: [*ws]
+    get:
+      summary: List credential metadata (never secret values)
+      responses:
+        '200':
+          description: Credentials
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Credential'}
+        default: *error
+    post:
+      summary: Create a credential (owner only; secret is write-only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, secret], properties: {name: *name, kind: {type: string, enum: [api-key, bearer]}, secret: {type: string, minLength: 1, maxLength: 512}}}}}}
+      responses:
+        '200':
+          description: Credential identifier and fingerprint
+          content:
+            application/json:
+              schema: {type: object, required: [id, fingerprint], properties: {id: *uuid, fingerprint: {type: string}}}
+        default: *error
+  /v1/workspaces/{workspace}/credentials/{id}:
+    parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    put:
+      summary: Revoke or restore a credential (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [revoked], properties: {revoked: {type: boolean}}}}}}
+      responses: *one
+  /v1/workspaces/{workspace}/model-providers:
+    parameters: [*ws]
+    get:
+      summary: List model providers
+      responses:
+        '200':
+          description: Providers
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ModelProvider'}
+        default: *error
+    post:
+      summary: Register an offline model provider (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: *name, kind: {enum: [offline]}}}}}}
+      responses: *idResult
+  /v1/workspaces/{workspace}/model-providers/{id}:
+    parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    put:
+      summary: Enable or disable a provider (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}}
+      responses: *one
+  /v1/workspaces/{workspace}/model-profiles:
+    parameters: [*ws]
+    get:
+      summary: List model profiles with usage totals
+      responses:
+        '200':
+          description: Profiles
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ModelProfile'}
+        default: *error
+    post:
+      summary: Create a model profile pinned to a provider and optional credential (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, provider, model], properties: {name: *name, provider: *uuid, model: *name, credential: *uuid, token_budget: {type: integer, minimum: 1, maximum: 100000000}}}}}}
+      responses: *idResult
+  /v1/workspaces/{workspace}/model-profiles/{id}:
+    parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    put:
+      summary: Enable or disable a profile (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}}
+      responses: *one
+  /v1/workspaces/{workspace}/model-usage:
+    parameters: [*ws]
+    get:
+      summary: Recent model usage ledger entries
+      responses:
+        '200':
+          description: Usage
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ModelUsage'}
+        default: *error
+  /v1/workspaces/{workspace}/knowledge-sources:
+    parameters: [*ws]
+    get:
+      summary: List knowledge sources
+      responses:
+        '200':
+          description: Sources
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/KnowledgeSource'}
+        default: *error
+    post:
+      summary: Create a knowledge source (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: *name}}}}}
+      responses: *idResult
+  /v1/workspaces/{workspace}/knowledge-sources/{id}:
+    parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    put:
+      summary: Enable or disable a source (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}}
+      responses: *one
+  /v1/workspaces/{workspace}/knowledge-documents:
+    parameters: [*ws]
+    get:
+      summary: List knowledge document metadata
+      responses:
+        '200':
+          description: Documents
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/KnowledgeDocument'}
+        default: *error
+  /v1/workspaces/{workspace}/knowledge-sources/{source}/documents:
+    parameters: [*ws, {name: source, in: path, required: true, schema: *uuid}]
+    post:
+      summary: Add a document; body is chunked for cited retrieval (editor or owner)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [title, version, body], properties: {title: *name, version: {type: string, maxLength: 64}, body: {type: string, maxLength: 65536}}}}}}
+      responses: *idResult
+  /v1/workspaces/{workspace}/knowledge/query:
+    parameters: [*ws]
+    post:
+      summary: Grant-checked knowledge query returning citations (editor or owner)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [query], properties: {agent: {$ref: '#/components/schemas/ToolGrant/properties/agent'}, query: {type: string, maxLength: 512}}}}}}
+      responses: {'200': {description: Citations, content: {application/json: {schema: {type: object}}}}, '403': *error, default: *error}
+  /v1/workspaces/{workspace}/tool-grants:
+    parameters: [*ws]
+    get:
+      summary: List tool grants
+      responses:
+        '200':
+          description: Grants
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ToolGrant'}
+        default: *error
+    post:
+      summary: Grant a tool to an agent (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [agent, tool], properties: {agent: {type: string}, tool: {type: string}}}}}}
+      responses: *idResult
+  /v1/workspaces/{workspace}/tool-grants/defaults:
+    parameters: [*ws]
+    post: {summary: Seed the default grant set (owner only), responses: *one}
+  /v1/workspaces/{workspace}/tool-grants/{id}:
+    parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    put:
+      summary: Enable or disable a grant (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}}
+      responses: *one
