@@ -16,10 +16,16 @@ export type Credential = {
 export type ModelProvider = {
   id: string
   name: string
-  kind: 'offline'
+  kind: 'offline' | 'anthropic' | 'openai'
+  base_url: string
   enabled: boolean
   created_at: string
 }
+export const PROVIDER_KINDS: { value: ModelProvider['kind']; label: string }[] = [
+  { value: 'offline', label: 'offline — deterministic, no network calls' },
+  { value: 'anthropic', label: 'anthropic — Messages API compatible endpoint' },
+  { value: 'openai', label: 'openai — Chat Completions compatible endpoint' },
+]
 export type KnowledgeSource = { id: string; name: string; kind: string; enabled: boolean; created_at: string }
 export type KnowledgeDocument = {
   id: string
@@ -104,9 +110,10 @@ export default function IntelligenceView({ base, workspace }: { base: string; wo
     <>
       <Header path={workspace.name} title="Intelligence">
         <p>
-          Local, offline agent intelligence for this workspace: write-only credentials, deterministic offline
-          model providers and profiles, a versioned knowledge base, and per-agent tool grants. Secrets are
-          never shown by Studio — only SHA-256 fingerprints.
+          Agent intelligence for this workspace: write-only credentials, model providers and profiles, a
+          versioned knowledge base, and per-agent tool grants. The offline provider runs deterministically
+          with no network calls; anthropic/openai providers call the endpoint you configure, server-side,
+          with the profile's credential. Secrets are never shown by Studio — only SHA-256 fingerprints.
         </p>
         <div className="actions">
           <button onClick={refreshAll}>Refresh</button>
@@ -204,7 +211,12 @@ export default function IntelligenceView({ base, workspace }: { base: string; wo
             </button>
           )}
         </div>
-        <p>This release ships one deterministic offline provider. No external model calls are made.</p>
+        <p>
+          Offline providers are deterministic and make no network calls. Anthropic/OpenAI-compatible
+          providers call the configured base URL from the control plane when a run pins a profile that uses
+          them — prompts (target, path, recorded results, cited excerpts) leave this machine for that
+          endpoint.
+        </p>
         <Resource query={providers} name="model providers">
           {(items) =>
             items.length ? (
@@ -221,6 +233,12 @@ export default function IntelligenceView({ base, workspace }: { base: string; wo
                       <dt>Kind</dt>
                       <dd>{p.kind}</dd>
                     </div>
+                    {p.base_url && (
+                      <div>
+                        <dt>Base URL</dt>
+                        <dd>{p.base_url}</dd>
+                      </div>
+                    )}
                     <div>
                       <dt>Created</dt>
                       <dd>{date(p.created_at)}</dd>
@@ -253,7 +271,7 @@ export default function IntelligenceView({ base, workspace }: { base: string; wo
             ) : (
               <p>
                 {owner
-                  ? 'No model providers yet. Create the offline provider to add profiles.'
+                  ? 'No model providers yet. Create a provider — offline for deterministic local runs, or an anthropic/openai-compatible endpoint — to add profiles.'
                   : 'No model providers in this workspace.'}
               </p>
             )
@@ -881,25 +899,38 @@ function CreateCredential({
 
 function CreateProvider({ base, close, done }: { base: string; close: () => void; done: () => void }) {
   const [name, setName] = useState('')
+  const [kind, setKind] = useState<ModelProvider['kind']>('offline')
+  const [baseURL, setBaseURL] = useState('')
   const [invalid, setInvalid] = useState(false)
+  const [urlInvalid, setUrlInvalid] = useState(false)
+  const remote = kind !== 'offline'
   const create = useWrite(
-    (api) => api<Identified>(`${base}/model-providers`, { name: name.trim(), kind: 'offline' }),
+    (api) =>
+      api<Identified>(`${base}/model-providers`, {
+        name: name.trim(),
+        kind,
+        base_url: remote ? baseURL.trim() : '',
+      }),
     done,
   )
   return (
     <Dialog title="New model provider" close={close} busy={create.isPending}>
-      <p>Only the deterministic offline provider is available in this release.</p>
+      <p>
+        Offline providers are deterministic and stay on this machine. Anthropic/OpenAI-compatible providers
+        call your endpoint from the control plane; attach the API key later by creating a credential and
+        pinning it on a model profile.
+      </p>
       <small>* Required</small>
       <form
         className="stack"
         noValidate
         onSubmit={(e) => {
           e.preventDefault()
-          if (!validName(name)) {
-            setInvalid(true)
-            return
-          }
-          if (!create.isPending) create.mutate()
+          const nameOk = validName(name)
+          const urlOk = !remote || /^https:\/\//.test(baseURL.trim()) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(baseURL.trim())
+          setInvalid(!nameOk)
+          setUrlInvalid(!urlOk)
+          if (nameOk && urlOk && !create.isPending) create.mutate()
         }}
       >
         <NameField
@@ -913,11 +944,43 @@ function CreateProvider({ base, close, done }: { base: string; close: () => void
           readOnly={create.isPending}
         />
         <label>
-          Kind
-          <select value="offline" disabled>
-            <option value="offline">offline</option>
+          Kind *
+          <select
+            value={kind}
+            disabled={create.isPending}
+            onChange={(e) => setKind(e.target.value as ModelProvider['kind'])}
+          >
+            {PROVIDER_KINDS.map((k) => (
+              <option key={k.value} value={k.value}>
+                {k.label}
+              </option>
+            ))}
           </select>
         </label>
+        {remote && (
+          <label>
+            Base URL *
+            <input
+              value={baseURL}
+              required
+              maxLength={512}
+              autoComplete="off"
+              readOnly={create.isPending}
+              onChange={(e) => {
+                setBaseURL(e.target.value)
+                setUrlInvalid(false)
+              }}
+              aria-invalid={urlInvalid}
+              aria-describedby={urlInvalid ? 'provider-url-error' : 'provider-url-hint'}
+              placeholder="https://ai.snapp.tech/anthropic"
+            />
+            <small id={urlInvalid ? 'provider-url-error' : 'provider-url-hint'} role={urlInvalid ? 'alert' : undefined}>
+              {urlInvalid
+                ? 'Enter an https URL (http is allowed only for loopback), without credentials or query.'
+                : 'HTTPS endpoint root, e.g. https://ai.snapp.tech/anthropic — the control plane appends /v1/messages or /v1/chat/completions.'}
+            </small>
+          </label>
+        )}
         <ErrorNotice error={create.error}>
           Could not confirm creation. Check the provider list before retrying.
         </ErrorNotice>
@@ -957,6 +1020,8 @@ function CreateProfile({
   const [invalid, setInvalid] = useState(false)
   const [budgetInvalid, setBudgetInvalid] = useState(false)
   const budgetValue = budget.trim() === '' ? 0 : Number(budget)
+  const selectedProvider = enabledProviders.find((p) => p.id === provider)
+  const remoteSelected = !!selectedProvider && selectedProvider.kind !== 'offline'
   const budgetOk =
     budget.trim() === '' || (Number.isInteger(budgetValue) && budgetValue >= 1 && budgetValue <= 100000000)
   const create = useWrite(
@@ -978,7 +1043,7 @@ function CreateProfile({
         noValidate
         onSubmit={(e) => {
           e.preventDefault()
-          const nameOk = validName(name) && validName(model) && !!provider
+          const nameOk = validName(name) && validName(model) && !!provider && (!remoteSelected || !!credential)
           setInvalid(!nameOk)
           setBudgetInvalid(!budgetOk)
           if (nameOk && budgetOk && !create.isPending) create.mutate()
@@ -1020,15 +1085,16 @@ function CreateProfile({
             readOnly={create.isPending}
             onChange={(e) => setModel(e.target.value)}
             aria-invalid={invalid && !model.trim()}
-            placeholder="e.g. offline-deterministic-v1"
+            placeholder="e.g. aion/auto, zai/glm-5.3, offline-deterministic-v1"
           />
         </label>
         <label>
-          Credential (optional)
+          Credential {remoteSelected ? '* (required for remote providers)' : '(optional)'}
           <select
             value={credential}
             disabled={create.isPending}
             onChange={(e) => setCredential(e.target.value)}
+            aria-invalid={remoteSelected && !credential}
           >
             <option value="">No credential</option>
             {usableCredentials.map((c) => (
@@ -1037,6 +1103,12 @@ function CreateProfile({
               </option>
             ))}
           </select>
+          {remoteSelected && !credential && (
+            <small role="alert">
+              This provider calls a remote endpoint — create a credential above first, then pin it here. The
+              secret stays server-side; Studio only ever shows its fingerprint.
+            </small>
+          )}
         </label>
         <label>
           Token budget (optional, default 100000)
@@ -1057,7 +1129,12 @@ function CreateProfile({
             <small role="alert">Enter an integer between 1 and 100000000, or leave it blank.</small>
           )}
         </label>
-        {invalid && <p role="alert">Profile name, model, and provider are required.</p>}
+        {invalid && (
+          <p role="alert">
+            Profile name, model, and provider are required
+            {remoteSelected ? ', and a credential is required for remote providers' : ''}.
+          </p>
+        )}
         <ErrorNotice error={create.error}>
           Could not confirm creation. Check the profile list before retrying.
         </ErrorNotice>

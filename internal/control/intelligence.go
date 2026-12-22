@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -206,14 +207,16 @@ func (a *API) intelligence(m *http.ServeMux) {
 		return object{"revoked": *in.Revoked}, q.audit("credential.revoked", id)
 	}))
 
-	// Model providers and profiles (offline provider in this release).
+	// Model providers and profiles. Offline is deterministic and local;
+	// anthropic/openai kinds call an owner-configured endpoint server-side.
 	m.HandleFunc("GET "+root+"/model-providers", a.wrap("viewer", func(q *request) (any, error) {
-		return q.list(`SELECT id,name,kind,enabled,created_at FROM model_providers WHERE workspace=$1 ORDER BY name`, q.workspace)
+		return q.list(`SELECT id,name,kind,base_url,enabled,created_at FROM model_providers WHERE workspace=$1 ORDER BY name`, q.workspace)
 	}))
 	m.HandleFunc("POST "+root+"/model-providers", a.wrap("owner", func(q *request) (any, error) {
 		var in struct {
-			Name string `json:"name"`
-			Kind string `json:"kind"`
+			Name    string `json:"name"`
+			Kind    string `json:"kind"`
+			BaseURL string `json:"base_url"`
 		}
 		if q.decode(&in) != nil || !validName(in.Name) {
 			return nil, invalid
@@ -222,11 +225,19 @@ func (a *API) intelligence(m *http.ServeMux) {
 		if kind == "" {
 			kind = "offline"
 		}
-		if kind != "offline" {
+		if !providerKinds[kind] {
 			return nil, invalid
 		}
+		baseURL := strings.TrimSpace(in.BaseURL)
+		if kind == "offline" {
+			if baseURL != "" {
+				return nil, problem{400, "offline providers do not take a base_url"}
+			}
+		} else if !validBaseURL(baseURL) {
+			return nil, problem{400, "base_url must be an https URL (http is allowed only for loopback), without credentials, query, or fragment"}
+		}
 		var id string
-		err := q.tx.QueryRow(q, `INSERT INTO model_providers(workspace,name,kind) VALUES($1,$2,$3) RETURNING id::text`, q.workspace, in.Name, kind).Scan(&id)
+		err := q.tx.QueryRow(q, `INSERT INTO model_providers(workspace,name,kind,base_url) VALUES($1,$2,$3,$4) RETURNING id::text`, q.workspace, in.Name, kind, baseURL).Scan(&id)
 		if err != nil {
 			return nil, err
 		}
@@ -257,6 +268,19 @@ func (a *API) intelligence(m *http.ServeMux) {
 		var cred any
 		if in.Credential != nil {
 			cred = *in.Credential
+		}
+		var kind string
+		if err := q.tx.QueryRow(q, `SELECT kind FROM model_providers WHERE workspace=$1 AND id=$2`, q.workspace, in.Provider).Scan(&kind); err != nil {
+			return nil, invalid
+		}
+		if kind != "offline" {
+			if in.Credential == nil {
+				return nil, problem{400, "remote providers require a credential on the profile"}
+			}
+			var revoked bool
+			if err := q.tx.QueryRow(q, `SELECT revoked FROM credentials WHERE workspace=$1 AND id=$2`, q.workspace, *in.Credential).Scan(&revoked); err != nil || revoked {
+				return nil, problem{400, "credential is missing or revoked"}
+			}
 		}
 		var id string
 		err := q.tx.QueryRow(q, `INSERT INTO model_profiles(workspace,name,provider,model,credential,token_budget) VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, q.workspace, in.Name, in.Provider, in.Model, cred, budget).Scan(&id)
@@ -416,8 +440,10 @@ func truncateRunes(s string, n int) string {
 
 // Intelligence is the Tool/Model/Knowledge gateway activity. It revalidates
 // the run binding and profile pin, enforces grants and token budget, then
-// generates a deterministic offline result whose citations and usage are
-// persisted idempotently. The graph's test case is never invented here.
+// produces the agent summary — deterministically for the offline provider,
+// or via one bounded completion against the profile's remote provider —
+// whose citations and usage are persisted idempotently. The graph's test
+// case is never invented here.
 func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInput) (fixture.IntelligenceResult, error) {
 	denied := temporal.NewNonRetryableApplicationError("unapproved intelligence binding", "PermissionDenied", nil)
 	b := in.Binding
@@ -461,12 +487,13 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 		return fixture.IntelligenceResult{Agent: in.Agent, Provider: provider, Model: model, Summary: out.Summary, Citations: cits, Digest: digestOf(append(append([]byte{}, outRaw...), citRaw...))}, nil
 	}
 	// Profile must still be enabled, credential unrevoked, pin consistent.
-	var profileID, profProvider, profModel string
+	var profileID, profProvider, profModel, profKind, profBaseURL, credKind string
+	var secret []byte
 	var budget int64
 	var profEnabled, provEnabled, credRevoked bool
 	var hasCred bool
-	err = tx.QueryRow(ctx, `SELECT mp.id::text,mp.model,mp.token_budget,mp.enabled,pr.name,pr.enabled,c.id IS NOT NULL,coalesce(c.revoked,false) FROM model_profiles mp JOIN model_providers pr ON pr.workspace=mp.workspace AND pr.id=mp.provider LEFT JOIN credentials c ON c.workspace=mp.workspace AND c.id=mp.credential WHERE mp.workspace=$1 AND mp.id=$2`, p.Workspace, p.Intelligence.Profile).Scan(&profileID, &profModel, &budget, &profEnabled, &profProvider, &provEnabled, &hasCred, &credRevoked)
-	if err != nil || !profEnabled || !provEnabled || (hasCred && credRevoked) || profProvider != p.Intelligence.Provider || profModel != p.Intelligence.Model {
+	err = tx.QueryRow(ctx, `SELECT mp.id::text,mp.model,mp.token_budget,mp.enabled,pr.name,pr.enabled,pr.kind,pr.base_url,c.id IS NOT NULL,coalesce(c.revoked,false),coalesce(c.kind,''),cs.secret FROM model_profiles mp JOIN model_providers pr ON pr.workspace=mp.workspace AND pr.id=mp.provider LEFT JOIN credentials c ON c.workspace=mp.workspace AND c.id=mp.credential LEFT JOIN credential_secrets cs ON cs.workspace=mp.workspace AND cs.id=mp.credential WHERE mp.workspace=$1 AND mp.id=$2`, p.Workspace, p.Intelligence.Profile).Scan(&profileID, &profModel, &budget, &profEnabled, &profProvider, &provEnabled, &profKind, &profBaseURL, &hasCred, &credRevoked, &credKind, &secret)
+	if err != nil || !profEnabled || !provEnabled || (hasCred && credRevoked) || (profKind != "offline" && !hasCred) || profProvider != p.Intelligence.Provider || profModel != p.Intelligence.Model {
 		return fixture.IntelligenceResult{}, denied
 	}
 	grant := func(tool string) bool {
@@ -490,34 +517,71 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 			return fixture.IntelligenceResult{}, err
 		}
 	}
-	var summary string
-	switch in.Agent {
-	case fixture.AgentKnowledgeRetriever:
-		summary = fmt.Sprintf("Retrieved %d cited knowledge chunks for %s %s.", len(citations), in.Method, in.Path)
-	case fixture.AgentTestPlanner:
-		summary = fmt.Sprintf("Planned %s %s against %s expecting HTTP %d, with %d citation(s).", in.Method, in.Path, in.Target, in.Expected, len(citations))
-	case fixture.AgentAPITestGenerator:
-		summary = fmt.Sprintf("Generated API test: %s %s against %s expecting HTTP %d, with %d citation(s).", in.Method, in.Path, in.Target, in.Expected, len(citations))
-	case fixture.AgentFailureAnalysis:
-		if in.Verdict == "PASS" {
-			summary = fmt.Sprintf("No failure: %s %s returned expected HTTP %d.", in.Method, in.Path, in.Expected)
-		} else {
-			summary = fmt.Sprintf("Failure analysis: %s %s expected HTTP %d, received %d (%s).", in.Method, in.Path, in.Expected, in.Actual, in.Verdict)
-		}
-	case fixture.AgentReport:
-		summary = fmt.Sprintf("Report: %s %s verdict %s (expected HTTP %d, received %d). Analysis: %s", in.Method, in.Path, in.Verdict, in.Expected, in.Actual, truncateRunes(in.Analysis, 512))
-	}
 	isRetriever := in.Agent == fixture.AgentKnowledgeRetriever
 	prompt := strings.Join([]string{in.Agent, in.Query, in.Target, in.Method, in.Path, in.Analysis}, " ")
+	var summary string
 	inTokens, outTokens := 0, 0
-	if !isRetriever {
-		inTokens, outTokens = tokenEstimate(prompt), tokenEstimate(summary)
+	if profKind != "offline" && !isRetriever {
+		// Remote completion: reserve the full output allowance against the
+		// budget before spending anything upstream, then record the
+		// provider-reported usage when it returns. The call runs inside
+		// this transaction; nothing is persisted if it fails, so an
+		// activity retry re-asks the provider but never double-records
+		// usage locally.
+		var citeText strings.Builder
+		for i, c := range citations {
+			fmt.Fprintf(&citeText, "\n[%d] %s / %s v%s chunk %d: %s", i+1, c.Source, c.Title, c.Version, c.Chunk, truncateRunes(c.Excerpt, 300))
+		}
+		modelPrompt := truncateRunes(prompt+citeText.String(), 12000)
+		estIn := tokenEstimate(modelPrompt)
 		var used int64
 		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(input_tokens+output_tokens),0) FROM model_usage WHERE workspace=$1 AND profile=$2`, p.Workspace, profileID).Scan(&used); err != nil {
 			return fixture.IntelligenceResult{}, err
 		}
-		if used+int64(inTokens+outTokens) > budget {
+		if used+int64(estIn+512) > budget {
 			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model token budget exceeded", "BudgetExceeded", nil)
+		}
+		text, upIn, upOut, callErr := callModel(ctx, profKind, profBaseURL, profModel, string(secret), credKind, agentInstructions[in.Agent], modelPrompt)
+		if callErr != nil {
+			if errors.Is(callErr, errProviderRejected) {
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(callErr.Error(), "InvalidOutput", nil)
+			}
+			return fixture.IntelligenceResult{}, callErr
+		}
+		summary = truncateRunes(strings.TrimSpace(text), 2000)
+		if summary == "" {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model provider returned an empty completion", "InvalidOutput", nil)
+		}
+		inTokens, outTokens = upIn, upOut
+		if inTokens == 0 && outTokens == 0 {
+			inTokens, outTokens = estIn, tokenEstimate(summary)
+		}
+	} else {
+		switch in.Agent {
+		case fixture.AgentKnowledgeRetriever:
+			summary = fmt.Sprintf("Retrieved %d cited knowledge chunks for %s %s.", len(citations), in.Method, in.Path)
+		case fixture.AgentTestPlanner:
+			summary = fmt.Sprintf("Planned %s %s against %s expecting HTTP %d, with %d citation(s).", in.Method, in.Path, in.Target, in.Expected, len(citations))
+		case fixture.AgentAPITestGenerator:
+			summary = fmt.Sprintf("Generated API test: %s %s against %s expecting HTTP %d, with %d citation(s).", in.Method, in.Path, in.Target, in.Expected, len(citations))
+		case fixture.AgentFailureAnalysis:
+			if in.Verdict == "PASS" {
+				summary = fmt.Sprintf("No failure: %s %s returned expected HTTP %d.", in.Method, in.Path, in.Expected)
+			} else {
+				summary = fmt.Sprintf("Failure analysis: %s %s expected HTTP %d, received %d (%s).", in.Method, in.Path, in.Expected, in.Actual, in.Verdict)
+			}
+		case fixture.AgentReport:
+			summary = fmt.Sprintf("Report: %s %s verdict %s (expected HTTP %d, received %d). Analysis: %s", in.Method, in.Path, in.Verdict, in.Expected, in.Actual, truncateRunes(in.Analysis, 512))
+		}
+		if !isRetriever {
+			inTokens, outTokens = tokenEstimate(prompt), tokenEstimate(summary)
+			var used int64
+			if err := tx.QueryRow(ctx, `SELECT coalesce(sum(input_tokens+output_tokens),0) FROM model_usage WHERE workspace=$1 AND profile=$2`, p.Workspace, profileID).Scan(&used); err != nil {
+				return fixture.IntelligenceResult{}, err
+			}
+			if used+int64(inTokens+outTokens) > budget {
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model token budget exceeded", "BudgetExceeded", nil)
+			}
 		}
 	}
 	outputObj := object{

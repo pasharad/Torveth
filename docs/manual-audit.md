@@ -174,8 +174,25 @@ config (or README) naming which live journeys will skip and why.
   online; the Runners list distinguishes "Awaiting heartbeat" (enrolled,
   never seen) from "Offline" (seen, now stale).
 
-Still open by design: **F1** (members UI — next structural milestone),
-**F9–F12** (expectation-setting passes).
+## Resolutions in milestone/members-ui
+
+- **F1** — Owners manage members in Studio (**Members** nav item,
+  owner-only): provision a teammate (principal + one-time token shown
+  once in the UI), add an already-provisioned principal by UUID, change
+  roles (viewer/editor/removed), disable/re-enable a principal (token
+  rejected at sign-in while disabled), and read the workspace audit
+  trail. API: `POST /principals`, `PUT /principals/{id}` (new),
+  `GET /members` now includes names and disabled state. Viewer/editor
+  sessions never see the page. This is the seat surface the Team tier in
+  [monetization](monetization.md) will meter — no entitlement logic yet.
+- **Providers** (same milestone, maintainer-prioritized) — model provider
+  creation is no longer locked to `offline`: owners can register
+  Anthropic/OpenAI-compatible endpoints (e.g. base
+  `https://ai.snapp.tech/anthropic`, model `aion/auto`), which the
+  control plane calls server-side with the profile's credential. See
+  [intelligence](intelligence.md).
+
+Still open by design: **F9–F12** (expectation-setting passes).
 
 ## Honest scope note
 

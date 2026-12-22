@@ -1,0 +1,22 @@
+.member-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.member-facts dd {
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.member-row {
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-4);
+  min-width: 0;
+}
+.member-row:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+.member-token {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, monospace;
+}

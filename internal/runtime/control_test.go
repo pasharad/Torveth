@@ -147,6 +147,17 @@ func TestControlPlane(t *testing.T) {
 	require.Contains(t, string(projects), `"description":"Release checks"`)
 	check(viewer, "GET", project+"/runs", "", "", 404)
 	check(owner, "PUT", ws+"/members/"+viewerID, `{"role":"viewer"}`, "", 200)
+	// Owner provisioning: token returned once, works immediately, and a
+	// disabled principal is rejected at authentication.
+	provisioned := check(owner, "POST", ws+"/principals", `{"name":"teammate","role":"editor"}`, "", 200)
+	teammateID, teammateToken := provisioned["id"].(string), provisioned["token"].(string)
+	require.Len(t, teammateToken, 43)
+	check(teammateToken, "GET", "/v1/me", "", "", 200)
+	check(owner, "PUT", ws+"/principals/"+teammateID, `{"disabled":true}`, "", 200)
+	check(teammateToken, "GET", "/v1/me", "", "", 401)
+	check(owner, "PUT", ws+"/principals/"+teammateID, `{"disabled":false}`, "", 200)
+	check(teammateToken, "GET", "/v1/me", "", "", 200)
+	check(viewer, "POST", ws+"/principals", `{"name":"nope"}`, "", 403)
 	check(viewer, "POST", ws+"/projects", `{"name":"denied"}`, "", 403)
 	check(viewer, "GET", project+"/runs", "", "", 200)
 	other := "/v1/workspaces/" + post("/v1/workspaces", `{"name":"other"}`)

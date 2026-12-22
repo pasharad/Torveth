@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 const FP = 'sha256:' + 'a'.repeat(64)
 const DIG = 'sha256:' + 'b'.repeat(64)
 let startBody: Record<string, unknown> | null = null
+let providerBody: Record<string, unknown> | null = null
 
 async function mockApi(page: Page) {
   await page.route('**/v1/**', async (route) => {
@@ -27,12 +28,17 @@ async function mockApi(page: Page) {
       ])
     if (p.endsWith('/credentials') && method === 'POST')
       return json({ id: 'cred-2', fingerprint: 'sha256:' + 'c'.repeat(64) })
+    if (p.endsWith('/model-providers') && method === 'POST') {
+      providerBody = route.request().postDataJSON()
+      return json({ id: 'prov-2' })
+    }
     if (p.endsWith('/model-providers'))
       return json([
         {
           id: 'prov-1',
           name: 'offline-local',
           kind: 'offline',
+          base_url: '',
           enabled: true,
           created_at: '2026-12-20T08:00:00Z',
         },
@@ -214,4 +220,21 @@ test('start run pins the selected model profile and the run shows intelligence',
   await page.getByRole('button', { name: 'Intelligence' }).click()
   await expect(page.getByText(/Planned GET \/health expecting HTTP 200/)).toBeVisible()
   await expect(page.getByText('test-planner on planner-1')).toBeVisible()
+})
+
+test('owner creates an anthropic-compatible provider with a base URL', async ({ page }) => {
+  await mockApi(page)
+  await signIn(page)
+  await clickNav(page, 'Intelligence')
+  await page.getByRole('button', { name: 'New provider' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New model provider' })
+  await dialog.getByLabel(/Provider name/).fill('gateway')
+  await dialog.getByLabel(/Kind/).selectOption('anthropic')
+  await dialog.getByLabel(/Base URL/).fill('https://ai.snapp.tech/anthropic')
+  await dialog.getByRole('button', { name: 'Create provider' }).click()
+  await expect.poll(() => providerBody).toMatchObject({
+    name: 'gateway',
+    kind: 'anthropic',
+    base_url: 'https://ai.snapp.tech/anthropic',
+  })
 })

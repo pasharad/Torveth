@@ -1,10 +1,67 @@
 package control
 
-import "net/http"
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"net/http"
+)
+
+var memberRoles = map[string]bool{"owner": true, "editor": true, "viewer": true}
 
 func (a *API) members(m *http.ServeMux) {
 	m.HandleFunc("GET "+root+"/members", a.wrap("owner", func(q *request) (any, error) {
-		return q.list(`SELECT actor,role FROM members WHERE workspace=$1 ORDER BY actor`, q.workspace)
+		return q.list(`SELECT m.actor,p.name,m.role,p.disabled FROM members m JOIN principals p ON p.id=m.actor WHERE m.workspace=$1 ORDER BY p.name`, q.workspace)
+	}))
+	// Provisioning creates a principal and its bearer token (returned once,
+	// hash-only at rest, mirroring the operator CLI). Workspace owners use
+	// it to onboard teammates without shell access to the server.
+	m.HandleFunc("POST "+root+"/principals", a.wrap("owner", func(q *request) (any, error) {
+		var in struct {
+			Name string `json:"name"`
+			Role string `json:"role"`
+		}
+		if q.decode(&in) != nil || !validName(in.Name) {
+			return nil, invalid
+		}
+		role := in.Role
+		if role == "" {
+			role = "viewer"
+		}
+		if !memberRoles[role] {
+			return nil, invalid
+		}
+		var key [32]byte
+		if _, err := rand.Read(key[:]); err != nil {
+			return nil, err
+		}
+		token := base64.RawURLEncoding.EncodeToString(key[:])
+		digest := sha256.Sum256([]byte(token))
+		var id string
+		if err := q.tx.QueryRow(q, `INSERT INTO principals(name,token_hash) VALUES($1,$2) RETURNING id::text`, in.Name, digest[:]).Scan(&id); err != nil {
+			return nil, conflict
+		}
+		if _, err := q.tx.Exec(q, `INSERT INTO members VALUES($1,$2,$3)`, q.workspace, id, role); err != nil {
+			return nil, err
+		}
+		return object{"id": id, "token": token, "name": in.Name, "role": role}, q.audit("principal.provision", id)
+	}))
+	m.HandleFunc("PUT "+root+"/principals/{id}", a.wrap("owner", func(q *request) (any, error) {
+		id := q.PathValue("id")
+		var in struct {
+			Disabled *bool `json:"disabled"`
+		}
+		if !validID(id) || id == q.actor || q.decode(&in) != nil || in.Disabled == nil {
+			return nil, invalid
+		}
+		tag, err := q.tx.Exec(q, `UPDATE principals SET disabled=$3 WHERE id=$1 AND EXISTS(SELECT 1 FROM members WHERE workspace=$2 AND actor=principals.id)`, id, q.workspace, *in.Disabled)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, missing
+		}
+		return object{"id": id, "disabled": *in.Disabled}, q.audit("principal.disabled", id)
 	}))
 	m.HandleFunc("PUT "+root+"/members/{actor}", a.wrap("owner", func(q *request) (any, error) {
 		actor := q.PathValue("actor")

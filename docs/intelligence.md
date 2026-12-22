@@ -1,8 +1,10 @@
-# Agent intelligence and knowledge (Phase 6)
+# Agent intelligence and knowledge (Phase 6+)
 
-Local, offline-first intelligence layered on the existing graph, approval,
-execution-gateway and evidence contracts. No cloud deployment is involved;
-hosted execution remains deferred until a dedicated server exists.
+Local-first intelligence layered on the existing graph, approval,
+execution-gateway and evidence contracts. The offline provider never
+leaves the machine; remote providers call only the endpoint the workspace
+owner configured. No cloud deployment is involved; hosted execution
+remains deferred until a dedicated server exists.
 
 ## Components
 
@@ -11,9 +13,15 @@ hosted execution remains deferred until a dedicated server exists.
   separate `credential_secrets` table, resolvable only server-side by the
   gateway. Owners can revoke/restore a credential; revoking blocks new runs
   that pin a profile using it.
-- **Model providers & profiles** — this release ships one deterministic
-  offline provider (`offline`). A profile pins provider + model + optional
-  credential + a token budget. All writes are owner-only.
+- **Model providers & profiles** — two kinds. `offline` is deterministic and
+  makes no network calls. `anthropic`/`openai` name an owner-configured
+  HTTPS base URL (http allowed only for loopback; cloud metadata targets
+  refused); the control plane calls `<base>/v1/messages` or
+  `<base>/v1/chat/completions` server-side with the profile's credential —
+  e.g. base `https://ai.snapp.tech/anthropic` with model `aion/auto`.
+  Remote profiles require a credential (checked at creation and again at
+  every agent call). A profile pins provider + model + optional credential
+  + a token budget. All writes are owner-only.
 - **Usage ledger** — every model-charged agent call records input/output
   tokens once per `(workspace, run, node, agent)`; activity retries and
   workflow replay return the persisted output without re-charging. Calls
@@ -52,9 +60,17 @@ projection whose binding digests match.
 
 ## Limits
 
-- Offline deterministic provider only — no external model calls, no egress.
-- Keyword retrieval over local chunks; no embeddings yet.
-- Token accounting is an estimate (runes/4) suitable for budgeting the
-  offline provider, not billing.
+- Remote providers: one bounded completion per charged agent call
+  (512 output tokens, 25s deadline, no redirects). The prompt carries the
+  target, method, path, expected/actual results, and cited excerpts —
+  nothing else leaves the machine. Provider-reported usage is recorded
+  when present, otherwise a runes/4 estimate. The budget reserves the
+  full output allowance before the call, so an over-budget profile fails
+  without spending tokens upstream. A 4xx/malformed provider response
+  fails the run without retry; transport/5xx errors retry the activity
+  (usage is only persisted on success, so retries never double-record).
+- Offline provider remains fully deterministic; keyword retrieval over
+  local chunks; no embeddings yet. Token estimates for the offline
+  provider are runes/4, suitable for budgeting, not billing.
 - Plugin workers cannot call the gateway directly in this phase; platform
   agents run server-side.
