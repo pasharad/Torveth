@@ -1,6 +1,45 @@
-# Torveth
+<p align="center">
+  <img src="docs/assets/torveth-banner.svg" alt="Torveth — checked graphs, approved plans, durable runs" width="900">
+</p>
+
+<h1 align="center">Torveth</h1>
+
+<p align="center">
+  <strong>Local stack:</strong> <code>make up</code> &nbsp;·&nbsp; <strong>Docs:</strong> <a href="docs/control.md">Control Plane</a> &nbsp;·&nbsp; <strong>API:</strong> <a href="docs/control.openapi.yaml">OpenAPI</a> &nbsp;·&nbsp; <strong>Studio:</strong> <a href="frontend/README.md">guide</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-254337.svg" alt="License: MIT"></a>
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.25%2B-00ADD8.svg?logo=go&amp;logoColor=white" alt="Go 1.25 or later"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Node.js-22.12%2B%20%7C%2024-339933.svg?logo=nodedotjs&amp;logoColor=white" alt="Node.js 22.12+ or 24"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12-3776AB.svg?logo=python&amp;logoColor=white" alt="Python 3.12"></a>
+  <a href="compose.yaml"><img src="https://img.shields.io/badge/PostgreSQL-14%2B-4169E1.svg?logo=postgresql&amp;logoColor=white" alt="PostgreSQL 14 or later"></a>
+  <a href="docs/control.md"><img src="https://img.shields.io/badge/Temporal-dev%20server-254337.svg" alt="Temporal development server"></a>
+  <a href="docs/architecture-review.md"><img src="https://img.shields.io/badge/Status-early%20development-orange.svg" alt="Status: early development"></a>
+</p>
+
+<p align="center">
+  <a href="docs/control.md"><img src="https://img.shields.io/badge/Docs-Control%20Plane-4c6457.svg" alt="Documentation: Control Plane guide"></a>
+  <a href="docs/control.openapi.yaml"><img src="https://img.shields.io/badge/OpenAPI-control.openapi.yaml-a8c9a3.svg?logo=openapiinitiative&amp;logoColor=254337" alt="API contract: OpenAPI"></a>
+  <a href="#workflow-studio"><img src="https://img.shields.io/badge/Studio-Workflow%20UI-254337.svg" alt="Workflow Studio"></a>
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/Contributing-guide-2ea44f.svg" alt="Contributing guide"></a>
+  <a href="SECURITY.md"><img src="https://img.shields.io/badge/Security-policy-E5534B.svg" alt="Security policy"></a>
+  <a href="ACCESSIBILITY.md"><img src="https://img.shields.io/badge/Accessibility-WCAG%202.2%20AA%20goal-0969da.svg" alt="Accessibility: WCAG 2.2 AA goal"></a>
+</p>
 
 Torveth is a QA workflow platform in early development. The offline compiler validates a workflow and prints a normalized graph, its SHA-256 digest and dependency levels. A local Temporal fixture exercises approval, HTTP assertions and reporting.
+
+## Project goals
+
+Torveth exists to make API and browser QA workflows explicit, reviewable, and reproducible:
+
+- **Workflows as checked graphs.** A QA workflow is a typed graph that is validated offline before anything runs. The compiler normalizes it, digests it, and rejects wiring that skips review — so what executes is exactly what was approved.
+- **Human approval bound to the plan.** Approval binds the whole plan hash: graph, components, configuration, target, policy, and execution pin. Changing the target after approval changes the hash and is rejected, so a reviewed plan cannot silently become a different run.
+- **Durable, recoverable execution.** A Go control plane owns application state in PostgreSQL while a Temporal interpreter owns execution. Runs survive worker restarts, lost acknowledgements surface as explicit unknown outcomes instead of silent retries, and replay is pinned to the interpreter version that ran the plan.
+- **Hybrid evidence, honestly scoped.** Fixture runs stay in-process; authorized runs go through enrolled runners to pre-approved targets (HTTP, pytest, Playwright) and return artifacts with provenance. Execution never falls back to a different mode or fixture.
+- **Local-first and inspectable.** The supported setup is a single-user loopback stack with no public signup and no telemetry. Contracts live in `contracts/` and `docs/control.openapi.yaml`, and every milestone is verified with unit, integration, and live browser tests before it merges.
+
+The [architecture review](docs/architecture-review.md) records the G0 decisions and the one deferred item (cross-language fingerprint normalization). See [Workflow Studio](#workflow-studio) below to try it.
 
 ## Try it with Go 1.25+
 
@@ -147,3 +186,11 @@ Run `go test -tags interop ./internal/runtime -run TestLostAcknowledgement -coun
 - The [runtime draft](contracts/platform/runtime/v1/runtime.proto) describes the gateway-to-worker API. `go test ./contracts` compiles it in Go, parses the [example exchange](contracts/testdata) against the RPC descriptors and checks matching identities and JSON syntax. No system `protoc` required.
 
 See the [architecture review](docs/architecture-review.md) and [original decisions](agentic-qa-architecture/README.md).
+
+## Project information
+
+- [Contributing](CONTRIBUTING.md) — milestone workflow, local setup, and checks.
+- [Code of Conduct](CODE_OF_CONDUCT.md) — community standards and enforcement.
+- [Security policy](SECURITY.md) — supported versions and how to report a vulnerability.
+- [Accessibility](ACCESSIBILITY.md) — WCAG 2.2 AA commitment, supported environments, known limitations, and how to report barriers.
+- [License](LICENSE) — MIT.

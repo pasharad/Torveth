@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest an improvement to Torveth
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: What are you trying to do today that Torveth makes hard or impossible?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you would like, from the user's perspective where possible.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use today, related commands or UI flows, and anything you ruled out.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and fit
+      description: >-
+        Which part of Torveth would this touch (compiler, control plane/API,
+        Temporal runtime, runner/gateway, Studio, SDK)? Does it affect the
+        OpenAPI contract, plan hashes, or replay compatibility?
