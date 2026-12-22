@@ -30,7 +30,7 @@ func (s *Store) Enroll(ctx context.Context, workspace, name, target, mode, endpo
 	if err != nil || !ip.Is4() || !(ip.IsLoopback() || ip.IsPrivate()) || (u.Scheme != "https" && !(ip.IsLoopback() && u.Scheme == "http")) {
 		return nil, errors.New("expected a private IPv4 HTTPS origin or HTTP loopback")
 	}
-	adapters := []string{"http", "pytest"}
+	adapters := []string{"http", "pytest", "playwright"}
 	key := make([]byte, 32)
 	rand.Read(key)
 	token := base64.RawURLEncoding.EncodeToString(key)

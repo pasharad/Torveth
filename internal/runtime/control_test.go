@@ -5,6 +5,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -291,7 +292,11 @@ func TestControlPlane(t *testing.T) {
 			require.NoError(t, client.Poll(ctx))
 			check(viewer, "POST", ws+"/environments", `{"name":"Health","target":"health"}`, "", 403)
 			environment := post(ws+"/environments", `{"name":"Health","target":"health"}`)
-			for index, adapter := range []string{"http", "pytest"} {
+			adapters := []string{"http", "pytest"}
+			if os.Getenv("TORVETH_TEST_BROWSER") == "1" {
+				adapters = append(adapters, "playwright")
+			}
+			for index, adapter := range adapters {
 				payload := fmt.Sprintf(`{"version":%q,"environment":%q,"adapter":%q}`, version, environment, adapter)
 				jobRun := check(owner, "POST", runs, payload, adapter, 200)["id"].(string)
 				wait(jobRun, "WAITING_APPROVAL")
@@ -311,6 +316,27 @@ func TestControlPlane(t *testing.T) {
 				wait(jobRun, "COMPLETED")
 				require.EqualValues(t, index+1, hits.Load())
 				require.Equal(t, 1, check(owner, "GET", url+"/jobs", "", "", 200)["count"])
+				code, data := call(viewer, "GET", url+"/artifacts", "", "")
+				require.Equal(t, 200, code)
+				var artifacts []struct{ ID, Kind, Digest string }
+				require.NoError(t, json.Unmarshal(data, &artifacts))
+				count := 2
+				if adapter == "playwright" {
+					count++
+				}
+				require.Len(t, artifacts, count)
+				for _, file := range artifacts {
+					path := url + "/artifacts/" + file.ID
+					code, data = call(viewer, "GET", path, "", "")
+					require.Equal(t, 200, code)
+					require.Equal(t, file.Digest, fmt.Sprintf("sha256:%x", sha256.Sum256(data)))
+					if file.Kind == "screenshot" {
+						require.True(t, bytes.HasPrefix(data, []byte("\x89PNG")))
+					} else {
+						require.NotContains(t, string(data), "Unavailable")
+					}
+					check(owner, "GET", run+"/artifacts/"+file.ID, "", "", 404)
+				}
 				require.Contains(t, fmt.Sprint(check(owner, "GET", url, "", "", 200)["report"]), "received 503")
 			}
 			check(owner, "PUT", ws+"/runners/"+credentials["id"].(string), `{"enabled":false}`, "", 200)

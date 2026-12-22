@@ -1,9 +1,11 @@
 package control
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"net/http"
 
 	"torveth/internal/fixture"
@@ -27,6 +29,20 @@ func recordEvidence(q *request, in receipt, state string, result *fixture.Eviden
 	err := q.tx.QueryRow(q, `SELECT j.adapter,t.mode,e.target,j.node,j.run::text FROM jobs j JOIN environments e ON e.workspace=j.workspace AND e.id=j.environment JOIN qa_targets t ON t.workspace=e.workspace AND t.target=e.target WHERE j.id=$1`, in.ID).Scan(&adapter, &mode, &target, &node, &run)
 	if err != nil {
 		return err
+	}
+	if adapter == "playwright" && result != nil {
+		cfg, err := png.DecodeConfig(bytes.NewReader(in.Screenshot))
+		if err != nil || cfg.Width != 960 || cfg.Height != 540 {
+			return invalid
+		}
+		if _, err = png.Decode(bytes.NewReader(in.Screenshot)); err != nil {
+			return invalid
+		}
+		if err = saveArtifact(q, in.ID, "screenshot", "image/png", in.Screenshot); err != nil {
+			return err
+		}
+	} else if len(in.Screenshot) != 0 {
+		return invalid
 	}
 	report := object{"job": in.ID, "runner": q.actor, "run": run, "node": node, "adapter": adapter, "mode": mode, "target": target, "state": state, "expected": 200}
 	log := fmt.Sprintf("%s %s GET %s: %s", mode, adapter, target, state)
