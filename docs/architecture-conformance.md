@@ -199,7 +199,8 @@ Worth promoting back into the ADR package as amendments:
    Suspended, Completed, Failed, Cancelled) in the proto.
 5. **Before any hosted deployment:** secret store for credentials,
    OpenTelemetry traces/metrics, object storage for artifacts, container
-   packaging of the services.
+   packaging of the services. Monetization sequencing for these items is
+   decided in [monetization](monetization.md).
 6. **G5:** hand the stack to a second QA engineer and record where they
    stall.
 
