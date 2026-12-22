@@ -300,7 +300,12 @@ test('jobs retry reads without resubmitting and distinguish unknown outcomes fro
 test('fixture mode preserves the original body and skips environment and job requests', async ({ page }) => {
   const unexpected: string[] = []
   await setup(page, 'editor', runs, async (route, path) => {
-    if (path.endsWith('/jobs') || path.endsWith('/environments') || path.endsWith('/runners'))
+    if (
+      path.endsWith('/jobs') ||
+      path.endsWith('/environments') ||
+      path.endsWith('/runners') ||
+      path.includes('/artifacts')
+    )
       unexpected.push(path)
     if (path === runs && route.request().method() === 'POST') {
       expect(route.request().postDataJSON()).toEqual({ version: 'v', scenario: 'healthy' })
@@ -325,5 +330,6 @@ test('fixture mode preserves the original body and skips environment and job req
   await page.getByRole('button', { name: 'Start run', exact: true }).click()
   await expect(page.getByText('Fixture target', { exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Execution jobs' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Artifacts', exact: true })).toHaveCount(0)
   expect(unexpected).toEqual([])
 })
