@@ -9,6 +9,7 @@ import (
 )
 
 type plan struct {
+	Config                                     map[string]any `json:",omitempty"`
 	Workspace, Project                         string
 	Interpreter, Version, GraphDigest          string
 	Graph                                      graph.Workflow
@@ -26,7 +27,7 @@ func (p plan) input(id string) fixture.DAGInput {
 
 func (q *request) snapshot(version, scenario string) (plan, error) {
 	p := plan{Workspace: q.workspace, Project: q.project, Interpreter: "RunDAGV3", Version: version, Scenario: scenario, Target: "fixture/v1/" + scenario, Policy: "demo-policy/rev1"}
-	err := q.tx.QueryRow(q, `SELECT graph,digest,component::text FROM versions WHERE workspace=$1 AND project=$2 AND id=$3`, q.workspace, q.project, version).Scan(&p.Graph, &p.GraphDigest, &p.Component)
+	err := q.tx.QueryRow(q, `SELECT graph,digest,component::text,config FROM versions WHERE workspace=$1 AND project=$2 AND id=$3`, q.workspace, q.project, version).Scan(&p.Graph, &p.GraphDigest, &p.Component, &p.Config)
 	if err != nil {
 		return p, err
 	}

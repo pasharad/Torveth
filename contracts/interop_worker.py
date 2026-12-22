@@ -16,9 +16,8 @@ from google.protobuf import text_format
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parent / "gen/python"))
+sys.path.insert(0, str(ROOT.parent / ("torveth_wire" if __package__ else "gen/python")))
 sys.path.insert(0, str(ROOT))
-import langgraph_triage
 import runtime_pb2 as pb
 import runtime_pb2_grpc as rpc
 
@@ -45,6 +44,8 @@ class Segment:
         self.events = []
         self.saved = 0
         self.done = asyncio.Event()
+        self.changed = asyncio.Event()
+        self.task = None
         self.emit("STARTED")
 
     def emit(self, kind):
@@ -58,6 +59,7 @@ class Segment:
         )
         event.occurred_at.seconds = START + sequence
         self.events.append(pb.StreamItem(event=event))
+        self.changed.set()
         self.result.last_sequence = sequence
 
     def finish(self, state, kind):
@@ -148,7 +150,10 @@ class Journal:
                 or segment.result.last_sequence != segment.saved
             ):
                 raise ValueError("invalid execution history")
-            if segment.result.state != pb.STATE_RUNNING:
+            if segment.result.state not in (
+                pb.STATE_RUNNING,
+                pb.STATE_CANCEL_REQUESTED,
+            ):
                 segment.done.set()
             elif not held:
                 # There is no evidence that an interrupted effect is safe to repeat.
@@ -159,6 +164,9 @@ class Journal:
 
 
 class Triage(rpc.RuntimeWorkerServicer):
+    plugin = None
+    features = FEATURES
+
     def __init__(self, example, journal, crash_at):
         self.example = example
         descriptor = (ROOT / "manifests/langgraph.json").read_bytes()
@@ -209,7 +217,7 @@ class Triage(rpc.RuntimeWorkerServicer):
     async def ValidateConfig(self, request, context):
         await self.GetManifest(request.component, context)
         try:
-            if self.schemas["config"].is_valid(parse(request.config.json)):
+            if self.valid_config(parse(request.config.json)):
                 return pb.ConfigValidation()
         except (ValueError, RecursionError):
             pass
@@ -226,8 +234,11 @@ class Triage(rpc.RuntimeWorkerServicer):
         return pb.CapabilitiesResponse(
             versions=[self.example.protocol_version],
             languages=["python"],
-            features=FEATURES,
+            features=self.features,
         )
+
+    def valid_config(self, config):
+        return self.schemas["config"].is_valid(config)
 
     def validate(self, request):
         # All authority, component and budget fields stay pinned to the demo.
@@ -263,12 +274,18 @@ class Triage(rpc.RuntimeWorkerServicer):
         config = parse(request.config.json)
         if (
             not self.schemas["input"].is_valid(data)
-            or not self.schemas["config"].is_valid(config)
+            or not self.valid_config(config)
             or request.limits.deadline.ToNanoseconds() <= time.time_ns()
         ):
             raise ValueError
-        if config != {} and not (
-            isinstance(config, dict) and len(config) == 1 and config.get("hold") is True
+        if (
+            self.plugin is None
+            and config != {}
+            and not (
+                isinstance(config, dict)
+                and len(config) == 1
+                and config.get("hold") is True
+            )
         ):
             raise ValueError
         if not isinstance(data, dict) or set(data) != {"expected", "actual", "verdict"}:
@@ -286,7 +303,7 @@ class Triage(rpc.RuntimeWorkerServicer):
     async def Execute(self, request, context):
         if request.protocol_version != self.example.protocol_version or not set(
             request.required_features
-        ).issubset(FEATURES):
+        ).issubset(self.features):
             await context.abort(
                 grpc.StatusCode.FAILED_PRECONDITION, "unsupported protocol or feature"
             )
@@ -320,8 +337,24 @@ class Triage(rpc.RuntimeWorkerServicer):
         segment = Segment(ref, fingerprint)
         self.commit(segment, "admission", (request.idempotency_key, held))
         self.by_key[key] = self.by_id[identity] = segment
+        if self.plugin is not None:
+            segment.task = asyncio.create_task(
+                self.execute_plugin(segment, request, config, data)
+            )
+
+            # Cancellation may arrive before the first coroutine instruction.
+            def settled(task):
+                if task.cancelled() and not segment.done.is_set():
+                    segment.finish(pb.STATE_CANCELLED, "CANCELLED")
+                    self.commit(segment, "cancellation")
+
+            segment.task.add_done_callback(settled)
+            await asyncio.shield(segment.task)
+            return segment.result
         if not held:
             try:
+                import langgraph_triage
+
                 output = langgraph_triage.invoke(data)
                 encoded = json.dumps(output, separators=(",", ":")).encode()
                 if (
@@ -352,7 +385,14 @@ class Triage(rpc.RuntimeWorkerServicer):
     async def Cancel(self, request, context):
         segment = await self.lookup(request, context)
         if not segment.done.is_set():
+            if segment.result.state == pb.STATE_CANCEL_REQUESTED:
+                return segment.result
             segment.emit("CANCEL_REQUESTED")
+            if segment.task is not None:
+                segment.result.state = pb.STATE_CANCEL_REQUESTED
+                self.commit(segment, "cancellation")
+                segment.task.cancel()
+                return segment.result
             segment.finish(pb.STATE_CANCELLED, "CANCELLED")
             self.commit(segment, "cancellation")
         return segment.result
@@ -366,7 +406,96 @@ class Triage(rpc.RuntimeWorkerServicer):
                 cursor += 1
             if segment.done.is_set():
                 return
-            await segment.done.wait()
+            segment.changed.clear()
+            await segment.changed.wait()
+
+
+class PluginWorker(Triage):
+    features = ("structured-output", "cancellation", "event-replay", "sdk-python")
+
+    def __init__(self, example, journal, manifest, component):
+        import torveth_sdk as sdk
+
+        super().__init__(example, journal, None)
+        raw = sdk.descriptor(manifest)
+        self.plugin = manifest
+        self.component = component
+        ref = pb.ComponentRef(
+            id=manifest["id"],
+            version=manifest["version"],
+            digest="sha256:" + hashlib.sha256(raw).hexdigest(),
+        )
+        self.manifest = pb.Manifest(component=ref, descriptor_json=raw)
+        self.example.component_ref.CopyFrom(ref)
+
+    def valid_config(self, config):
+        import torveth_sdk as sdk
+
+        sdk.validate_config(self.plugin, config)
+        return True
+
+    async def execute_plugin(self, segment, request, config, data):
+        import torveth_sdk as sdk
+
+        def progress(percent):
+            if (
+                type(percent) is not int
+                or not 0 <= percent <= 100
+                or len(segment.events) >= 101
+                or segment.result.state != pb.STATE_RUNNING
+            ):
+                raise ValueError("invalid progress")
+            segment.emit("PROGRESS")
+            segment.events[-1].event.payload.json = json.dumps(
+                {"percent": percent}
+            ).encode()
+            self.commit(segment, "progress")
+
+        invocation = sdk.Invocation(
+            config,
+            progress,
+            request.execution.workspace_id,
+            request.project_id,
+            request.run_id,
+            request.node_run_id,
+            request.execution.execution_id,
+            request.attempt_id,
+            request.model_profile_ref,
+        )
+        try:
+            async with asyncio.timeout(
+                min(30, request.limits.deadline.seconds - time.time())
+            ):
+                output = await sdk.invoke(self.plugin, self.component, invocation, data)
+            encoded = json.dumps(
+                output, ensure_ascii=False, separators=(",", ":")
+            ).encode()
+            if len(encoded) > request.limits.max_output_bytes:
+                raise ValueError("output exceeds budget")
+        except asyncio.CancelledError:
+            segment.finish(pb.STATE_CANCELLED, "CANCELLED")
+        except Exception:  # noqa: BLE001 - redact third-party errors at the boundary
+            segment.result.error.code = "INTERNAL"
+            segment.finish(pb.STATE_FAILED, "FAILED")
+        else:
+            segment.result.output.json = encoded
+            segment.finish(pb.STATE_SUCCEEDED, "COMPLETED")
+        self.commit(segment, "completion")
+
+
+async def serve_plugin(manifest, component, journal, port):
+    example = text_format.Parse(
+        (ROOT / "testdata/execute.textproto").read_text(), pb.ExecuteRequest()
+    )
+    server = grpc.aio.server(
+        options=[("grpc.so_reuseport", 0), ("grpc.max_receive_message_length", 8192)]
+    )
+    worker = PluginWorker(example, Journal(journal), manifest, component)
+    rpc.add_RuntimeWorkerServicer_to_server(worker, server)
+    bound = server.add_insecure_port(f"127.0.0.1:{port}")
+    await server.start()
+    print(bound, flush=True)
+    await server.wait_for_termination()
 
 
 async def main():

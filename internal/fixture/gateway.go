@@ -65,8 +65,10 @@ func (r *Route) Queue() string {
 }
 
 type Gateway struct {
-	Client pb.RuntimeWorkerClient
-	Route  *Route
+	Descriptor []byte
+	Config     map[string]any
+	Client     pb.RuntimeWorkerClient
+	Route      *Route
 }
 
 // RegisterRuntime pins the destination to loopback outside the graph.
@@ -125,6 +127,13 @@ func (g Gateway) Triage(ctx context.Context, in TriageInput) (string, error) {
 		return "", err
 	}
 	req.Input.Content = &pb.Value_Json{Json: data}
+	if len(g.Config) > 0 {
+		cfg, err := json.Marshal(g.Config)
+		if err != nil {
+			return "", temporal.NewNonRetryableApplicationError("invalid config", "InvalidConfig", nil)
+		}
+		req.Config.Content = &pb.Value_Json{Json: cfg}
+	}
 	if err := g.negotiate(ctx, in.Route, req); err != nil {
 		return "", err
 	}
@@ -155,10 +164,17 @@ func (g Gateway) Triage(ctx context.Context, in TriageInput) (string, error) {
 		Summary string `json:"summary"`
 	}
 	raw := result.GetOutput().GetJson()
-	if result.LastSequence < 2 || result.StartedAt.CheckValid() != nil || result.EndedAt.CheckValid() != nil || result.EndedAt.AsTime().Before(result.StartedAt.AsTime()) || result.Usage["model_calls"] > uint64(req.Limits.MaxCalls) || !contracts.Valid("output", raw) || uint64(len(raw)) > req.Limits.MaxOutputBytes || json.Unmarshal(raw, &output) != nil || output.Summary != fmt.Sprintf("Expected HTTP %d, received %d.", in.Check.Expected, in.Check.Actual) {
+	if result.LastSequence < 2 || result.StartedAt.CheckValid() != nil || result.EndedAt.CheckValid() != nil || result.EndedAt.AsTime().Before(result.StartedAt.AsTime()) || result.Usage["model_calls"] > uint64(req.Limits.MaxCalls) || !contracts.Valid("output", raw) || uint64(len(raw)) > req.Limits.MaxOutputBytes || json.Unmarshal(raw, &output) != nil {
+		return "", temporal.NewNonRetryableApplicationError("invalid runtime output", "InvalidOutput", nil)
+	}
+	if !g.plugin() && output.Summary != fmt.Sprintf("Expected HTTP %d, received %d.", in.Check.Expected, in.Check.Actual) {
 		return "", temporal.NewNonRetryableApplicationError("invalid fixture summary", "InvalidOutput", nil)
 	}
 	return output.Summary, nil
+}
+
+func (g Gateway) plugin() bool {
+	return g.Route != nil && (g.Route.Framework == "sdk-go" || g.Route.Framework == "sdk-python")
 }
 
 func (g Gateway) negotiate(ctx context.Context, route *Route, req *pb.ExecuteRequest) error {
@@ -171,7 +187,7 @@ func (g Gateway) negotiate(ctx context.Context, route *Route, req *pb.ExecuteReq
 	language := "python" // Preserve the original v2 queue and component reference.
 	var expected *pb.Manifest
 	if route != nil {
-		agent, err := contracts.Resolve(route.Framework)
+		agent, err := contracts.Installed(route.Framework, g.Descriptor)
 		if err != nil || agent.Manifest.Component.Digest != route.Digest {
 			return invalid()
 		}
@@ -199,6 +215,15 @@ func (g Gateway) negotiate(ctx context.Context, route *Route, req *pb.ExecuteReq
 		}
 		if !proto.Equal(remote, expected) {
 			return invalid()
+		}
+		if g.plugin() {
+			validation, err := g.Client.ValidateConfig(ctx, &pb.ConfigRequest{Component: req.ComponentRef, Config: req.Config})
+			if err != nil {
+				return dispatchError(err)
+			}
+			if len(validation.Errors) > 0 {
+				return temporal.NewNonRetryableApplicationError("plugin rejected config", "InvalidConfig", nil)
+			}
 		}
 	}
 	return nil

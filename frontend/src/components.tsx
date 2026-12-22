@@ -1,11 +1,15 @@
 import { useState } from 'react'
 import { type Component, type Identified, type Workspace, useRead, useWrite } from './control'
 import { Dialog, ErrorNotice, Header, Resource } from './ui'
+import { isSdk, readManifest } from './plugin'
+import { ExportPlugin, ImportPlugin, PluginMetadata } from './plugin-package'
+import './plugins.css'
 
 export function Components({ workspace, base }: { workspace: Workspace; base: string }) {
   const path = `${base}/components`
   const components = useRead<Component[]>(path)
   const [registering, setRegistering] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [selected, setSelected] = useState<Component>()
   const [notice, setNotice] = useState('')
   const refresh = (message: string) => {
@@ -15,12 +19,15 @@ export function Components({ workspace, base }: { workspace: Workspace; base: st
   return (
     <>
       <Header path={workspace.name} title="Components">
-        <p>Register an installed triage build and review which components are approved for publication.</p>
+        <p>Register a bundled triage build, import SDK package metadata, or review component trust.</p>
         <div className="actions">
           {workspace.role !== 'viewer' && (
             <button className="primary" onClick={() => setRegistering(true)}>
               Register component
             </button>
+          )}
+          {workspace.role !== 'viewer' && (
+            <button onClick={() => setImporting(true)}>Import plugin manifest</button>
           )}
           <button onClick={() => components.refetch()} disabled={components.isFetching}>
             Refresh
@@ -32,40 +39,61 @@ export function Components({ workspace, base }: { workspace: Workspace; base: st
         {(items) =>
           items.length ? (
             <div className="stack">
-              {items.map((c) => (
-                <section key={c.id} className="panel stack">
-                  <div className="actions between">
-                    <h3>
-                      {c.component} / {c.framework}
-                    </h3>
-                    <span className={`pill ${c.approved ? 'success' : 'warning'}`}>
-                      {c.approved ? 'Approved' : 'Not approved'}
-                    </span>
-                  </div>
-                  <dl>
-                    <dt>Version</dt>
-                    <dd>{c.version}</dd>
-                    <dt>Component ID</dt>
-                    <dd>{c.id}</dd>
-                    <dt>Descriptor digest</dt>
-                    <dd>{c.digest}</dd>
-                  </dl>
-                  {workspace.role === 'owner' && (
-                    <div>
-                      <button onClick={() => setSelected(c)}>
-                        {c.approved ? 'Revoke trust' : 'Approve component'}
-                      </button>
+              {items.map((c) => {
+                const sdk = isSdk(c)
+                const manifest = sdk ? readManifest(c.manifest) : undefined
+                return (
+                  <section key={c.id} className="panel stack">
+                    <div className="actions between">
+                      <h3>{manifest?.name ?? `${c.component} / ${c.framework}`}</h3>
+                      <span className={`pill ${c.approved ? 'success' : 'warning'}`}>
+                        {c.approved ? 'Approved' : 'Not approved'}
+                      </span>
                     </div>
-                  )}
-                </section>
-              ))}
+                    {manifest && (
+                      <>
+                        <p>
+                          {manifest.kind === 'agent' ? 'SDK agent' : 'SDK tool'} / {c.framework}
+                        </p>
+                        {manifest.kind === 'tool' && (
+                          <p>
+                            Available through the SDK and local tools. Workflow publication requires an agent.
+                          </p>
+                        )}
+                        <PluginMetadata manifest={manifest} />
+                      </>
+                    )}
+                    {sdk && !manifest && (
+                      <p className="notice warning">
+                        Package metadata is unavailable for this SDK component.
+                      </p>
+                    )}
+                    <dl>
+                      <dt>Version</dt>
+                      <dd>{c.version}</dd>
+                      <dt>Component ID</dt>
+                      <dd>{c.id}</dd>
+                      <dt>Descriptor digest</dt>
+                      <dd>{c.digest}</dd>
+                    </dl>
+                    <div className="actions">
+                      {workspace.role === 'owner' && (
+                        <button onClick={() => setSelected(c)}>
+                          {c.approved ? 'Revoke trust' : 'Approve component'}
+                        </button>
+                      )}
+                      {sdk && <ExportPlugin path={path} component={c} />}
+                    </div>
+                  </section>
+                )
+              })}
             </div>
           ) : (
             <p>
               No components registered.{' '}
               {workspace.role !== 'viewer'
-                ? 'Register a bundled triage build to get started.'
-                : 'An editor can register a triage build.'}
+                ? 'Register a bundled triage build or import a plugin manifest to get started.'
+                : 'An editor can register or import a component.'}
             </p>
           )
         }
@@ -77,6 +105,16 @@ export function Components({ workspace, base }: { workspace: Workspace; base: st
           done={() => {
             setRegistering(false)
             refresh('Component registered. A workspace owner can approve it.')
+          }}
+        />
+      )}
+      {importing && (
+        <ImportPlugin
+          path={path}
+          close={() => setImporting(false)}
+          done={() => {
+            setImporting(false)
+            refresh('Plugin manifest imported. Review its trust status in the registry.')
           }}
         />
       )}
@@ -154,9 +192,13 @@ function Trust({
   return (
     <Dialog title={action} close={close} busy={trust.isPending}>
       <p>
-        {component.approved
-          ? 'Revocation blocks new runs, approvals and future triage calls. Calls already admitted may finish.'
-          : 'Approval allows this build to be used when publishing and running workflows.'}
+        {readManifest(component.manifest)?.kind === 'tool'
+          ? 'This changes the workspace trust record. SDK tools remain available only through the SDK or local tools.'
+          : component.approved
+            ? 'Revocation blocks new runs, approvals and future triage calls. Calls already admitted may finish.'
+            : isSdk(component)
+              ? 'Approval makes this agent eligible for publication. Execution requires its operator-installed worker.'
+              : 'Approval allows this build to be used when publishing and running workflows.'}
       </p>
       <p>
         <strong>

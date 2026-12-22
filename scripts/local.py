@@ -1,5 +1,6 @@
 """Operate Torveth's single-user loopback development stack."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -24,6 +25,14 @@ ENV = dict(
     TORVETH_EINO_PORT="50052",
     TORVETH_LANGGRAPH_PORT="50051",
 )
+EXAMPLES = {
+    "go-summary": [str(BIN / "go-summary")],
+    "python-summary": [
+        str(BIN / "interop/bin/python"),
+        "-IB",
+        "examples/plugins/python/summary.py",
+    ],
+}
 SERVICES = {
     "temporal": [
         TEMPORAL,
@@ -51,6 +60,7 @@ SERVICES = {
         "--database",
         str(DATA / "langgraph.sqlite"),
     ],
+    **EXAMPLES,
     "worker": [str(BIN / "control"), "worker"],
     "api": [str(BIN / "control"), "serve"],
     "studio": [
@@ -144,7 +154,35 @@ def ready(url):
         return response.status == 200
 
 
-def up():
+def install_examples():
+    run(
+        "uv", "pip", "install", "--python", BIN / "interop/bin/python", "--no-deps", "."
+    )
+    run("go", "build", "-o", BIN / "go-summary", "./examples/plugins/go")
+    ports = json.loads(ENV.get("TORVETH_PLUGIN_PORTS") or "{}")
+    for port, (name, cmd) in enumerate(EXAMPLES.items(), 50153):
+        raw = run(*cmd, capture_output=True).stdout
+        descriptor = json.dumps(
+            json.loads(raw)["manifest"],
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode()
+        ports["sha256:" + hashlib.sha256(descriptor).hexdigest()] = str(port)
+        package = DATA / (name + ".json")
+        package.write_bytes(raw)
+        print(f"Import in Studio: {package}")
+        SERVICES[name] = [
+            *cmd,
+            "--port",
+            str(port),
+            "--database",
+            str(DATA / (name + ".db")),
+        ]
+    ENV["TORVETH_PLUGIN_PORTS"] = json.dumps(ports)
+
+
+def up(examples=False):
     if any(active(name) for name in SERVICES):
         raise RuntimeError("Stack already started; use make status or make down first")
     for binary in [
@@ -173,6 +211,8 @@ def up():
     )
     for target in ["control", "eino-fixture"]:
         run("go", "build", "-o", BIN / target, "./cmd/" + target)
+    if examples:
+        install_examples()
     run("npm", "ci", "--no-audit", "--no-fund", cwd=ROOT / "frontend")
     run("npm", "run", "build", cwd=ROOT / "frontend")
     if not DB.exists():
@@ -221,6 +261,8 @@ def up():
             (DATA / "owner.json").write_bytes(owner.stdout)
         children = []
         for name in SERVICES:
+            if name in EXAMPLES and not examples:
+                continue
             child = launch(name)
             started.append(name)
             children.append(child)
@@ -259,8 +301,8 @@ if __name__ == "__main__":
             "The local data directory must be private and owned by the current user"
         )
     names = ["postgres", *SERVICES]
-    if sys.argv[1] == "up":
-        up()
+    if sys.argv[1] in ("up", "sdk-up"):
+        up(sys.argv[1] == "sdk-up")
     elif sys.argv[1] == "down":
         for name in reversed(names):
             stop(name)

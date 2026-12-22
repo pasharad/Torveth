@@ -11,6 +11,7 @@ export type Component = Identified & {
   approved: boolean
   digest: string
   manifest: unknown
+  sdk?: boolean
 }
 export type Scope = { workspace: Workspace; project: Project; base: string; editable: boolean }
 

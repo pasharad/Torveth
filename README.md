@@ -25,6 +25,10 @@ make down
 
 `make up` builds both services, migrates a private socket-only PostgreSQL cluster, starts the development services and serves the built Studio at `http://127.0.0.1:5173`. Use the token in `bin/manual/owner.json` (on macOS, `jq -j .token bin/manual/owner.json | pbcopy`). `make down` preserves that account and local state. For a separate instance set `TORVETH_LOCAL_DIR` to a short private directory for all four commands. Ports are shared; run one stack at a time. This is a trusted local development environment with unauthenticated loopback runtimes.
 
+### Develop and run custom agents
+
+Use `make sdk-up` instead of `make up` to start the same stack plus two separately hosted [SDK examples](docs/sdk.md). In **Components**, import `bin/manual/go-summary.json` or `bin/manual/python-summary.json`, review the build and approve it. Publish the pass/fail starter with the imported agent, set `prefix` and run either scenario. `make down` also stops the example workers. Only use reviewed local code.
+
 ### Conditional graphs
 
 See [conditional.json](examples/conditional.json). `condition@1.0.0` forwards the HTTP result to either `pass` or `fail`. An inactive required edge skips its dependent. `merge@1.0.0` waits for both analysis inputs, joins active summaries in left/right order (8192 bytes maximum) and skips when neither input is active. Execution errors still fail the workflow. Node positions and [versioned settings](contracts/node-config-v1.json) are preserved in published graphs. HTTP and triage timeouts apply per activity attempt within the existing 30-second overall activity budget.

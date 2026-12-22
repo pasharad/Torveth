@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
 	"syscall"
 	"time"
 	pb "torveth/gen/platform/runtime/v1"
@@ -71,6 +72,25 @@ func run(ctx context.Context, args []string) error {
 			}
 			defer conn.Close()
 			d.Clients[name] = pb.NewRuntimeWorkerClient(conn)
+		}
+		// Only operators select worker destinations. Imports cannot supply ports.
+		if routes := os.Getenv("TORVETH_PLUGIN_PORTS"); routes != "" {
+			var ports map[string]string
+			if json.Unmarshal([]byte(routes), &ports) != nil {
+				return errors.New("expected TORVETH_PLUGIN_PORTS JSON digest-to-port string map")
+			}
+			pattern := regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+			for digest, port := range ports {
+				if !pattern.MatchString(digest) {
+					return errors.New("invalid plugin digest")
+				}
+				conn, err := fixture.DialRuntime(port)
+				if err != nil {
+					return err
+				}
+				defer conn.Close()
+				d.Clients[digest] = pb.NewRuntimeWorkerClient(conn)
+			}
 		}
 		if len(d.Clients) == 0 {
 			return errors.New("configure at least one runtime port")

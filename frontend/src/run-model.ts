@@ -30,6 +30,7 @@ export type Run = RunListEntry & {
     Scenario: Scenario
     Target: string
     Policy: string
+    Config?: unknown
   }
   digest: string
   temporal_run: string | null

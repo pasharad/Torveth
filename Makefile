@@ -1,3 +1,3 @@
-.PHONY: up down status logs
-up down status logs:
+.PHONY: up sdk-up down status logs
+up sdk-up down status logs:
 	@python3 scripts/local.py $@

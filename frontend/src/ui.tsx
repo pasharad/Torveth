@@ -30,7 +30,7 @@ export function Resource<T>({
     return (
       <div className="stack">
         <ErrorNotice error={query.error}>Could not load {name}.</ErrorNotice>
-        <button onClick={() => query.refetch()} disabled={query.isFetching}>
+        <button type="button" onClick={() => query.refetch()} disabled={query.isFetching}>
           Retry
         </button>
       </div>

@@ -14,6 +14,7 @@ import {
 } from './run-model'
 import { Badge, Dialog, ErrorNotice, Header, Resource } from './ui'
 import { RunReport } from './run-report'
+import { AgentConfigSummary } from './agent-config-summary'
 
 const RunPath = lazy(() => import('./run-path'))
 
@@ -161,6 +162,13 @@ function Overview({
         <div role="status" className="notice">
           {message}
         </div>
+      )}
+      {run.plan.Config != null && (
+        <section className="panel stack" aria-label="Saved agent configuration">
+          <h3>Saved agent configuration</h3>
+          <p>Values pinned to this run’s workflow version.</p>
+          <AgentConfigSummary config={run.plan.Config} />
+        </section>
       )}
       <section className="panel stack" aria-label="Approvals">
         <h3>Approvals</h3>

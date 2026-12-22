@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -61,6 +62,7 @@ var (
 )
 
 type Worker struct {
+	calls      map[string]context.CancelFunc
 	db         *bolt.DB
 	committed  func(string)
 	mu         sync.Mutex
@@ -191,6 +193,11 @@ func (w *Worker) Cancel(workspace, executionID string) (Execution, error) {
 	if exec.State == Running {
 		exec.State = CancelRequested
 		w.appendLocked(executionID, "CANCEL_REQUESTED", nil)
+		if cancel := w.calls[executionID]; cancel != nil {
+			cancel()
+			w.commitLocked("cancellation", executionID)
+			return clone(*exec), nil
+		}
 		exec.State = Cancelled
 		w.appendLocked(executionID, "CANCELLED", nil)
 		w.commitLocked("cancellation", executionID)
