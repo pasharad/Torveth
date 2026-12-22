@@ -21,6 +21,38 @@ export type NodeStatus = {
   ExecutionID?: string
 }
 export type Report = { GraphDigest: string; State: string; Nodes: Record<string, NodeStatus> }
+// Non-secret model profile reference pinned into the plan at run start
+// (Phase 6). Lowercase keys mirror the backend IntelligenceRef JSON tags.
+export type IntelligenceRef = { profile: string; provider: string; model: string }
+export type Citation = {
+  source: string
+  document: string
+  title: string
+  version: string
+  chunk: number
+  digest: string
+  excerpt: string
+}
+export type RunIntelligenceOutput = {
+  summary: string
+  target: string
+  method: string
+  path: string
+  expected: number
+  actual: number
+  verdict: string
+  analysis?: string
+}
+export type RunIntelligence = {
+  node: string
+  agent: string
+  provider: string
+  model: string
+  output: RunIntelligenceOutput
+  citations: Citation[]
+  digest: string
+  created_at: string
+}
 export type RunListEntry = { id: string; version: string; state: string; created_at: string }
 export type Run = RunListEntry & {
   plan: {
@@ -30,6 +62,7 @@ export type Run = RunListEntry & {
     Component: string
     Scenario: Scenario | 'external'
     Execution?: Execution
+    Intelligence?: IntelligenceRef
     Target: string
     Policy: string
     Config?: unknown

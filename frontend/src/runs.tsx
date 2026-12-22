@@ -3,7 +3,14 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ControlError, type Identified, type Scope, useRead, useWrite, validName } from './control'
 import { type Draft, type Version } from './graph'
 import { active, date, runStatus, type RunListEntry } from './run-model'
-import { resolveStart, type Environment, type Execution, type RunSelection, type StartBody } from './gateway'
+import {
+  resolveStart,
+  type Environment,
+  type Execution,
+  type ModelProfile,
+  type RunSelection,
+  type StartBody,
+} from './gateway'
 import { ExecutionDetails, ExecutionSelection } from './execution-selection'
 import { Badge, Dialog, ErrorNotice, Header, Resource } from './ui'
 import { RunMonitor } from './run-monitor'
@@ -91,16 +98,30 @@ function StartRun({
   const [version, setVersion] = useState(preselected ?? '')
   const base = `/workspaces/${scope.workspace.id}`
   const [selection, setSelection] = useState<RunSelection>({ mode: 'fixture', scenario: 'healthy' })
+  const [modelProfile, setModelProfile] = useState('')
   const [idempotency, setIdempotency] = useState(() => crypto.randomUUID() as string)
-  const [attempt, setAttempt] = useState<{ body: StartBody; key: string; execution?: Execution }>()
+  const [attempt, setAttempt] = useState<{
+    body: StartBody
+    key: string
+    execution?: Execution
+    profileLabel?: string
+  }>()
   const frozen = !!attempt
   const environments = useRead<Environment[]>(
     `${base}/environments`,
     () => 10000,
     !frozen && selection.mode === 'environment',
   )
+  const profiles = useRead<ModelProfile[]>(`${base}/model-profiles`, undefined, !frozen)
+  const enabledProfiles = profiles.data?.filter((p) => p.enabled) ?? []
   const body =
-    attempt?.body ?? resolveStart(version, selection, environments.isError ? undefined : environments.data)
+    attempt?.body ??
+    resolveStart(
+      version,
+      selection,
+      environments.isError ? undefined : environments.data,
+      modelProfile || undefined,
+    )
   const key = attempt?.key ?? idempotency.trim()
   const start = useWrite(
     (api) => api<Identified>(`${scope.base}/runs`, body, 'POST', key),
@@ -138,6 +159,9 @@ function StartRun({
             setAttempt({
               body,
               key,
+              profileLabel: body.model_profile
+                ? profiles.data?.find((p) => p.id === body.model_profile)?.name
+                : undefined,
               execution:
                 env && 'environment' in body
                   ? { ...body, name: env.name, mode: env.mode, target: env.target }
@@ -190,6 +214,47 @@ function StartRun({
             <summary>Saved agent configuration</summary>
             <AgentConfigSummary config={matched.config} />
           </details>
+        )}
+        {attempt ? (
+          <p className="notice">
+            {attempt.body.model_profile
+              ? `Model profile pinned: ${attempt.profileLabel ?? 'the selected profile'}`
+              : 'No model profile pinned. This run uses the previous deterministic behaviour.'}
+          </p>
+        ) : (
+          <div className="stack">
+            <label>
+              Model profile (optional)
+              <select
+                value={modelProfile}
+                disabled={profiles.isPending}
+                onChange={(e) => {
+                  setModelProfile(e.target.value)
+                  start.reset()
+                }}
+                aria-describedby="model-profile-help"
+              >
+                <option value="">No model profile</option>
+                {enabledProfiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} / {p.provider} / {p.model}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <small id="model-profile-help">
+              {profiles.isError ? (
+                'Model profiles could not be loaded. Starting without one still works.'
+              ) : enabledProfiles.length ? (
+                'The profile is pinned into the run’s immutable plan. Changing it after a failed start needs a new idempotency key.'
+              ) : (
+                <>
+                  No enabled model profiles. Manage them under{' '}
+                  <Link to={`${base}/intelligence`}>Intelligence</Link>.
+                </>
+              )}
+            </small>
+          </div>
         )}
         {attempt ? (
           attempt.execution ? (

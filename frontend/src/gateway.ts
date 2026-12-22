@@ -30,19 +30,37 @@ export function matchingRunners(runners: Runner[], environment: Environment, ada
 export type RunSelection =
   { mode: 'fixture'; scenario: Scenario } | { mode: 'environment'; environment: string; adapter: string }
 export type StartBody =
-  { version: string; scenario: Scenario } | { version: string; environment: string; adapter: Adapter }
+  | { version: string; scenario: Scenario; model_profile?: string }
+  | { version: string; environment: string; adapter: Adapter; model_profile?: string }
+
+// A model profile pins provider + model + optional credential + token budget
+// (Phase 6). Only the profile id crosses to run start; the server resolves
+// and pins the non-secret reference into the immutable plan.
+export type ModelProfile = {
+  id: string
+  name: string
+  model: string
+  token_budget: number
+  enabled: boolean
+  created_at: string
+  provider: string
+  credential: string | null
+  used_tokens: number
+}
 
 export function resolveStart(
   version: string,
   selection: RunSelection,
   environments: Environment[] | undefined,
+  modelProfile?: string,
 ): StartBody | undefined {
   if (!version) return
-  if (selection.mode === 'fixture') return { version, scenario: selection.scenario }
+  const pinned = modelProfile ? { model_profile: modelProfile } : {}
+  if (selection.mode === 'fixture') return { version, scenario: selection.scenario, ...pinned }
   const environment = environments?.find((e) => e.enabled && e.id === selection.environment)
   const adapter = environment && allowedAdapters(environment).find((a) => a === selection.adapter)
   if (!environment || !adapter) return
-  return { version, environment: environment.id, adapter }
+  return { version, environment: environment.id, adapter, ...pinned }
 }
 export type JobState = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'OUTCOME_UNKNOWN'
 export type Job = {
