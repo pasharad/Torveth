@@ -287,12 +287,37 @@ components:
       properties:
         node: {type: string}
         agent: {type: string}
+        agent_version: {type: string, description: Pinned agent version UUID when one was used; empty for legacy runs}
+        step_type: {type: string}
         provider: {type: string}
         model: {type: string}
         output: {type: object}
         citations: {type: array, items: {$ref: '#/components/schemas/Citation'}}
         digest: {type: string}
         created_at: *timestamp
+    AgentVersion:
+      type: object
+      required: [id, version, instructions, tools, output_schema, digest, created_at]
+      properties:
+        id: *uuid
+        version: {type: integer, minimum: 1}
+        instructions: {type: string, maxLength: 4000}
+        model_profile: {type: string, description: Default model profile UUID; empty for none}
+        model_profile_name: {type: string}
+        provider_name: {type: string}
+        tools: {type: array, items: {type: string, enum: [knowledge.query, model.complete, evidence.read]}}
+        output_schema: {type: object}
+        digest: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+        created_at: *timestamp
+    Agent:
+      type: object
+      required: [id, name, step_type, builtin, versions]
+      properties:
+        id: *uuid
+        name: *name
+        step_type: {type: string, enum: [knowledge-retrieval, test-plan-creator, test-case-creator, test-executor, failure-analyzer, report-writer]}
+        builtin: {type: boolean}
+        versions: {type: array, items: {$ref: '#/components/schemas/AgentVersion'}}
   responses:
     Object: &object
       description: JSON result
@@ -705,4 +730,33 @@ paths:
     put:
       summary: Enable or disable a grant (owner only)
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}}
+      responses: *one
+  /v1/workspaces/{workspace}/agents:
+    parameters: [*ws]
+    get:
+      summary: List workspace agents with their immutable versions; built-ins are seeded on first read
+      responses:
+        '200':
+          description: Agents
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Agent'}
+        default: *error
+    post:
+      summary: Create an agent at version 1 (editor or owner)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, step_type, instructions], properties: {name: *name, step_type: {type: string, enum: [knowledge-retrieval, test-plan-creator, test-case-creator, test-executor, failure-analyzer, report-writer]}, instructions: {type: string, minLength: 1, maxLength: 4000}, model_profile: {type: string}, tools: {type: array, items: {type: string, enum: [knowledge.query, model.complete, evidence.read]}}, output_schema: {type: object}}}}}}
+      responses: *one
+  /v1/workspaces/{workspace}/agents/{id}/versions:
+    parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    post:
+      summary: Append an immutable agent version (editor or owner); published workflows keep their pinned version
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [instructions], properties: {instructions: {type: string, minLength: 1, maxLength: 4000}, model_profile: {type: string}, tools: {type: array, items: {type: string, enum: [knowledge.query, model.complete, evidence.read]}}, output_schema: {type: object}}}}}}
+      responses: *one
+  /v1/workspaces/{workspace}/agents/{id}/duplicate:
+    parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    post:
+      summary: Duplicate an agent under a new name at version 1 (editor or owner)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: *name}}}}}
       responses: *one

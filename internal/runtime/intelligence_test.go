@@ -277,6 +277,101 @@ func TestIntelligenceJourney(t *testing.T) {
 	code, _ = call(owner, "DELETE", ws+"/model-providers/"+spare, "", "")
 	require.Equal(t, 404, code)
 
+	// Custom agents (M2): a user-defined test-planner whose default profile
+	// is the remote one. Publishing pins agent version + resolved model per
+	// node; the run needs no run-level model_profile.
+	custom := check(owner, "POST", ws+"/agents", fmt.Sprintf(
+		`{"name":"remote-planner","step_type":"test-plan-creator","instructions":"Plan remotely and concisely.","model_profile":%q,"tools":["model.complete","knowledge.query"]}`, remoteProfile), "", 200)
+	customAgent, customVersion := custom["id"].(string), custom["version_id"].(string)
+	_, dupBody := call(owner, "GET", ws+"/agents", "", "")
+	require.Contains(t, string(dupBody), "remote-planner")
+	require.Contains(t, string(dupBody), "test-planner") // seeded built-in
+	dup := check(owner, "POST", ws+"/agents/"+customAgent+"/duplicate", `{"name":"remote-planner-copy"}`, "", 200)
+	require.NotEmpty(t, dup["id"])
+	v2 := check(owner, "POST", ws+"/agents/"+customAgent+"/versions", fmt.Sprintf(
+		`{"instructions":"Plan remotely, v2.","model_profile":%q,"tools":["model.complete"]}`, remoteProfile), "", 200)
+	require.Equal(t, float64(2), v2["version"])
+	// A viewer cannot create agents.
+	viewerID2, viewerToken2, err := store.Provision(ctx, "agent-viewer")
+	require.NoError(t, err)
+	check(owner, "PUT", ws+"/members/"+viewerID2, `{"role":"viewer"}`, "", 200)
+	check(viewerToken2, "POST", ws+"/agents", `{"name":"nope","step_type":"test-plan-creator","instructions":"x"}`, "", 403)
+
+	graphWithPins := func(plannerConfig string) string {
+		var g map[string]any
+		require.NoError(t, json.Unmarshal([]byte(examples.APIQA), &g))
+		for _, n := range g["nodes"].([]any) {
+			node := n.(map[string]any)
+			id := node["id"]
+			switch id {
+			case "plan":
+				node["config"] = json.RawMessage(plannerConfig)
+			case "knowledge", "generate", "triage", "report":
+				node["config"] = json.RawMessage(fmt.Sprintf(`{"version":1,"model_profile":%q}`, remoteProfile))
+			}
+		}
+		raw, _ := json.Marshal(g)
+		return string(raw)
+	}
+	publishVariant := func(name, graph string) string {
+		d := project + "/workflows/" + idOf(project+"/workflows", fmt.Sprintf(`{"name":%q,"graph":%s}`, name, graph))
+		return idOf(d+"/publish", fmt.Sprintf(`{"component":%q,"revision":1}`, component))
+	}
+	customGraph := graphWithPins(fmt.Sprintf(`{"version":1,"agent_version":%q}`, customVersion))
+	customVersionID := publishVariant("custom-agent", customGraph)
+	customRun := check(owner, "POST", project+"/runs", fmt.Sprintf(`{"version":%q,"scenario":"healthy"}`, customVersionID), "intel-custom", 200)["id"].(string)
+	waitState(customRun, "WAITING_APPROVAL")
+	approve(customRun)
+	waitState(customRun, "COMPLETED")
+	code, b = call(owner, "GET", project+"/runs/"+customRun+"/intelligence", "", "")
+	require.Equal(t, 200, code, "%s", b)
+	var customOutputs []struct {
+		Node         string `json:"node"`
+		Agent        string `json:"agent"`
+		AgentVersion string `json:"agent_version"`
+		StepType     string `json:"step_type"`
+		Provider     string `json:"provider"`
+		Output       struct {
+			Summary string `json:"summary"`
+		} `json:"output"`
+	}
+	require.NoError(t, json.Unmarshal(b, &customOutputs))
+	plannerSeen := false
+	for _, o := range customOutputs {
+		if o.Node == "plan" {
+			plannerSeen = true
+			require.Equal(t, "remote-planner", o.Agent)
+			require.Equal(t, customVersion, o.AgentVersion)
+			require.Equal(t, "test-plan-creator", o.StepType)
+			require.Equal(t, "gateway-remote", o.Provider)
+		}
+	}
+	require.True(t, plannerSeen, "planner output missing in %v", customOutputs)
+
+	// Node model override beats the agent default: planner pins the offline
+	// profile even though the custom agent defaults to the remote one.
+	overrideGraph := graphWithPins(fmt.Sprintf(`{"version":1,"agent_version":%q,"model_profile":%q}`, customVersion, profileID))
+	overrideVersion := publishVariant("override-agent", overrideGraph)
+	overrideRun := check(owner, "POST", project+"/runs", fmt.Sprintf(`{"version":%q,"scenario":"healthy"}`, overrideVersion), "intel-override", 200)["id"].(string)
+	waitState(overrideRun, "WAITING_APPROVAL")
+	approve(overrideRun)
+	waitState(overrideRun, "COMPLETED")
+	code, b = call(owner, "GET", project+"/runs/"+overrideRun+"/intelligence", "", "")
+	require.Equal(t, 200, code, "%s", b)
+	require.NoError(t, json.Unmarshal(b, &customOutputs))
+	for _, o := range customOutputs {
+		if o.Node == "plan" {
+			require.Equal(t, "offline-local", o.Provider, "node override should win over agent default")
+		}
+	}
+
+	// A pinned provider disabled after publish fails the start clearly.
+	check(owner, "PUT", ws+"/model-providers/"+remoteProvider, `{"enabled":false}`, "", 200)
+	code, b = call(owner, "POST", project+"/runs", fmt.Sprintf(`{"version":%q,"scenario":"healthy"}`, customVersionID), "intel-pinned-disabled")
+	require.Equal(t, 400, code, "%s", b)
+	require.Contains(t, string(b), "pinned model for node")
+	check(owner, "PUT", ws+"/model-providers/"+remoteProvider, `{"enabled":true}`, "", 200)
+
 	// Revoked credential blocks new runs pinning the profile.
 	check(owner, "PUT", ws+"/credentials/"+credID, `{"revoked":true}`, "", 200)
 	body := fmt.Sprintf(`{"version":%q,"scenario":"healthy","model_profile":%q}`, version, profileID)
