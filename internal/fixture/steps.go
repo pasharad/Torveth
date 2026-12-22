@@ -66,6 +66,10 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 	switch s.node.Component {
 	case "spec@1.0.0":
 		s.test = plan(in.Scenario)
+		if e := in.Execution; e != nil {
+			s.test.Target = e.Target
+			s.test.Path = e.Path
+		}
 	case "retrieve@1.0.0":
 		s.context = s.inputs["spec"].test.Target
 	case "filter@1.0.0":
@@ -92,7 +96,16 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		s.test = s.inputs["plan"].test
 	case "http@1.0.0":
 		s.test = s.inputs["tests"].test
-		s.future = workflow.ExecuteActivity(ctx, CheckV1, s.test)
+		if in.Execution != nil {
+			timeout := 25
+			if c := s.node.Config; c != nil && c.Timeout != nil {
+				timeout = *c.Timeout
+			}
+			ctx = workflow.WithStartToCloseTimeout(ctx, 30*time.Second)
+			s.future = workflow.ExecuteActivity(ctx, JobActivity, JobInput{Run: in.Binding.Run, Plan: in.Binding.Plan, Node: s.node.ID, Test: s.test, Timeout: timeout})
+		} else {
+			s.future = workflow.ExecuteActivity(ctx, CheckV1, s.test)
+		}
 		s.State = "RUNNING"
 		return nil
 	case "condition@1.0.0":

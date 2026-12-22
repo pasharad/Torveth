@@ -17,10 +17,30 @@ const RuntimeQueue = "torveth-runtime-v2"
 
 // Only the validated graph snapshot crosses the workflow boundary, never a file path.
 type DAGInput struct {
-	Binding  *Binding `json:",omitempty"`
-	Route    *Route   `json:",omitempty"`
-	Graph    graph.Workflow
-	Scenario string
+	Execution *Execution `json:",omitempty"`
+	Binding   *Binding   `json:",omitempty"`
+	Route     *Route     `json:",omitempty"`
+	Graph     graph.Workflow
+	Scenario  string
+}
+
+// Execution carries the approved operation, never an endpoint or credential.
+type Execution struct {
+	Environment string `json:"environment"`
+	Name        string `json:"name"`
+	Target      string `json:"target"`
+	Mode        string `json:"mode"`
+	Adapter     string `json:"adapter"`
+	Path        string `json:"path"`
+	Binding     string `json:"binding"`
+}
+
+const JobActivity = "execution.check.v1"
+
+type JobInput struct {
+	Run, Plan, Node string
+	Test            TestCase
+	Timeout         int
 }
 
 func PrepareDAG(r io.Reader, scenario string) (DAGInput, error) {
@@ -112,7 +132,15 @@ func runDAG(ctx workflow.Context, in DAGInput, version int) (DAGReport, error) {
 	if err != nil {
 		return DAGReport{}, err
 	}
-	p, err := compileDAG(bytes.NewReader(b), in.Scenario)
+	scenario := in.Scenario
+	if in.Execution != nil {
+		if version != 3 || scenario != "external" || in.Execution.Environment == "" || in.Execution.Binding == "" {
+			return DAGReport{}, temporal.NewNonRetryableApplicationError("invalid execution environment", "InvalidTarget", nil)
+		}
+		// Reuse graph validation, without admitting external work on the fixture commands.
+		scenario = "healthy"
+	}
+	p, err := compileDAG(bytes.NewReader(b), scenario)
 	if err != nil {
 		return DAGReport{}, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidGraph", nil)
 	}
