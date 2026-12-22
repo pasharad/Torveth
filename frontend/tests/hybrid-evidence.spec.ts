@@ -69,7 +69,10 @@ async function setup(page: Page, url: string, role: string, detail: Run = run) {
     const req = route.request(),
       path = new URL(req.url()).pathname.slice(3)
     if (req.method() === 'GET' && path in records) return route.fulfill({ json: records[path] })
-    return route.fallback()
+    // Terminal handler: abort unknown API calls instead of falling back to the
+    // network, where a reachable real Control would 401 the fake token and
+    // expire the mocked session (control.ts treats any 401 as token expiry).
+    return route.abort()
   })
   await page.goto(url)
   await page.getByLabel('Bearer token').fill('test-only')
