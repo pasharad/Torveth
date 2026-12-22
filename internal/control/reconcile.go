@@ -137,6 +137,9 @@ func (a *API) Monitor(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+		if err := a.Store.expireJobs(ctx); err != nil {
+			slog.Warn("runner reconciliation deferred")
+		}
 		rows, err := a.Store.Query(ctx, `SELECT run::text FROM projections WHERE state IN ('PENDING_START','RUNNING','WAITING_APPROVAL','CANCELLING') ORDER BY updated_at LIMIT 100`)
 		if err != nil {
 			slog.Warn("projection scan failed")

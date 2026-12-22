@@ -18,6 +18,7 @@ type Dispatcher struct {
 func (d Dispatcher) Register(w worker.Worker) {
 	w.RegisterWorkflow(fixture.RunDAGV3)
 	w.RegisterActivity(fixture.CheckV1)
+	w.RegisterActivityWithOptions(d.Check, activity.RegisterOptions{Name: fixture.JobActivity})
 	w.RegisterActivityWithOptions(d.Triage, activity.RegisterOptions{Name: fixture.RegistryActivity})
 }
 

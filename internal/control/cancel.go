@@ -18,5 +18,9 @@ func cancelRun(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	_, err = q.tx.Exec(q, `UPDATE jobs SET state=CASE WHEN state='QUEUED' THEN 'CANCELLED' ELSE 'OUTCOME_UNKNOWN' END,updated_at=now(),error='cancelled by operator' WHERE run=$1 AND state IN ('QUEUED','RUNNING')`, id)
+	if err != nil {
+		return nil, err
+	}
 	return object{"state": state}, q.audit("run.cancel", id)
 }
