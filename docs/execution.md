@@ -14,6 +14,18 @@ This starts a single managed local runner. It stores credentials in `bin/manual/
 
 In Studio, an owner creates an environment for the alias. Start a published run using that environment and either HTTP or pytest. Review the environment, adapter, path and expected 200 before deciding. Each active HTTP node creates one durable job after approval. HTTP 200 passes; 400–599 are failed assertions. Other statuses, encodings and responses over 1 MiB currently fail as unsupported. The pytest adapter runs the installed, embedded status assertion on the same observation, in a temporary directory without inherited plugins or runner credentials. It does not run uploaded suites.
 
+## Browser checks and evidence
+
+The `playwright` adapter needs Google Chrome installed on the local runner. It performs a single authorized GET and renders that recorded observation as static HTML in a new Playwright browser context. JavaScript, service workers, downloads and secondary resource fetches are disabled. This exercises static page rendering, not an interactive test script. Only select a sanitized QA endpoint whose content is suitable for storage. Inputs, textareas and `[data-private]` elements are masked, but visible text can still contain sensitive data. Choosing this adapter permits uploading a 960×540 PNG (512 KiB maximum) to the Control Plane.
+
+For each settled receipt, the gateway stores an assertion report and a short sanitized execution log. Playwright also includes its screenshot on successful capture. No raw response body or runner stderr is stored. Metadata includes the digest, runner, target, job, node, creation and expiration. Bytes live in a separate PostgreSQL table for this local release. Artifact access is workspace and run scoped, integrity checked, and audited. Reads expire after seven days; the API monitor removes expired bytes hourly, preserving provenance. Jobs without receipts may lack artifacts. Existing fixture runs still use the original digest-only evidence.
+
+Set `TORVETH_TEST_BROWSER=1` alongside `TORVETH_TEST_RUNNER=1` to include the static browser adapter in the integration suite.
+
+## Deployment boundary
+
+This release enables local enrollment only. Studio understands the proposed cloud mode for contract tests; there is no enabled cloud execution service or fallback. Defer hosted workers and deployment verification until a dedicated server and isolation policy are available.
+
 ## Manual operation
 
 For separate deployments use `bin/control migrate`, then `bin/control gateway CERT KEY` (TLS 1.3, default 127.0.0.1:8443; `TORVETH_GATEWAY_ADDR` overrides the bind address). Provide a certificate with the correct SAN. Restrict ingress to the intended runners. Never expose the Control or Temporal listeners. Use `bin/control enroll WORKSPACE NAME TARGET local ENDPOINT` with the operator database environment and redirect stdout to a **new mode 0600** file. Transfer it and the gateway CA securely. Build `go build -o bin/runner ./cmd/runner` and start `bin/runner --credential FILE --ca CA.pem --gateway https://HOST:8443 --python /absolute/path/to/python`. Install `contracts/requirements-runner.txt` for the Python adapter. The runner connects outbound only. The gateway does not send addresses or executable content to the runner.

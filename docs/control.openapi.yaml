@@ -1,5 +1,5 @@
 openapi: 3.0.3
-info: {title: Torveth local Control Plane, version: 0.4.0}
+info: {title: Torveth local Control Plane, version: 0.5.0}
 servers: [{url: 'http://127.0.0.1:8080'}]
 security: [{bearer: []}]
 components:
@@ -175,7 +175,25 @@ components:
                     target: {type: string}
                     path: {type: string}
                     mode: {type: string, enum: [local]}
-                    adapter: &adapter {type: string, enum: [http, pytest]}
+                    adapter: &adapter {type: string, enum: [http, pytest, playwright]}
+    Artifact:
+      type: object
+      required: [id,job,node,kind,media_type,size_bytes,digest,created_at,expires_at,available,adapter,target,mode,runner]
+      properties:
+        id: *uuid
+        job: *uuid
+        node: {type: string}
+        kind: {type: string, enum: [log, report, screenshot]}
+        media_type: {type: string, enum: [text/plain, application/json, image/png]}
+        size_bytes: {type: integer, minimum: 1, maximum: 524288}
+        digest: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+        created_at: *timestamp
+        expires_at: *timestamp
+        available: {type: boolean}
+        adapter: *adapter
+        target: {type: string}
+        mode: {type: string, enum: [local]}
+        runner: *uuid
   responses:
     Object: &object
       description: JSON result
@@ -322,6 +340,30 @@ paths:
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}/jobs:
     parameters: *runpath
     get: {summary: Execution jobs with runner and adapter attribution, responses: *many}
+  /v1/workspaces/{workspace}/projects/{project}/runs/{run}/artifacts:
+    parameters: *runpath
+    get:
+      summary: List scoped evidence metadata and availability
+      responses:
+        '200':
+          description: Artifacts including expired metadata
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Artifact'}}
+        default: *error
+  /v1/workspaces/{workspace}/projects/{project}/runs/{run}/artifacts/{artifact}:
+    parameters: [*ws, *project, *run, {name: artifact, in: path, required: true, schema: *uuid}]
+    get:
+      summary: Download a verified artifact and record the read
+      responses:
+        '200':
+          description: Attachment with digest and request ID headers
+          content:
+            image/png: {schema: {type: string, format: binary}}
+            application/json: {schema: {type: object}}
+            text/plain: {schema: {type: string}}
+        '410': *error
+        default: *error
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}/events:
     parameters: *runpath
     get:
