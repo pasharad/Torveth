@@ -140,6 +140,8 @@ func complete(q *request) (any, error) {
 		if !same {
 			return nil, conflict
 		}
+	} else if err = recordEvidence(q, in, state, result); err != nil {
+		return nil, err
 	}
 	return object{"state": state}, nil
 }
