@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { ControlError, type Identified, type Workspace, useRead, useWrite, validName } from './control'
 import type { ModelProfile } from './gateway'
 import { date, type Citation } from './run-model'
@@ -50,6 +50,8 @@ export type ModelUsage = {
   created_at: string
 }
 type KnowledgeQueryResult = { agent: string; citations: Citation[]; count: number }
+type ProviderTestResult = { ok: boolean; model: string; latency_ms: number }
+type ProviderModelsResult = { models: string[] }
 
 const AGENTS = [
   'knowledge-retriever',
@@ -78,6 +80,8 @@ export default function IntelligenceView({ base, workspace }: { base: string; wo
   const [grantOpen, setGrantOpen] = useState(false)
   const [seeding, setSeeding] = useState(false)
   const [documentSource, setDocumentSource] = useState<KnowledgeSource>()
+  const [testProvider, setTestProvider] = useState<ModelProvider>()
+  const [deleteProvider, setDeleteProvider] = useState<ModelProvider>()
   const [toggle, setToggle] = useState<{
     title: string
     body: ReactNode
@@ -103,6 +107,8 @@ export default function IntelligenceView({ base, workspace }: { base: string; wo
     setGrantOpen(false)
     setSeeding(false)
     setDocumentSource(undefined)
+    setTestProvider(undefined)
+    setDeleteProvider(undefined)
     setToggle(undefined)
     refreshAll()
   }
@@ -264,6 +270,8 @@ export default function IntelligenceView({ base, workspace }: { base: string; wo
                       >
                         {p.enabled ? 'Disable' : 'Enable'} provider
                       </button>
+                      <button onClick={() => setTestProvider(p)}>Test connection</button>
+                      <button onClick={() => setDeleteProvider(p)}>Delete provider</button>
                     </div>
                   )}
                 </div>
@@ -640,6 +648,23 @@ export default function IntelligenceView({ base, workspace }: { base: string; wo
           done={() => done(`Document added to ${documentSource.name}.`)}
         />
       )}
+      {testProvider && (
+        <TestProviderDialog
+          base={base}
+          provider={testProvider}
+          credentials={credentials.data ?? []}
+          close={() => setTestProvider(undefined)}
+          done={(message) => done(message)}
+        />
+      )}
+      {deleteProvider && (
+        <DeleteProviderDialog
+          base={base}
+          provider={deleteProvider}
+          close={() => setDeleteProvider(undefined)}
+          done={() => done(`Provider ${deleteProvider.name} deleted.`)}
+        />
+      )}
       {toggle && (
         <ToggleDialog
           title={toggle.title}
@@ -770,6 +795,181 @@ function ToggleDialog({
         </button>
         <button className="primary" disabled={save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? 'Updating…' : action}
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
+function TestProviderDialog({
+  base,
+  provider,
+  credentials,
+  close,
+  done,
+}: {
+  base: string
+  provider: ModelProvider
+  credentials: Credential[]
+  close: () => void
+  done: (message: string) => void
+}) {
+  const usableCredentials = credentials.filter((c) => !c.revoked)
+  const [credential, setCredential] = useState(usableCredentials[0]?.id ?? '')
+  const [model, setModel] = useState('')
+  const [models, setModels] = useState<string[]>([])
+  const [fetched, setFetched] = useState(false)
+  const [invalid, setInvalid] = useState(false)
+  const listId = useId().replace(/:/g, '')
+  const modelOk = validName(model)
+  const fetchModels = useWrite(
+    (api) =>
+      api<ProviderModelsResult>(`${base}/model-providers/${provider.id}/models`, { credential }),
+    (r) => {
+      setModels(r.models)
+      setFetched(true)
+    },
+  )
+  const test = useWrite(
+    (api) =>
+      api<ProviderTestResult>(`${base}/model-providers/${provider.id}/test`, {
+        credential,
+        model: model.trim(),
+      }),
+    (r) => done(`Connected in ${r.latency_ms} ms — ${provider.name} (${r.model}).`),
+  )
+  const busy = test.isPending || fetchModels.isPending
+  return (
+    <Dialog title="Test connection" close={close} busy={busy}>
+      <p>
+        <strong>{provider.name}</strong> ({provider.kind}) — sends a minimal completion using the selected
+        credential and reports the latency. Studio only sends the credential ID; the secret stays
+        server-side.
+      </p>
+      {provider.kind === 'offline' && (
+        <p>Offline providers have no remote connection to test; the server will explain if you try.</p>
+      )}
+      <small>* Required</small>
+      <form
+        className="stack"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault()
+          const ok = !!credential && modelOk
+          setInvalid(!ok)
+          if (ok && !busy) test.mutate()
+        }}
+      >
+        <label>
+          Credential *
+          <select
+            value={credential}
+            required
+            disabled={busy || !usableCredentials.length}
+            onChange={(e) => {
+              setCredential(e.target.value)
+              setModels([])
+              setFetched(false)
+            }}
+            aria-invalid={invalid && !credential}
+          >
+            <option value="">Select a credential</option>
+            {usableCredentials.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} / {c.kind}
+              </option>
+            ))}
+          </select>
+          {!usableCredentials.length && (
+            <small role="alert">
+              No active credential yet. Create a credential above first, then test this provider with it.
+            </small>
+          )}
+        </label>
+        <label>
+          Model *
+          <input
+            value={model}
+            required
+            maxLength={128}
+            autoComplete="off"
+            list={listId}
+            readOnly={busy}
+            onChange={(e) => {
+              setModel(e.target.value)
+              setInvalid(false)
+            }}
+            aria-invalid={invalid && !modelOk}
+            placeholder="e.g. claude-sonnet-5-5 — pick from fetched models or type one"
+          />
+          <datalist id={listId}>
+            {models.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+        </label>
+        {invalid && <p role="alert">A credential and a model ID (up to 128 characters) are required.</p>}
+        {fetched && (
+          <p role="status">
+            Fetched {models.length} model{models.length === 1 ? '' : 's'} for {provider.name}. Pick one from
+            the suggestions or type a model ID manually.
+          </p>
+        )}
+        <ErrorNotice error={fetchModels.error}>Could not fetch models.</ErrorNotice>
+        <ErrorNotice error={test.error}>Could not test the connection.</ErrorNotice>
+        <div className="actions between">
+          <button type="button" onClick={close} disabled={busy}>
+            Cancel
+          </button>
+          <div className="actions">
+            <button
+              type="button"
+              disabled={busy || !credential}
+              onClick={() => {
+                setFetched(false)
+                fetchModels.mutate()
+              }}
+            >
+              {fetchModels.isPending ? 'Fetching models…' : 'Fetch models'}
+            </button>
+            <button className="primary" disabled={busy || !credential || !modelOk || !usableCredentials.length}>
+              {test.isPending ? 'Testing…' : 'Test connection'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+function DeleteProviderDialog({
+  base,
+  provider,
+  close,
+  done,
+}: {
+  base: string
+  provider: ModelProvider
+  close: () => void
+  done: () => void
+}) {
+  const remove = useWrite(
+    (api) => api<{ deleted: boolean }>(`${base}/model-providers/${provider.id}`, undefined, 'DELETE'),
+    done,
+  )
+  return (
+    <Dialog title="Delete provider" close={close} busy={remove.isPending}>
+      <p>
+        <strong>{provider.name}</strong> ({provider.kind}) will be permanently deleted. Model profiles that
+        reference it must be deleted first — the server will tell you if any remain.
+      </p>
+      <ErrorNotice error={remove.error}>Could not delete the provider.</ErrorNotice>
+      <div className="actions between">
+        <button onClick={close} disabled={remove.isPending}>
+          Cancel
+        </button>
+        <button className="primary" disabled={remove.isPending} onClick={() => remove.mutate()}>
+          {remove.isPending ? 'Deleting…' : 'Delete provider'}
         </button>
       </div>
     </Dialog>
