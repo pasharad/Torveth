@@ -17,6 +17,7 @@ import (
 )
 
 var alias = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 var safePath = regexp.MustCompile(`^/[a-zA-Z0-9_./-]{0,255}$`)
 
 // Enrollment is operator-only. Never accept a destination from a workflow or an API request.

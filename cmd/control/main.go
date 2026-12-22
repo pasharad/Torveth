@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"go.temporal.io/sdk/client"
@@ -29,7 +30,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	usage := errors.New("usage: control migrate | provision NAME | serve | worker | enroll WORKSPACE NAME TARGET MODE ENDPOINT")
+	usage := errors.New("usage: control migrate | provision NAME | serve | worker | enroll WORKSPACE NAME TARGET MODE ENDPOINT | gateway CERT KEY")
 	if len(args) == 0 {
 		return usage
 	}
@@ -39,6 +40,23 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer store.Close()
 	switch args[0] {
+	case "gateway":
+		if len(args) != 3 {
+			return usage
+		}
+		address := os.Getenv("TORVETH_GATEWAY_ADDR")
+		if address == "" {
+			address = "127.0.0.1:8443"
+		}
+		s := http.Server{Addr: address, Handler: store.RunnerHandler(), TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+		done := make(chan error, 1)
+		go func() { done <- s.ListenAndServeTLS(args[1], args[2]) }()
+		select {
+		case err := <-done:
+			return err
+		case <-ctx.Done():
+			return s.Close()
+		}
 	case "enroll":
 		if len(args) != 6 {
 			return usage
