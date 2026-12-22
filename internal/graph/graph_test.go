@@ -117,3 +117,33 @@ func TestNodeSettings(t *testing.T) {
 		t.Fatal("accepted spec timeout")
 	}
 }
+
+func TestAgentNodeSettings(t *testing.T) {
+	w := example(t)
+	valid := "11111111-2222-3333-4444-555555555555"
+	specIdx := -1
+	for i, n := range w.Nodes {
+		if n.Component == "planner@1.0.0" {
+			w.Nodes[i].Config = &graph.Config{Version: 1, AgentVersion: valid, ModelProfile: valid}
+		}
+		if n.Component == "spec@1.0.0" {
+			specIdx = i
+		}
+	}
+	if _, err := compile(t, w); err != nil {
+		t.Fatalf("rejected agent settings on planner: %v", err)
+	}
+	w.Nodes[specIdx].Config = &graph.Config{Version: 1, AgentVersion: valid}
+	if _, err := compile(t, w); err == nil {
+		t.Fatal("accepted agent settings on a non-agent step")
+	}
+	w.Nodes[specIdx].Config = nil
+	for i, n := range w.Nodes {
+		if n.Component == "planner@1.0.0" {
+			w.Nodes[i].Config = &graph.Config{Version: 1, AgentVersion: "not-a-uuid"}
+		}
+	}
+	if _, err := compile(t, w); err == nil {
+		t.Fatal("accepted malformed agent_version")
+	}
+}

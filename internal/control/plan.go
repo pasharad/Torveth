@@ -9,9 +9,10 @@ import (
 )
 
 type plan struct {
-	Execution                                  *fixture.Execution       `json:",omitempty"`
-	Intelligence                               *fixture.IntelligenceRef `json:",omitempty"`
-	Config                                     map[string]any           `json:",omitempty"`
+	Execution                                  *fixture.Execution          `json:",omitempty"`
+	Intelligence                               *fixture.IntelligenceRef    `json:",omitempty"`
+	AgentPins                                  map[string]fixture.AgentPin `json:",omitempty"`
+	Config                                     map[string]any              `json:",omitempty"`
 	Workspace, Project                         string
 	Interpreter, Version, GraphDigest          string
 	Graph                                      graph.Workflow
@@ -31,14 +32,20 @@ func (p plan) validTarget() bool {
 	return p.Policy == "demo-policy/rev1" && p.Target == "fixture/v1/"+p.Scenario
 }
 func (p plan) input(id string) fixture.DAGInput {
-	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Execution: p.Execution, Intelligence: p.Intelligence, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
+	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Execution: p.Execution, Intelligence: p.Intelligence, Agents: p.AgentPins, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
 }
 
 func (q *request) snapshot(version, scenario string) (plan, error) {
 	p := plan{Workspace: q.workspace, Project: q.project, Interpreter: "RunDAGV3", Version: version, Scenario: scenario, Target: "fixture/v1/" + scenario, Policy: "demo-policy/rev1"}
-	err := q.tx.QueryRow(q, `SELECT graph,digest,component::text,config FROM versions WHERE workspace=$1 AND project=$2 AND id=$3`, q.workspace, q.project, version).Scan(&p.Graph, &p.GraphDigest, &p.Component, &p.Config)
+	var pinsRaw []byte
+	err := q.tx.QueryRow(q, `SELECT graph,digest,component::text,config,coalesce(agent_pins,'{}'::jsonb) FROM versions WHERE workspace=$1 AND project=$2 AND id=$3`, q.workspace, q.project, version).Scan(&p.Graph, &p.GraphDigest, &p.Component, &p.Config, &pinsRaw)
 	if err != nil {
 		return p, err
+	}
+	if len(pinsRaw) > 2 {
+		if err := json.Unmarshal(pinsRaw, &p.AgentPins); err != nil {
+			return p, err
+		}
 	}
 	agent, err := q.resolve(p.Component)
 	if err != nil {

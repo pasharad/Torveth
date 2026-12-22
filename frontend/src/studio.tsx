@@ -8,6 +8,7 @@ const Workflows = lazy(() => import('./workflows'))
 const Runs = lazy(() => import('./runs'))
 const GatewayRegistry = lazy(() => import('./gateway-registry'))
 const IntelligenceView = lazy(() => import('./intelligence'))
+const AgentsView = lazy(() => import('./agents'))
 const MembersView = lazy(() => import('./members'))
 
 export function Studio({ actor, logout }: { actor: string; logout: () => void }) {
@@ -44,6 +45,7 @@ export function Studio({ actor, logout }: { actor: string; logout: () => void })
             <NavLink to={`${base}/environments`}>Environments</NavLink>
             <NavLink to={`${base}/runners`}>Runners</NavLink>
             <NavLink to={`${base}/intelligence`}>Intelligence</NavLink>
+            <NavLink to={`${base}/agents`}>Agents</NavLink>
             {workspace.role === 'owner' && <NavLink to={`${base}/members`}>Members</NavLink>}
             <NavLink to={`${projectBase}/runs`}>Runs</NavLink>
           </nav>
@@ -142,6 +144,12 @@ function WorkspaceView({
 }) {
   const { pathname } = useLocation()
   if (pathname === `${base}/components`) return <Components workspace={workspace} base={base} />
+  if (pathname === `${base}/agents`)
+    return (
+      <Suspense fallback={<p role="status">Loading agents…</p>}>
+        <AgentsView key={workspace.id} workspace={workspace} base={base} />
+      </Suspense>
+    )
   if (pathname === `${base}/members`)
     return (
       <Suspense fallback={<p role="status">Loading members…</p>}>

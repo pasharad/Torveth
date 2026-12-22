@@ -97,6 +97,19 @@ export const conditionalStarter: Graph = {
 export const validId = (id: string) => /^[a-z][a-z0-9_-]{0,63}$/.test(id)
 export const positionLimit = 100_000
 export const supportsTimeout = (component: string) => ['http@1.0.0', 'triage@1.0.0'].includes(component)
+// Agent step type served by each agent-capable component (mirrors the
+// control plane's publish-time pinning rules).
+export const stepTypeByComponent: Readonly<Record<string, string>> = {
+  'retrieve@1.0.0': 'knowledge-retrieval',
+  'planner@1.0.0': 'test-plan-creator',
+  'generate@1.0.0': 'test-case-creator',
+  'triage@1.0.0': 'failure-analyzer',
+  'report@1.0.0': 'report-writer',
+  'http@1.0.0': 'test-executor',
+}
+export const agentCapable = (component: string) => component in stepTypeByComponent
+export const validUuid = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 const record = (value: unknown): value is Extensions =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 const coordinate = (value: unknown): value is number =>
@@ -114,15 +127,25 @@ export const validLabel = (value: unknown): value is string =>
 export const validTimeout = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 30
 
-export function reviseSettings(node: Step, label: string | undefined, timeout: number | undefined): Step {
+export function reviseSettings(
+  node: Step,
+  label: string | undefined,
+  timeout: number | undefined,
+  agentVersion: string | undefined = undefined,
+  modelProfile: string | undefined = undefined,
+): Step {
   const current = readConfig(node.config)
   if (node.config != null && !current) return node
-  if (!current && label === undefined && timeout === undefined) return node
+  if (!current && label === undefined && timeout === undefined && !agentVersion && !modelProfile) return node
   const config: NodeConfig = { ...current, version: 1 }
   if (label === undefined) delete config.label
   else config.label = label
   if (timeout === undefined) delete config.timeout_seconds
   else config.timeout_seconds = timeout
+  if (!agentVersion) delete config.agent_version
+  else config.agent_version = agentVersion
+  if (!modelProfile) delete config.model_profile
+  else config.model_profile = modelProfile
   return { ...node, config }
 }
 

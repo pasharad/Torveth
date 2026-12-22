@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -532,7 +533,7 @@ func (a *API) intelligence(m *http.ServeMux) {
 
 	// Persisted agent outputs for a run, with citations.
 	m.HandleFunc("GET "+runPath+"/intelligence", a.wrap("viewer", func(q *request) (any, error) {
-		return q.list(`SELECT node,agent,provider,model,output,citations,digest,created_at FROM agent_outputs WHERE workspace=$1 AND run=$2 ORDER BY created_at,node`, q.workspace, q.PathValue("run"))
+		return q.list(`SELECT node,agent,coalesce(agent_version::text,'') AS agent_version,step_type,provider,model,output,citations,digest,created_at FROM agent_outputs WHERE workspace=$1 AND run=$2 ORDER BY created_at,node`, q.workspace, q.PathValue("run"))
 	}))
 }
 
@@ -595,7 +596,7 @@ func startModelHeartbeat(ctx context.Context) (stop func()) {
 func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInput) (fixture.IntelligenceResult, error) {
 	denied := temporal.NewNonRetryableApplicationError("unapproved intelligence binding", "PermissionDenied", nil)
 	b := in.Binding
-	if b == nil || !validID(b.Run) || !validID(b.Component) || !allowedAgents[in.Agent] {
+	if b == nil || !validID(b.Run) || !validID(b.Component) || !(allowedAgents[in.Agent] || in.AgentVersion != "" || agentStepTypes[in.StepType]) {
 		return fixture.IntelligenceResult{}, denied
 	}
 	tx, err := d.Store.Begin(ctx)
@@ -614,14 +615,42 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
   JOIN components c ON c.workspace=r.workspace AND c.id=v.component
   JOIN trust t ON t.workspace=c.workspace AND t.component=c.id
   WHERE r.id=$1 AND c.id=$2 AND r.digest=$3`, b.Run, b.Component, b.Plan, info).Scan(&p, &approved, &digest, &descriptor)
-	if err != nil || !approved || p.hash() != b.Plan || digest != b.Digest || p.Digest != digest || !p.validTarget() || p.Intelligence == nil {
+	if err != nil || !approved || p.hash() != b.Plan || digest != b.Digest || p.Digest != digest || !p.validTarget() || (p.Intelligence == nil && len(p.AgentPins) == 0) {
+		return fixture.IntelligenceResult{}, denied
+	}
+	pin, hasPin := p.AgentPins[in.Node]
+	if pin.AgentVersion == "" && p.Intelligence == nil {
+		return fixture.IntelligenceResult{}, denied
+	}
+	// Load the pinned agent version (instructions and tool grants are data
+	// read at call time; the digest pins which version was approved).
+	var versionInstructions string
+	var versionTools []string
+	hasVersion := false
+	if pin.AgentVersion != "" {
+		var vDigest, vName, vStep string
+		var toolsRaw []byte
+		err := tx.QueryRow(ctx, `SELECT av.digest,av.instructions,av.tools,a.name,a.step_type FROM agent_versions av JOIN agents a ON a.workspace=av.workspace AND av.agent=a.id WHERE av.workspace=$1 AND av.id=$2`, p.Workspace, pin.AgentVersion).Scan(&vDigest, &versionInstructions, &toolsRaw, &vName, &vStep)
+		if err != nil || vDigest != pin.AgentDigest || vName != pin.Agent || vStep != pin.StepType {
+			return fixture.IntelligenceResult{}, denied
+		}
+		_ = json.Unmarshal(toolsRaw, &versionTools)
+		hasVersion = true
+	}
+	effectiveProfile, wantProvider, wantModel := "", "", ""
+	if pin.Profile != "" {
+		effectiveProfile, wantProvider, wantModel = pin.Profile, pin.Provider, pin.Model
+	} else if p.Intelligence != nil {
+		effectiveProfile, wantProvider, wantModel = p.Intelligence.Profile, p.Intelligence.Provider, p.Intelligence.Model
+	}
+	if effectiveProfile == "" {
 		return fixture.IntelligenceResult{}, denied
 	}
 	_ = descriptor
 	// Idempotent replay: return the persisted output without re-charging.
 	var outRaw, citRaw json.RawMessage
-	var provider, model string
-	err = tx.QueryRow(ctx, `SELECT provider,model,output,citations FROM agent_outputs WHERE workspace=$1 AND run=$2 AND node=$3 AND agent=$4`, p.Workspace, b.Run, in.Node, in.Agent).Scan(&provider, &model, &outRaw, &citRaw)
+	var provider, model, storedVersion, storedStep string
+	err = tx.QueryRow(ctx, `SELECT provider,model,output,citations,coalesce(agent_version::text,''),step_type FROM agent_outputs WHERE workspace=$1 AND run=$2 AND node=$3 AND agent=$4`, p.Workspace, b.Run, in.Node, in.Agent).Scan(&provider, &model, &outRaw, &citRaw, &storedVersion, &storedStep)
 	if err == nil {
 		var out struct {
 			Summary string `json:"summary"`
@@ -632,7 +661,7 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 		if cits == nil {
 			cits = []fixture.Citation{}
 		}
-		return fixture.IntelligenceResult{Agent: in.Agent, Provider: provider, Model: model, Summary: out.Summary, Citations: cits, Digest: digestOf(append(append([]byte{}, outRaw...), citRaw...))}, nil
+		return fixture.IntelligenceResult{Agent: in.Agent, AgentVersion: storedVersion, StepType: storedStep, Provider: provider, Model: model, Summary: out.Summary, Citations: cits, Digest: digestOf(append(append([]byte{}, outRaw...), citRaw...))}, nil
 	}
 	// Profile must still be enabled, credential unrevoked, pin consistent.
 	var profileID, profProvider, profModel, profKind, profBaseURL, credKind, credID string
@@ -640,16 +669,23 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 	var budget int64
 	var profEnabled, provEnabled, credRevoked bool
 	var hasCred bool
-	err = tx.QueryRow(ctx, `SELECT mp.id::text,mp.model,mp.token_budget,mp.enabled,pr.name,pr.enabled,pr.kind,pr.base_url,c.id IS NOT NULL,coalesce(c.revoked,false),coalesce(c.kind,''),coalesce(c.id::text,''),cs.ciphertext FROM model_profiles mp JOIN model_providers pr ON pr.workspace=mp.workspace AND pr.id=mp.provider LEFT JOIN credentials c ON c.workspace=mp.workspace AND c.id=mp.credential LEFT JOIN credential_secrets cs ON cs.workspace=mp.workspace AND cs.id=mp.credential WHERE mp.workspace=$1 AND mp.id=$2`, p.Workspace, p.Intelligence.Profile).Scan(&profileID, &profModel, &budget, &profEnabled, &profProvider, &provEnabled, &profKind, &profBaseURL, &hasCred, &credRevoked, &credKind, &credID, &ciphertext)
-	if err != nil || !profEnabled || !provEnabled || (hasCred && credRevoked) || (profKind != "offline" && !hasCred) || profProvider != p.Intelligence.Provider || profModel != p.Intelligence.Model {
+	err = tx.QueryRow(ctx, `SELECT mp.id::text,mp.model,mp.token_budget,mp.enabled,pr.name,pr.enabled,pr.kind,pr.base_url,c.id IS NOT NULL,coalesce(c.revoked,false),coalesce(c.kind,''),coalesce(c.id::text,''),cs.ciphertext FROM model_profiles mp JOIN model_providers pr ON pr.workspace=mp.workspace AND pr.id=mp.provider LEFT JOIN credentials c ON c.workspace=mp.workspace AND c.id=mp.credential LEFT JOIN credential_secrets cs ON cs.workspace=mp.workspace AND cs.id=mp.credential WHERE mp.workspace=$1 AND mp.id=$2`, p.Workspace, effectiveProfile).Scan(&profileID, &profModel, &budget, &profEnabled, &profProvider, &provEnabled, &profKind, &profBaseURL, &hasCred, &credRevoked, &credKind, &credID, &ciphertext)
+	if err != nil || !profEnabled || !provEnabled || (hasCred && credRevoked) || (profKind != "offline" && !hasCred) || profProvider != wantProvider || profModel != wantModel {
 		return fixture.IntelligenceResult{}, denied
 	}
 	grant := func(tool string) bool {
+		if hasVersion {
+			return slices.Contains(versionTools, tool)
+		}
 		var enabled bool
 		e := tx.QueryRow(ctx, `SELECT enabled FROM tool_grants WHERE workspace=$1 AND agent=$2 AND tool=$3`, p.Workspace, in.Agent, tool).Scan(&enabled)
 		return e == nil && enabled
 	}
-	for _, tool := range requiredTools[in.Agent] {
+	required := requiredTools[in.Agent]
+	if hasVersion {
+		required = requiredToolsForStep(pin.StepType)
+	}
+	for _, tool := range required {
 		if !grant(tool) {
 			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("tool grant missing: "+tool, "PermissionDenied", nil)
 		}
@@ -665,7 +701,7 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 			return fixture.IntelligenceResult{}, err
 		}
 	}
-	isRetriever := in.Agent == fixture.AgentKnowledgeRetriever
+	isRetriever := in.Agent == fixture.AgentKnowledgeRetriever || pin.StepType == fixture.StepKnowledgeRetrieval
 	prompt := strings.Join([]string{in.Agent, in.Query, in.Target, in.Method, in.Path, in.Analysis}, " ")
 	var summary string
 	inTokens, outTokens := 0, 0
@@ -698,7 +734,11 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(errCredentialKey.Error(), "CredentialKey", nil)
 		}
 		stopHeartbeat := startModelHeartbeat(ctx)
-		text, upIn, upOut, callErr := callModel(ctx, profKind, profBaseURL, profModel, string(plain), credKind, agentInstructions[in.Agent], modelPrompt)
+		instructions := agentInstructions[in.Agent]
+		if hasVersion && strings.TrimSpace(versionInstructions) != "" {
+			instructions = versionInstructions
+		}
+		text, upIn, upOut, callErr := callModel(ctx, profKind, profBaseURL, profModel, string(plain), credKind, instructions, modelPrompt)
 		stopHeartbeat()
 		if callErr != nil {
 			switch {
@@ -723,7 +763,11 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 			inTokens, outTokens = estIn, tokenEstimate(summary)
 		}
 	} else {
-		switch in.Agent {
+		templateKey := in.Agent
+		if hasPin {
+			templateKey = builtinKeyForStep(pin.StepType)
+		}
+		switch templateKey {
 		case fixture.AgentKnowledgeRetriever:
 			summary = fmt.Sprintf("Retrieved %d cited knowledge chunks for %s %s.", len(citations), in.Method, in.Path)
 		case fixture.AgentTestPlanner:
@@ -765,11 +809,15 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 			return fixture.IntelligenceResult{}, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO agent_outputs(workspace,run,node,agent,provider,model,output,citations,digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(workspace,run,node,agent) DO NOTHING`, p.Workspace, b.Run, in.Node, in.Agent, profProvider, profModel, outJSON, citJSON, digestOut); err != nil {
+	var versionArg any
+	if pin.AgentVersion != "" {
+		versionArg = pin.AgentVersion
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO agent_outputs(workspace,run,node,agent,provider,model,output,citations,digest,agent_version,step_type) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(workspace,run,node,agent) DO NOTHING`, p.Workspace, b.Run, in.Node, in.Agent, profProvider, profModel, outJSON, citJSON, digestOut, versionArg, pin.StepType); err != nil {
 		return fixture.IntelligenceResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fixture.IntelligenceResult{}, err
 	}
-	return fixture.IntelligenceResult{Agent: in.Agent, Provider: profProvider, Model: profModel, Summary: summary, Citations: citations, InputTokens: inTokens, OutputTokens: outTokens, Digest: digestOut}, nil
+	return fixture.IntelligenceResult{Agent: in.Agent, AgentVersion: pin.AgentVersion, StepType: pin.StepType, Provider: profProvider, Model: profModel, Summary: summary, Citations: citations, InputTokens: inTokens, OutputTokens: outTokens, Digest: digestOut}, nil
 }

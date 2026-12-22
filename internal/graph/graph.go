@@ -26,9 +26,18 @@ type Position struct {
 }
 
 type Config struct {
-	Version int     `json:"version"`
-	Label   *string `json:"label,omitempty"`
-	Timeout *int    `json:"timeout_seconds,omitempty"`
+	Version      int     `json:"version"`
+	Label        *string `json:"label,omitempty"`
+	Timeout      *int    `json:"timeout_seconds,omitempty"`
+	AgentVersion string  `json:"agent_version,omitempty"`
+	ModelProfile string  `json:"model_profile,omitempty"`
+}
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+var agentComponents = map[string]bool{
+	"retrieve@1.0.0": true, "planner@1.0.0": true, "generate@1.0.0": true,
+	"triage@1.0.0": true, "report@1.0.0": true, "http@1.0.0": true,
 }
 
 func (n Node) validateSettings() error {
@@ -48,6 +57,15 @@ func (n Node) validateSettings() error {
 		}
 		if c.Timeout != nil && (*c.Timeout < 1 || *c.Timeout > 30 || (n.Component != "http@1.0.0" && n.Component != "triage@1.0.0")) {
 			return &NodeError{n.ID, "only HTTP and triage support a 1–30 second timeout"}
+		}
+		if (c.AgentVersion != "" || c.ModelProfile != "") && !agentComponents[n.Component] {
+			return &NodeError{n.ID, "only agent steps accept agent or model settings"}
+		}
+		if c.AgentVersion != "" && !uuidPattern.MatchString(c.AgentVersion) {
+			return &NodeError{n.ID, "agent_version must be a UUID"}
+		}
+		if c.ModelProfile != "" && !uuidPattern.MatchString(c.ModelProfile) {
+			return &NodeError{n.ID, "model_profile must be a UUID"}
 		}
 	}
 	return nil

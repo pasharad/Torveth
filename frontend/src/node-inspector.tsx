@@ -7,13 +7,18 @@ import {
   readConfig,
   readPosition,
   reviseSettings,
+  stepTypeByComponent,
   supportsTimeout,
   validId,
   validLabel,
   validTimeout,
+  validUuid,
   type Graph,
   type Step,
 } from './graph'
+import type { Agent } from './agents'
+import type { ModelProfile } from './gateway'
+import { useRead } from './control'
 import { Dialog } from './ui'
 import { BranchConnections } from './branch-connections'
 import type { Wire } from './graph'
@@ -32,6 +37,7 @@ export function NodeInspector({
   apply,
   remove,
   connect,
+  agentsBase,
 }: {
   graph: Graph
   node?: Step
@@ -40,6 +46,7 @@ export function NodeInspector({
   apply: (step: Step) => void
   remove: () => void
   connect: (edges: Wire[]) => void
+  agentsBase?: string
 }) {
   const compact = useSyncExternalStore(subscribe, () => matchMedia(media).matches)
   const [id, setId] = useState(node?.id ?? '')
@@ -56,6 +63,16 @@ export function NodeInspector({
   const y = draftPosition?.y ?? (position ? String(position.y) : '')
   const heading = useRef<HTMLHeadingElement>(null)
   const step = descriptor(component)
+  const stepType = stepTypeByComponent[component]
+  const showsAgent = !!stepType && component !== 'http@1.0.0'
+  const agentsEnabled = !!agentsBase && showsAgent
+  const agentList = useRead<Agent[]>(agentsBase ? `${agentsBase}/agents` : '', undefined, agentsEnabled)
+  const profileList = useRead<ModelProfile[]>(agentsBase ? `${agentsBase}/model-profiles` : '', undefined, agentsEnabled)
+  const [agentVersion, setAgentVersion] = useState(validUuid(config?.agent_version) ? config.agent_version : '')
+  const [modelOverride, setModelOverride] = useState(validUuid(config?.model_profile) ? config.model_profile : '')
+  const agentOptions = (agentList.data ?? [])
+    .filter((a) => a.step_type === stepType)
+    .flatMap((a) => a.versions.map((v) => ({ agent: a, version: v })))
   const title = node ? 'Node settings' : 'Add node'
   const duplicate = graph.nodes.some((n) => n.id === id && n.id !== node?.id)
   const allowsTimeout = supportsTimeout(component)
@@ -92,6 +109,8 @@ export function NodeInspector({
           current,
           label.trim() || undefined,
           allowsTimeout && timeout ? Number(timeout) : undefined,
+          showsAgent && agentVersion ? agentVersion : undefined,
+          showsAgent && modelOverride ? modelOverride : undefined,
         )
         if (
           draftPosition &&
@@ -157,6 +176,51 @@ export function NodeInspector({
             <p className="notice warning">
               Applying these settings clears the timeout, which is available for HTTP and triage only.
             </p>
+          )}
+          {showsAgent && (
+            <>
+              <label>
+                Agent version
+                <select
+                  value={agentVersion}
+                  disabled={!editable || agentList.isPending || agentList.isError}
+                  onChange={(e) => setAgentVersion(e.target.value)}
+                  aria-describedby="agent-pin-hint"
+                >
+                  <option value="">Built-in default (resolved at publish)</option>
+                  {agentOptions.map(({ agent, version }) => (
+                    <option key={version.id} value={version.id}>
+                      {agent.name} v{version.version}
+                      {agent.builtin ? ' (built-in)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Model override
+                <select
+                  value={modelOverride}
+                  disabled={!editable || profileList.isPending || profileList.isError}
+                  onChange={(e) => setModelOverride(e.target.value)}
+                >
+                  <option value="">Agent default, then run profile</option>
+                  {(profileList.data ?? [])
+                    .filter((p) => p.enabled)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.provider} / {p.model})
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <small id="agent-pin-hint">
+                Publishing pins the agent version and the resolved model into the plan. Resolution: this
+                override first, then the agent version's default model.
+              </small>
+              {(agentList.isError || profileList.isError) && (
+                <p className="notice warning">Agents or model profiles unavailable — defaults will be used.</p>
+              )}
+            </>
           )}
           {settingsInvalid && (
             <p role="alert">Use a label of 1 to 80 characters and a timeout of 1 to 30 whole seconds.</p>

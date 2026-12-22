@@ -45,22 +45,43 @@ remains deferred until a dedicated server exists.
 - **Tool Gateway** — per-agent grants gate `knowledge.query`,
   `model.complete` and `evidence.read`. `POST /tool-grants/defaults` seeds
   the standard set; every agent activity re-checks its grants.
-- **Agents** — `knowledge-retriever` (unbudgeted, citation-only),
-  `test-planner`, `api-test-generator`, `failure-analysis`, `report-agent`.
-  They run as the `intelligence.agent.v1` Temporal activity in the Control
-  worker. Each produces a bounded summary, persisted in `agent_outputs`
-  with provider/model attribution and citations, and surfaced at
-  `GET /runs/{run}/intelligence` and in the run report projection.
+- **Agents** — workspace agents are versioned data (instructions, default
+  model profile, tool grants, output schema), never executable code.
+  Built-ins are seeded per workspace for every step type
+  (`knowledge-retriever`, `test-planner`, `api-test-generator`,
+  `failure-analysis`, `report-agent`, `test-executor`); owners/editors can
+  create agents, duplicate any agent, and append immutable versions
+  (`GET/POST /agents`, `POST /agents/{id}/versions|duplicate`). They run as
+  the `intelligence.agent.v1` Temporal activity in the Control worker.
+  Each produces a bounded summary, persisted in `agent_outputs` with
+  provider/model attribution, the pinned agent version and step type, and
+  citations, surfaced at `GET /runs/{run}/intelligence` and in the run
+  report projection. The deterministic `test-executor` built-in serves the
+  HTTP step, which stays runner-executed and model-free.
+- **Per-node pinning** — an agent-capable workflow node may select an agent
+  version and override the model (`config.agent_version`,
+  `config.model_profile`). Publishing resolves each node (override →
+  agent-version default → none) and pins agent version, digest, and the
+  resolved provider/model into `versions.agent_pins`, which is part of the
+  plan hash. Starting a run revalidates every pinned profile: a disabled
+  provider/profile or revoked credential since publish fails the start
+  with the node named, before any workflow starts. The legacy run-level
+  `model_profile` still works as a fallback for nodes without a pinned
+  profile and for versions published before pinning existed.
 
 ## Run flow
 
 Run start optionally accepts `model_profile` (validated idempotency-aware):
 the resolved profile reference (never a credential value) is pinned into
-the immutable plan hash. The DAG then calls the gateway activity for
-retrieve/planner/generate/triage/report instead of the fixture-local
-shortcuts; the HTTP test case itself still comes from the graph inputs and
-deterministic execution. The existing human approval gate is unchanged.
-Runs without `model_profile` behave exactly as before.
+the immutable plan hash. Versions published with agent pins carry their
+per-node models in the plan instead, so a run-level profile is optional —
+it only fills nodes whose pin resolved no profile. The DAG then calls the
+gateway activity for retrieve/planner/generate/triage/report instead of
+the fixture-local shortcuts for nodes with a resolved profile; the HTTP
+test case itself still comes from the graph inputs and deterministic
+execution (typed model-generated cases arrive with the next interpreter
+version). The existing human approval gate is unchanged. Runs without any
+model profile behave exactly as before.
 
 The gateway activity revalidates the run binding (plan digest, component
 trust, profile pin, credential state), mirroring the triage dispatcher.
