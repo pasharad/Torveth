@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { jobStatus, type JobState } from './gateway'
 import { matchingRunners, resolveStart, type Environment, type Runner, type RunSelection } from './gateway'
 
 const env: Environment = {
@@ -10,6 +11,18 @@ const env: Environment = {
   adapters: ['http', 'pytest'],
 }
 const selected: RunSelection = { mode: 'environment', environment: env.id, adapter: 'pytest' }
+
+it('distinguishes every job lifecycle state, including an uncertain outcome', () => {
+  const states: JobState[] = ['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', 'OUTCOME_UNKNOWN']
+  expect(states.map((state) => jobStatus(state).label)).toEqual([
+    'Queued',
+    'Running',
+    'Completed',
+    'Execution failed',
+    'Cancelled',
+    'Outcome unknown',
+  ])
+})
 
 it('keeps the fixture request shape and sends environment requests without a scenario', () => {
   expect(resolveStart('v1', { mode: 'fixture', scenario: 'healthy' }, undefined)).toEqual({

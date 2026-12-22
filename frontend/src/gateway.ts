@@ -1,3 +1,5 @@
+import type { Scenario } from './run-model'
+
 export type Mode = 'local' | 'cloud'
 export type Adapter = 'http' | 'pytest'
 export type Target = { target: string; mode: Mode; adapters: string[] }
@@ -41,4 +43,33 @@ export function resolveStart(
   if (!environment || !adapter) return
   return { version, environment: environment.id, adapter }
 }
-import type { Scenario } from './run-model'
+export type JobState = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'OUTCOME_UNKNOWN'
+export type Job = {
+  id: string
+  node: string
+  runner: string | null
+  state: JobState
+  adapter: Adapter
+  mode: Mode
+  created_at: string
+  updated_at: string
+  error: string | null
+}
+export function jobStatus(state: JobState) {
+  switch (state) {
+    case 'QUEUED':
+      return { label: 'Queued', tone: 'warning' }
+    case 'RUNNING':
+      return { label: 'Running' }
+    case 'COMPLETED':
+      return { label: 'Completed', tone: 'success' }
+    case 'FAILED':
+      return { label: 'Execution failed', tone: 'error' }
+    case 'CANCELLED':
+      return { label: 'Cancelled' }
+    case 'OUTCOME_UNKNOWN':
+      return { label: 'Outcome unknown', tone: 'warning' }
+    default:
+      return { label: 'Status unknown', tone: 'warning' }
+  }
+}
