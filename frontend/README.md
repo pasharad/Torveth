@@ -18,7 +18,7 @@ Studio is the local browser interface for Torveth Control. It uses React, TypeSc
 6. Wait for the projection to show a pending approval, then approve or reject with a reason. Healthy checks return HTTP 200; the unavailable fixture returns HTTP 503 in a completed execution. You can also request cancellation and monitor its progress.
 7. Open **Execution path** for the pinned graph and projected node statuses. The condition’s recorded verdict identifies the selected output; edges with insufficient projection data remain unconfirmed. Open **Test report** for one row per HTTP node, inspect the expected and actual status and the evidence metadata, or download the current projection as JSON. The projection does not include the response body.
 
-The Workflows and Runs navigation lists are project-scoped. Selecting either destination without a project opens a project picker. Viewers can inspect existing data; editors and owners can save, publish, run, decide and cancel. Membership, provisioning and audit workflows remain outside Studio.
+The Workflows and Runs navigation lists are project-scoped. Selecting either destination without a project opens a project picker. Viewers can inspect existing data; editors and owners can save, publish, run, decide and cancel. Workspace owners manage membership under **Members**: provision teammates (the bearer token is shown once), change roles, disable principals, and read the audit trail. Provisioning more identities from the CLI (`control provision`) remains available for operators.
 
 ## Local and cloud execution
 

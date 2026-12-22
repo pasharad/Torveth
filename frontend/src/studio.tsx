@@ -8,6 +8,7 @@ const Workflows = lazy(() => import('./workflows'))
 const Runs = lazy(() => import('./runs'))
 const GatewayRegistry = lazy(() => import('./gateway-registry'))
 const IntelligenceView = lazy(() => import('./intelligence'))
+const MembersView = lazy(() => import('./members'))
 
 export function Studio({ actor, logout }: { actor: string; logout: () => void }) {
   const spaces = useRead<Workspace[]>('/workspaces')
@@ -43,6 +44,7 @@ export function Studio({ actor, logout }: { actor: string; logout: () => void })
             <NavLink to={`${base}/environments`}>Environments</NavLink>
             <NavLink to={`${base}/runners`}>Runners</NavLink>
             <NavLink to={`${base}/intelligence`}>Intelligence</NavLink>
+            {workspace.role === 'owner' && <NavLink to={`${base}/members`}>Members</NavLink>}
             <NavLink to={`${projectBase}/runs`}>Runs</NavLink>
           </nav>
         </>
@@ -88,7 +90,7 @@ export function Studio({ actor, logout }: { actor: string; logout: () => void })
         <Resource query={spaces} name="workspaces">
           {(items) =>
             workspace ? (
-              <WorkspaceView key={workspace.id} workspace={workspace} base={base} />
+              <WorkspaceView key={workspace.id} workspace={workspace} base={base} actor={actor} />
             ) : (
               <>
                 <Header path="Studio" title="Workspaces">
@@ -129,9 +131,23 @@ export function Studio({ actor, logout }: { actor: string; logout: () => void })
   )
 }
 
-function WorkspaceView({ workspace, base }: { workspace: Workspace; base: string }) {
+function WorkspaceView({
+  workspace,
+  base,
+  actor,
+}: {
+  workspace: Workspace
+  base: string
+  actor: string
+}) {
   const { pathname } = useLocation()
   if (pathname === `${base}/components`) return <Components workspace={workspace} base={base} />
+  if (pathname === `${base}/members`)
+    return (
+      <Suspense fallback={<p role="status">Loading members…</p>}>
+        <MembersView key={workspace.id} workspace={workspace} base={base} actor={actor} />
+      </Suspense>
+    )
   if (pathname === `${base}/intelligence`)
     return (
       <Suspense fallback={<p role="status">Loading intelligence…</p>}>

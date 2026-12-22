@@ -58,7 +58,7 @@ For a single-user macOS development setup, install Go 1.25+, Node 22.12+ with np
 1. `make doctor` — fix any MISSING lines.
 2. `make up` (or `make sdk-up` for the SDK example workers) — builds both services, migrates a private socket-only PostgreSQL cluster, and serves the built Studio at `http://127.0.0.1:5173`.
 3. Copy the local token (`jq -j .token bin/manual/owner.json | pbcopy` on macOS; elsewhere open the file and copy the `token` value) and paste it into Studio's sign-in form. It is kept only in memory — reloading the page asks again.
-4. Create a workspace and project, approve the bundled Eino component under **Components**, then create, publish, and run a workflow from the [Studio guide](frontend/README.md).
+4. Create a workspace and project, approve the bundled Eino component under **Components**, then create, publish, and run a workflow from the [Studio guide](frontend/README.md). Owners can invite teammates under **Members** and configure model providers (offline, or your own Anthropic/OpenAI-compatible endpoint) under **Intelligence**.
 
 Daily helpers: `make status` (now also shows how many workspaces/principals are stored locally), `make logs`, `make down`. `make down` preserves state; to start completely clean, `TORVETH_CONFIRM_RESET=1 make reset` stops the stack and deletes the local data directory. For a separate instance set `TORVETH_LOCAL_DIR` to a short private directory for all commands. Ports are shared; run one stack at a time. This is a trusted local development environment with unauthenticated loopback runtimes.
 

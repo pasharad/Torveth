@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -200,6 +201,42 @@ func TestIntelligenceJourney(t *testing.T) {
 	for _, o := range tinyOutputs {
 		require.Equal(t, "knowledge-retriever", o.Agent)
 	}
+
+	// Remote provider: an anthropic-compatible endpoint configured per
+	// workspace. Profiles require a credential; charged agents call the
+	// endpoint server-side and record provider-reported usage.
+	var remoteCalls atomic.Int32
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteCalls.Add(1)
+		if r.URL.Path != "/anthropic/v1/messages" || r.Header.Get("x-api-key") != "test-secret-value-123" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"remote model summary"}],"usage":{"input_tokens":13,"output_tokens":7}}`))
+	}))
+	defer fake.Close()
+	remoteProvider := idOf(ws+"/model-providers", fmt.Sprintf(`{"name":"gateway-remote","kind":"anthropic","base_url":%q}`, fake.URL+"/anthropic"))
+	check(owner, "POST", ws+"/model-providers", `{"name":"bad-url","kind":"anthropic","base_url":"http://203.0.113.10/v1"}`, "", 400)
+	check(owner, "POST", ws+"/model-profiles", fmt.Sprintf(`{"name":"remote-nocred","provider":%q,"model":"aion/auto"}`, remoteProvider), "", 400)
+	remoteProfile := idOf(ws+"/model-profiles", fmt.Sprintf(`{"name":"qa-remote","provider":%q,"model":"aion/auto","credential":%q,"token_budget":100000}`, remoteProvider, credID))
+	remoteRun := startRun(remoteProfile, "intel-remote")
+	waitState(remoteRun, "WAITING_APPROVAL")
+	approve(remoteRun)
+	waitState(remoteRun, "COMPLETED")
+	require.GreaterOrEqual(t, remoteCalls.Load(), int32(4), "planner, generator, failure-analysis, report should call the provider")
+	code, b = call(owner, "GET", project+"/runs/"+remoteRun+"/intelligence", "", "")
+	require.Equal(t, 200, code, "%s", b)
+	require.NoError(t, json.Unmarshal(b, &outputs))
+	sawRemote := 0
+	for _, o := range outputs {
+		if o.Provider == "gateway-remote" && o.Agent != "knowledge-retriever" {
+			sawRemote++
+			require.Equal(t, "remote model summary", o.Output.Summary)
+		}
+	}
+	require.GreaterOrEqual(t, sawRemote, 4)
+	code, b = call(owner, "GET", ws+"/model-usage", "", "")
+	require.Contains(t, string(b), "aion/auto")
 
 	// Revoked credential blocks new runs pinning the profile.
 	check(owner, "PUT", ws+"/credentials/"+credID, `{"revoked":true}`, "", 200)

@@ -206,11 +206,12 @@ components:
         created_at: *timestamp
     ModelProvider:
       type: object
-      required: [id, name, kind, enabled, created_at]
+      required: [id, name, kind, base_url, enabled, created_at]
       properties:
         id: *uuid
         name: *name
-        kind: {type: string, enum: [offline]}
+        kind: {type: string, enum: [offline, anthropic, openai]}
+        base_url: {type: string, description: Remote endpoint root; empty for offline providers}
         enabled: {type: boolean}
         created_at: *timestamp
     ModelProfile:
@@ -329,6 +330,22 @@ paths:
         content:
           application/json:
             schema: {type: object, required: [role], properties: {role: {type: string, enum: [viewer, editor, removed]}}}
+      responses: *one
+  /v1/workspaces/{workspace}/principals:
+    parameters: [*ws]
+    post:
+      summary: Provision a principal with a one-time bearer token and assign a workspace role (owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name], properties: {name: *name, role: {type: string, enum: [owner, editor, viewer], default: viewer}}}
+      responses: *one
+  /v1/workspaces/{workspace}/principals/{id}:
+    parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    put:
+      summary: Disable or re-enable a principal in this workspace (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [disabled], properties: {disabled: {type: boolean}}}}}}
       responses: *one
   /v1/workspaces/{workspace}/audit:
     parameters: [*ws]
@@ -543,8 +560,8 @@ paths:
                 items: {$ref: '#/components/schemas/ModelProvider'}
         default: *error
     post:
-      summary: Register an offline model provider (owner only)
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: *name, kind: {enum: [offline]}}}}}}
+      summary: Register a model provider (owner only); remote kinds require an https base_url (http only for loopback)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: *name, kind: {enum: [offline, anthropic, openai]}, base_url: {type: string, maxLength: 512}}}}}}
       responses: *idResult
   /v1/workspaces/{workspace}/model-providers/{id}:
     parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
