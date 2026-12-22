@@ -62,6 +62,19 @@ SERVICES = {
     ],
     **EXAMPLES,
     "worker": [str(BIN / "control"), "worker"],
+    "gateway": [
+        str(BIN / "control"),
+        "gateway",
+        str(DATA / "gateway.crt"),
+        str(DATA / "gateway.key"),
+    ],
+    "runner": [
+        str(BIN / "runner"),
+        "--credential",
+        str(DATA / "runner.json"),
+        "--ca",
+        str(DATA / "gateway.crt"),
+    ],
     "api": [str(BIN / "control"), "serve"],
     "studio": [
         "node",
@@ -194,6 +207,7 @@ def up(examples=False):
         "createdb",
         "psql",
         "uv",
+        "openssl",
         TEMPORAL,
     ]:
         if not shutil.which(binary):
@@ -208,8 +222,31 @@ def up(examples=False):
         BIN / "interop/bin/python",
         "-r",
         "contracts/requirements-interop.txt",
+        "-r",
+        "contracts/requirements-runner.txt",
     )
-    for target in ["control", "eino-fixture"]:
+    if not (DATA / "gateway.crt").exists():
+        run(
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-days",
+            "365",
+            "-subj",
+            "/CN=Torveth local execution gateway",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-keyout",
+            DATA / "gateway.key",
+            "-out",
+            DATA / "gateway.crt",
+        )
+    for target in ["control", "eino-fixture", "runner"]:
         run("go", "build", "-o", BIN / target, "./cmd/" + target)
     if examples:
         install_examples()
@@ -263,6 +300,8 @@ def up(examples=False):
         for name in SERVICES:
             if name in EXAMPLES and not examples:
                 continue
+            if name == "runner" and not (DATA / "runner.json").exists():
+                continue
             child = launch(name)
             started.append(name)
             children.append(child)
@@ -303,6 +342,29 @@ if __name__ == "__main__":
     names = ["postgres", *SERVICES]
     if sys.argv[1] in ("up", "sdk-up"):
         up(sys.argv[1] == "sdk-up")
+    elif sys.argv[1] == "enroll":
+        if not active("gateway") or not all(
+            os.environ.get(k) for k in ("WORKSPACE", "TARGET", "ENDPOINT")
+        ):
+            sys.exit(
+                "Start with make up; pass WORKSPACE, TARGET and ENDPOINT to make enroll"
+            )
+        with (DATA / "runner.json").open("xb") as output:
+            try:
+                run(
+                    BIN / "control",
+                    "enroll",
+                    os.environ["WORKSPACE"],
+                    "local",
+                    os.environ["TARGET"],
+                    "local",
+                    os.environ["ENDPOINT"],
+                    stdout=output,
+                )
+            except subprocess.CalledProcessError:
+                (DATA / "runner.json").unlink()
+                sys.exit("Enrollment failed; verify the workspace and target")
+        launch("runner")
     elif sys.argv[1] == "down":
         for name in reversed(names):
             stop(name)
