@@ -53,6 +53,33 @@ that boundary helps avoid false reports:
   but there is no OS-level memory or process isolation in the local
   adapters. Do not run untrusted code through them.
 
+## Provider credentials and egress
+
+Workspace owners can configure remote model providers (Anthropic- or
+OpenAI-compatible endpoints) with their own API keys. The security model:
+
+- Secrets are write-only over the API (only SHA-256 fingerprints are ever
+  listed) and are stored AES-256-GCM-encrypted at rest, bound to their
+  workspace and credential ID. The master key lives outside the database:
+  `TORVETH_CREDENTIAL_KEY` (base64, 32 bytes) or a 0600 key file
+  (`TORVETH_CREDENTIAL_KEY_FILE`, defaulting to `credential.key` in the
+  local data directory). Protect it like a credential and back it up with
+  the database — losing it means recreating every stored credential.
+  Upgrading a database that holds legacy plaintext credentials re-encrypts
+  them during migration and fails closed if no key is configured.
+- Keys are decrypted only server-side, only to set the outbound provider
+  header, and never appear in API responses, logs, audit entries, plan
+  JSON, Temporal history, artifacts, or prompts.
+- A configured base URL is an SSRF surface: destinations are validated at
+  creation (HTTPS; no userinfo/query/fragment) and again at dial time.
+  Private, loopback, link-local, and cloud-metadata addresses are refused
+  unless the operator sets `TORVETH_ALLOW_LOCAL_PROVIDERS=1` for trusted
+  local endpoints (Ollama, test fakes); metadata targets stay blocked
+  regardless. Redirects are never followed.
+- Prompts sent to a remote provider contain the workflow target, path,
+  recorded results, and cited knowledge excerpts — configure only
+  endpoints you trust with that data.
+
 In-scope reports include authentication or authorization bypasses in the
 control API, approval/hash-binding flaws that let an unapproved plan run,
 runner credential or target-alias confusion, and path traversal or
