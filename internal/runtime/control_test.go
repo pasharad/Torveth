@@ -296,9 +296,13 @@ func TestControlPlane(t *testing.T) {
 			if os.Getenv("TORVETH_TEST_BROWSER") == "1" {
 				adapters = append(adapters, "playwright")
 			}
-			for index, adapter := range adapters {
+			for index, adapter := range append(adapters, "disconnect") {
+				key := adapter
+				if key == "disconnect" {
+					adapter = "http"
+				}
 				payload := fmt.Sprintf(`{"version":%q,"environment":%q,"adapter":%q}`, version, environment, adapter)
-				jobRun := check(owner, "POST", runs, payload, adapter, 200)["id"].(string)
+				jobRun := check(owner, "POST", runs, payload, key, 200)["id"].(string)
 				wait(jobRun, "WAITING_APPROVAL")
 				url := runs + "/" + jobRun
 				before := check(owner, "GET", url, "", "", 200)
@@ -311,6 +315,20 @@ func TestControlPlane(t *testing.T) {
 					var ok bool
 					return store.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE run=$1 AND state='QUEUED')`, jobRun).Scan(&ok) == nil && ok
 				}, 5*time.Second, 50*time.Millisecond)
+				if key == "disconnect" {
+					// A runner disappeared after admission. Advance the stored deadline
+					// instead of waiting for a real disconnect or rerunning the GET.
+					_, err = store.Exec(ctx, `UPDATE jobs SET runner=$1,lease=gen_random_uuid(),state='RUNNING',expires_at=now()-interval '1 second' WHERE run=$2`, credentials["id"], jobRun)
+					require.NoError(t, err)
+					monitor, stop := context.WithCancel(ctx)
+					defer stop()
+					go api.Monitor(monitor)
+					wait(jobRun, "OUTCOME_UNKNOWN")
+					stop()
+					require.NoError(t, client.Poll(ctx))
+					require.EqualValues(t, index, hits.Load())
+					continue
+				}
 				require.NoError(t, client.Poll(ctx))
 				require.NoError(t, client.Poll(ctx))
 				wait(jobRun, "COMPLETED")
@@ -330,6 +348,11 @@ func TestControlPlane(t *testing.T) {
 					code, data = call(viewer, "GET", path, "", "")
 					require.Equal(t, 200, code)
 					require.Equal(t, file.Digest, fmt.Sprintf("sha256:%x", sha256.Sum256(data)))
+					if file.Kind == "log" {
+						_, err = store.Exec(ctx, "DELETE FROM artifact_objects WHERE artifact=$1", file.ID)
+						require.NoError(t, err)
+						check(viewer, "GET", path, "", "", 410)
+					}
 					if file.Kind == "screenshot" {
 						require.True(t, bytes.HasPrefix(data, []byte("\x89PNG")))
 					} else {
