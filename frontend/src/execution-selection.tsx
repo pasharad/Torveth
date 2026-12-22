@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import { useRead } from './control'
 import {
   adapterLabel,
-  localAdapters,
+  allowedAdapters,
   matchingRunners,
   type Environment,
   type Runner,
@@ -15,24 +15,37 @@ import './gateway.css'
 
 export function ExecutionDetails({ execution }: { execution: Execution }) {
   return (
-    <dl className="gateway-facts">
-      <div>
-        <dt>Environment</dt>
-        <dd>{execution.name}</dd>
-      </div>
-      <div>
-        <dt>Target alias</dt>
-        <dd>{execution.target}</dd>
-      </div>
-      <div>
-        <dt>Adapter</dt>
-        <dd>{adapterLabel(execution.adapter)}</dd>
-      </div>
-      <div>
-        <dt>Mode</dt>
-        <dd>{execution.mode}</dd>
-      </div>
-    </dl>
+    <>
+      <dl className="gateway-facts">
+        <div>
+          <dt>Environment</dt>
+          <dd>{execution.name}</dd>
+        </div>
+        <div>
+          <dt>Target alias</dt>
+          <dd>{execution.target}</dd>
+        </div>
+        <div>
+          <dt>Adapter</dt>
+          <dd>{adapterLabel(execution.adapter)}</dd>
+        </div>
+        <div>
+          <dt>Mode</dt>
+          <dd>{execution.mode}</dd>
+        </div>
+      </dl>
+      {execution.mode === 'cloud' && (
+        <p className="notice">
+          Cloud HTTP requires a cloud runner for this target alias. There is no local or fixture fallback.
+        </p>
+      )}
+      {execution.adapter === 'playwright' && (
+        <p className="notice">
+          Playwright checks the approved static page’s HTTP status and captures a screenshot. JavaScript and
+          secondary requests are disabled.
+        </p>
+      )}
+    </>
   )
 }
 
@@ -47,10 +60,10 @@ export function ExecutionSelection({
   change: (next: RunSelection) => void
   environments: UseQueryResult<Environment[]>
 }) {
-  const items = environments.data?.filter((e) => e.mode === 'local') ?? []
+  const items = environments.data ?? []
   const current =
     selection.mode === 'environment' ? items.find((e) => e.id === selection.environment) : undefined
-  const adapters = current?.enabled ? localAdapters(current) : []
+  const adapters = current?.enabled ? allowedAdapters(current) : []
   const adapter = selection.mode === 'environment' ? adapters.find((a) => a === selection.adapter) : undefined
   return (
     <>
@@ -106,12 +119,12 @@ export function ExecutionSelection({
                         <option
                           key={env.id}
                           value={env.id}
-                          disabled={!env.enabled || !localAdapters(env).length}
+                          disabled={!env.enabled || !allowedAdapters(env).length}
                         >
-                          {env.name} / {env.target}
+                          {env.name} / {env.target} / {env.mode}
                           {!env.enabled
                             ? ' (disabled)'
-                            : !localAdapters(env).length
+                            : !allowedAdapters(env).length
                               ? ' (no supported adapters)'
                               : ''}
                         </option>
@@ -145,13 +158,13 @@ export function ExecutionSelection({
                       <RunnerAvailability base={base} environment={current} adapter={adapter} />
                     </>
                   )}
-                  {!items.some((env) => env.enabled && localAdapters(env).length > 0) && (
-                    <p>No enabled local environments support HTTP or pytest. Contact a workspace owner.</p>
+                  {!items.some((env) => env.enabled && allowedAdapters(env).length > 0) && (
+                    <p>No enabled environments have a supported adapter. Contact a workspace owner.</p>
                   )}
                 </>
               ) : (
                 <p>
-                  No local environments available. A workspace owner can{' '}
+                  No environments available. A workspace owner can{' '}
                   <Link to={`${base}/environments`}>create an environment</Link>.
                 </p>
               )

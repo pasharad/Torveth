@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { type Workspace, type Identified, useRead, useWrite, validName } from './control'
-import { adapterLabel, localAdapters, type Environment, type Runner, type Target } from './gateway'
+import { adapterLabel, allowedAdapters, type Environment, type Runner, type Target } from './gateway'
 import { date } from './run-model'
 import { Badge, Dialog, ErrorNotice, Header, Resource } from './ui'
 import './gateway.css'
@@ -95,7 +95,7 @@ export default function GatewayRegistry({ base, workspace, kind }: RegistryProps
                       </div>
                       <div>
                         <dt>Adapters</dt>
-                        <dd>{item.adapters.map(adapterLabel).join(', ') || 'None available'}</dd>
+                        <dd>{allowedAdapters(item).map(adapterLabel).join(', ') || 'None available'}</dd>
                       </div>
                       {runner && (
                         <div>
@@ -108,7 +108,7 @@ export default function GatewayRegistry({ base, workspace, kind }: RegistryProps
                       <small>
                         {runner ? 'Runner' : 'Environment'} ID: {item.id}
                       </small>
-                      {owner && item.mode === 'local' && (
+                      {owner && (
                         <button disabled={registry.isError} onClick={() => setSelected(item)}>
                           {item.enabled ? 'Disable' : 'Enable'} {noun}
                         </button>
@@ -121,7 +121,7 @@ export default function GatewayRegistry({ base, workspace, kind }: RegistryProps
           ) : (
             <p>
               {runnerView
-                ? 'No runners enrolled. An operator can enroll a local runner with the CLI.'
+                ? 'No runners enrolled. An operator can enroll a runner with the CLI.'
                 : owner
                   ? 'No environments yet. Create one from an approved target.'
                   : 'No environments yet. A workspace owner can create one.'}
@@ -151,7 +151,7 @@ export default function GatewayRegistry({ base, workspace, kind }: RegistryProps
 
 function CreateEnvironment({ base, close, done }: { base: string; close: () => void; done: () => void }) {
   const targets = useRead<Target[]>(`${base}/targets`)
-  const allowed = targets.data?.filter((t) => localAdapters(t).length) ?? []
+  const allowed = targets.data?.filter((t) => allowedAdapters(t).length) ?? []
   const [name, setName] = useState('')
   const [target, setTarget] = useState('')
   const [invalid, setInvalid] = useState(false)
@@ -164,8 +164,8 @@ function CreateEnvironment({ base, close, done }: { base: string; close: () => v
   return (
     <Dialog title="Create environment" close={close} busy={create.isPending}>
       <p>
-        Select an operator-approved local target. The operator manages addresses and credentials outside
-        Studio.
+        Select an operator-approved local or cloud target. The operator manages addresses and credentials
+        outside Studio.
       </p>
       <small>* Required</small>
       <form
@@ -217,13 +217,13 @@ function CreateEnvironment({ base, close, done }: { base: string; close: () => v
                   <option value="">Select a target alias</option>
                   {allowed.map((t) => (
                     <option key={t.target} value={t.target}>
-                      {t.target} / {localAdapters(t).map(adapterLabel).join(', ')}
+                      {t.target} / {t.mode} / {allowedAdapters(t).map(adapterLabel).join(', ')}
                     </option>
                   ))}
                 </select>
               </label>
             ) : (
-              <p>No approved local targets available. Ask an operator to configure one.</p>
+              <p>No approved targets available. Ask an operator to configure one.</p>
             )
           }
         </Resource>
