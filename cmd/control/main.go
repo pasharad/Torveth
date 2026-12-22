@@ -29,7 +29,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	usage := errors.New("usage: control migrate | provision NAME | serve | worker")
+	usage := errors.New("usage: control migrate | provision NAME | serve | worker | enroll WORKSPACE NAME TARGET MODE ENDPOINT")
 	if len(args) == 0 {
 		return usage
 	}
@@ -39,6 +39,15 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer store.Close()
 	switch args[0] {
+	case "enroll":
+		if len(args) != 6 {
+			return usage
+		}
+		credential, err := store.Enroll(ctx, args[1], args[2], args[3], args[4], args[5])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(credential)
 	case "migrate":
 		return store.Migrate(ctx)
 	case "provision":
