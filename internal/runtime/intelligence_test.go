@@ -33,6 +33,10 @@ func TestIntelligenceJourney(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
+	// Remote-provider journeys use a loopback fake endpoint and encrypted
+	// credentials; the operator opt-in and a test key are scoped to this test.
+	t.Setenv("TORVETH_ALLOW_LOCAL_PROVIDERS", "1")
+	t.Setenv("TORVETH_CREDENTIAL_KEY", "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=")
 	store, err := control.Open(ctx, dsn)
 	require.NoError(t, err)
 	defer store.Close()
@@ -207,6 +211,14 @@ func TestIntelligenceJourney(t *testing.T) {
 	// endpoint server-side and record provider-reported usage.
 	var remoteCalls atomic.Int32
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/anthropic/v1/models" {
+			if r.Header.Get("x-api-key") != "test-secret-value-123" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"id":"zai/glm-5.3"},{"id":"aion/auto"}]}`))
+			return
+		}
 		remoteCalls.Add(1)
 		if r.URL.Path != "/anthropic/v1/messages" || r.Header.Get("x-api-key") != "test-secret-value-123" {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -237,6 +249,33 @@ func TestIntelligenceJourney(t *testing.T) {
 	require.GreaterOrEqual(t, sawRemote, 4)
 	code, b = call(owner, "GET", ws+"/model-usage", "", "")
 	require.Contains(t, string(b), "aion/auto")
+	// The sentinel secret must not leak into stored or returned run data.
+	for name, body := range map[string][]byte{
+		"intelligence": func() []byte {
+			_, bb := call(owner, "GET", project+"/runs/"+remoteRun+"/intelligence", "", "")
+			return bb
+		}(),
+		"run":   func() []byte { _, bb := call(owner, "GET", project+"/runs/"+remoteRun, "", ""); return bb }(),
+		"audit": func() []byte { _, bb := call(owner, "GET", ws+"/audit", "", ""); return bb }(),
+	} {
+		require.NotContains(t, string(body), "test-secret-value-123", "%s leaks the provider secret", name)
+	}
+	// Provider test + models endpoints, and delete rules.
+	code, b = call(owner, "POST", ws+"/model-providers/"+remoteProvider+"/test", fmt.Sprintf(`{"credential":%q,"model":"aion/auto"}`, credID), "")
+	require.Equal(t, 200, code, "%s", b)
+	require.Contains(t, string(b), "latency_ms")
+	require.NotContains(t, string(b), "test-secret-value-123")
+	code, b = call(owner, "POST", ws+"/model-providers/"+remoteProvider+"/models", fmt.Sprintf(`{"credential":%q}`, credID), "")
+	require.Equal(t, 200, code, "%s", b)
+	require.Contains(t, string(b), "aion/auto")
+	require.Contains(t, string(b), "zai/glm-5.3")
+	code, _ = call(owner, "DELETE", ws+"/model-providers/"+remoteProvider, "", "")
+	require.Equal(t, 409, code, "referenced provider must not delete")
+	spare := idOf(ws+"/model-providers", `{"name":"spare-offline","kind":"offline"}`)
+	code, _ = call(owner, "DELETE", ws+"/model-providers/"+spare, "", "")
+	require.Equal(t, 200, code)
+	code, _ = call(owner, "DELETE", ws+"/model-providers/"+spare, "", "")
+	require.Equal(t, 404, code)
 
 	// Revoked credential blocks new runs pinning the profile.
 	check(owner, "PUT", ws+"/credentials/"+credID, `{"revoked":true}`, "", 200)

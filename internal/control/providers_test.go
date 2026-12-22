@@ -6,43 +6,64 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 
 func TestValidBaseURL(t *testing.T) {
-	valid := []string{
+	public := []string{
 		"https://ai.snapp.tech/anthropic",
 		"https://api.anthropic.com",
 		"https://gateway.example.com/v1",
+	}
+	for _, raw := range public {
+		if !validBaseURL(raw, false) || !validBaseURL(raw, true) {
+			t.Errorf("rejected valid %q", raw)
+		}
+	}
+	// Non-public destinations need the operator opt-in.
+	localOnly := []string{
 		"http://127.0.0.1:11434",
 		"http://localhost:8080/v1",
+		"https://127.0.0.1:8443/v1",
+		"http://192.168.1.10:8080/v1",
+		"https://10.0.0.5/v1",
 	}
-	for _, raw := range valid {
-		if !validBaseURL(raw) {
-			t.Errorf("rejected valid %q", raw)
+	for _, raw := range localOnly {
+		if validBaseURL(raw, false) {
+			t.Errorf("accepted %q without local-provider opt-in", raw)
+		}
+		if !validBaseURL(raw, true) {
+			t.Errorf("rejected %q with local-provider opt-in", raw)
 		}
 	}
 	invalid := []string{
 		"",
-		"http://192.168.1.10:8080/v1", // http only for loopback
-		"http://gateway.example.com",
 		"https://user:pass@example.com",
 		"https://example.com/v1?key=1",
 		"https://example.com/v1#frag",
 		"https://169.254.169.254/latest",
 		"https://metadata.google.internal/computeMetadata/",
+		"http://metadata.google.internal/",
 		"ftp://example.com",
 		"https://example.com/a/../b",
 		"https://example.com/a//b",
+		"https://0.0.0.0/v1",
 	}
 	for _, raw := range invalid {
-		if validBaseURL(raw) {
+		if validBaseURL(raw, false) || validBaseURL(raw, true) {
 			t.Errorf("accepted invalid %q", raw)
 		}
+	}
+	// Plain http to a public name is refused without the opt-in; with the
+	// opt-in the dial guard decides based on the resolved addresses.
+	if validBaseURL("http://gateway.example.com", true) != true || validBaseURL("http://gateway.example.com", false) {
+		t.Error("http public name gating wrong")
 	}
 }
 
 func TestCallModelAnthropic(t *testing.T) {
+	t.Setenv("TORVETH_ALLOW_LOCAL_PROVIDERS", "1")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/anthropic/v1/messages" {
 			t.Errorf("path = %s", r.URL.Path)
@@ -74,6 +95,7 @@ func TestCallModelAnthropic(t *testing.T) {
 }
 
 func TestCallModelOpenAIAndRejection(t *testing.T) {
+	t.Setenv("TORVETH_ALLOW_LOCAL_PROVIDERS", "1")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
 			t.Errorf("path = %s", r.URL.Path)
@@ -98,7 +120,74 @@ func TestCallModelOpenAIAndRejection(t *testing.T) {
 	}))
 	defer bad.Close()
 	_, _, _, err = callModel(context.Background(), "openai", bad.URL, "m", "x", "api-key", "", "p")
-	if !errors.Is(err, errProviderRejected) {
-		t.Fatalf("401 error = %v, want errProviderRejected", err)
+	if !errors.Is(err, errProviderAuth) {
+		t.Fatalf("401 error = %v, want errProviderAuth", err)
+	}
+}
+
+func TestProviderSSRFGuardBlocksLoopback(t *testing.T) {
+	t.Setenv("TORVETH_ALLOW_LOCAL_PROVIDERS", "")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"should not happen"}}]}`))
+	}))
+	defer srv.Close()
+	_, _, _, err := callModel(context.Background(), "openai", srv.URL, "m", "x", "api-key", "", "p")
+	if !errors.Is(err, errProviderBlocked) {
+		t.Fatalf("loopback error = %v, want errProviderBlocked", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("guarded provider received %d request(s)", hits.Load())
+	}
+}
+
+func TestCallModelRateLimitRetry(t *testing.T) {
+	t.Setenv("TORVETH_ALLOW_LOCAL_PROVIDERS", "1")
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) < 3 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"slow down"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"after retry"}}]}`))
+	}))
+	defer srv.Close()
+	text, _, _, err := callModel(context.Background(), "openai", srv.URL, "m", "x", "api-key", "", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "after retry" || calls.Load() != 3 {
+		t.Fatalf("got %q after %d calls", text, calls.Load())
+	}
+
+	always := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer always.Close()
+	_, _, _, err = callModel(context.Background(), "openai", always.URL, "m", "x", "api-key", "", "p")
+	if !errors.Is(err, errProviderRateLimited) {
+		t.Fatalf("persistent 429 error = %v, want errProviderRateLimited", err)
+	}
+}
+
+func TestListModels(t *testing.T) {
+	t.Setenv("TORVETH_ALLOW_LOCAL_PROVIDERS", "1")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"zai/glm-5.3"},{"id":"aion/auto"},{"id":"zai/glm-5.3"}]}`))
+	}))
+	defer srv.Close()
+	models, err := listModels(context.Background(), "openai", srv.URL, "x", "bearer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 2 || models[0] != "aion/auto" || models[1] != "zai/glm-5.3" {
+		t.Fatalf("models = %v", models)
 	}
 }

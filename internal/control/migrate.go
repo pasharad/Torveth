@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"embed"
 	"errors"
+	"fmt"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -39,6 +41,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
+			if f.Name() == "012_credential_drop_plaintext.sql" {
+				if err := s.backfillCredentialSecrets(ctx, tx); err != nil {
+					return err
+				}
+			}
 			if _, err = tx.Exec(ctx, string(body)); err != nil {
 				return err
 			}
@@ -48,4 +55,52 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+// backfillCredentialSecrets re-encrypts legacy plaintext credential rows
+// before migration 012 drops the plaintext column. With no plaintext rows
+// it is a no-op and no key is required; with rows but no resolvable key it
+// fails closed and the enclosing transaction rolls back unchanged.
+func (s *Store) backfillCredentialSecrets(ctx context.Context, tx pgx.Tx) error {
+	var pending int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM credential_secrets WHERE ciphertext IS NULL`).Scan(&pending); err != nil {
+		return err
+	}
+	if pending == 0 {
+		return nil
+	}
+	key, err := s.credentialKey()
+	if err != nil {
+		return fmt.Errorf("cannot migrate %d plaintext credential(s): %w (set TORVETH_CREDENTIAL_KEY or TORVETH_CREDENTIAL_KEY_FILE, or place credential.key in the local data directory)", pending, err)
+	}
+	rows, err := tx.Query(ctx, `SELECT workspace::text,id::text,secret FROM credential_secrets WHERE ciphertext IS NULL`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type legacy struct {
+		workspace, id string
+		secret        []byte
+	}
+	var batch []legacy
+	for rows.Next() {
+		var r legacy
+		if err := rows.Scan(&r.workspace, &r.id, &r.secret); err != nil {
+			return err
+		}
+		batch = append(batch, r)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, r := range batch {
+		ciphertext, err := encryptSecret(key, r.workspace, r.id, r.secret)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE credential_secrets SET ciphertext=$3 WHERE workspace=$1 AND id=$2`, r.workspace, r.id, ciphertext); err != nil {
+			return err
+		}
+	}
+	return nil
 }

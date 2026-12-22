@@ -245,6 +245,24 @@ def status_counts():
         print(f"data     {out} in {DATA} (make reset wipes this)")
 
 
+def ensure_credential_key():
+    path = DATA / "credential.key"
+    if not path.exists():
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, os.urandom(32))
+        finally:
+            os.close(fd)
+        print(f"Generated credential encryption key: {path}")
+    if "TORVETH_CREDENTIAL_KEY" not in os.environ:
+        ENV["TORVETH_CREDENTIAL_KEY_FILE"] = str(path)
+    print(
+        f"Credential key: {path} — back it up with {DATA}; losing it means "
+        "stored provider credentials must be recreated. Set "
+        "TORVETH_CREDENTIAL_KEY to override."
+    )
+
+
 def install_examples():
     run(
         "uv", "pip", "install", "--python", BIN / "interop/bin/python", "--no-deps", "."
@@ -357,6 +375,7 @@ def up(examples=False):
         ).stdout
         if not exists.strip():
             run("createdb", "torveth")
+        ensure_credential_key()
         run(BIN / "control", "migrate")
         if not (DATA / "owner.json").exists():
             owner = run(

@@ -4,6 +4,8 @@ const FP = 'sha256:' + 'a'.repeat(64)
 const DIG = 'sha256:' + 'b'.repeat(64)
 let startBody: Record<string, unknown> | null = null
 let providerBody: Record<string, unknown> | null = null
+let testBody: Record<string, unknown> | null = null
+let modelsBody: Record<string, unknown> | null = null
 
 async function mockApi(page: Page) {
   await page.route('**/v1/**', async (route) => {
@@ -28,6 +30,22 @@ async function mockApi(page: Page) {
       ])
     if (p.endsWith('/credentials') && method === 'POST')
       return json({ id: 'cred-2', fingerprint: 'sha256:' + 'c'.repeat(64) })
+    if (p.endsWith('/model-providers/prov-1/test') && method === 'POST') {
+      testBody = route.request().postDataJSON()
+      return json({ ok: true, model: 'model-a1', latency_ms: 123 })
+    }
+    if (p.endsWith('/model-providers/prov-1/models') && method === 'POST') {
+      modelsBody = route.request().postDataJSON()
+      return json({ models: ['model-a1', 'model-b2'] })
+    }
+    if (p.endsWith('/model-providers/prov-1') && method === 'DELETE')
+      return json(
+        {
+          error: 'provider is referenced by 1 model profile(s); disable or delete those profiles first',
+          request_id: 'req-del-1',
+        },
+        409,
+      )
     if (p.endsWith('/model-providers') && method === 'POST') {
       providerBody = route.request().postDataJSON()
       return json({ id: 'prov-2' })
@@ -237,4 +255,51 @@ test('owner creates an anthropic-compatible provider with a base URL', async ({ 
     kind: 'anthropic',
     base_url: 'https://ai.snapp.tech/anthropic',
   })
+})
+
+test('test connection sends credential and model and shows latency', async ({ page }) => {
+  await mockApi(page)
+  await signIn(page)
+  await clickNav(page, 'Intelligence')
+  await page.getByRole('button', { name: 'Test connection' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Test connection' })
+  await expect(dialog.getByLabel(/Credential/)).toHaveValue('cred-1')
+  await dialog.getByLabel(/Model/).fill('model-a1')
+  await dialog.getByRole('button', { name: 'Test connection' }).click()
+  await expect(page.getByText(/Connected in 123 ms/)).toBeVisible()
+  expect(testBody).toMatchObject({ credential: 'cred-1', model: 'model-a1' })
+})
+
+test('fetch models populates the datalist for manual model entry', async ({ page }) => {
+  await mockApi(page)
+  await signIn(page)
+  await clickNav(page, 'Intelligence')
+  await page.getByRole('button', { name: 'Test connection' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Test connection' })
+  await dialog.getByRole('button', { name: 'Fetch models' }).click()
+  await expect(dialog.getByText(/Fetched 2 models/)).toBeVisible()
+  const options = dialog.locator('datalist option')
+  await expect(options).toHaveCount(2)
+  expect(await options.nth(0).getAttribute('value')).toBe('model-a1')
+  expect(await options.nth(1).getAttribute('value')).toBe('model-b2')
+  await dialog.getByLabel(/Model/).fill('typed-manually')
+  await expect(dialog.getByLabel(/Model/)).toHaveValue('typed-manually')
+  expect(modelsBody).toMatchObject({ credential: 'cred-1' })
+})
+
+test('deleting a referenced provider surfaces the 409 server message in the dialog', async ({ page }) => {
+  await mockApi(page)
+  await signIn(page)
+  await clickNav(page, 'Intelligence')
+  await page.getByRole('button', { name: 'Delete provider' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Delete provider' })
+  await expect(dialog.getByText('offline-local')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Delete provider' }).click()
+  await expect(
+    dialog.getByText(/provider is referenced by 1 model profile\(s\)/),
+  ).toBeVisible()
+  await expect(dialog).toBeVisible()
+  await expect(
+    page.getByRole('region', { name: 'Model providers' }).getByText('offline-local'),
+  ).toBeVisible()
 })

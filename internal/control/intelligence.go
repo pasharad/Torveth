@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -184,7 +185,15 @@ func (a *API) intelligence(m *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := q.tx.Exec(q, `INSERT INTO credential_secrets(workspace,id,secret) VALUES($1,$2,$3)`, q.workspace, id, []byte(in.Secret)); err != nil {
+		key, kerr := a.Store.credentialKey()
+		if kerr != nil {
+			return nil, problem{503, "credential encryption is not configured on the server"}
+		}
+		ciphertext, err := encryptSecret(key, q.workspace, id, []byte(in.Secret))
+		if err != nil {
+			return nil, err
+		}
+		if _, err := q.tx.Exec(q, `INSERT INTO credential_secrets(workspace,id,ciphertext) VALUES($1,$2,$3)`, q.workspace, id, ciphertext); err != nil {
 			return nil, err
 		}
 		return object{"id": id, "fingerprint": fp}, q.audit("credential.create", id)
@@ -233,8 +242,8 @@ func (a *API) intelligence(m *http.ServeMux) {
 			if baseURL != "" {
 				return nil, problem{400, "offline providers do not take a base_url"}
 			}
-		} else if !validBaseURL(baseURL) {
-			return nil, problem{400, "base_url must be an https URL (http is allowed only for loopback), without credentials, query, or fragment"}
+		} else if !validBaseURL(baseURL, allowLocalProviders()) {
+			return nil, problem{400, "base_url must be an https URL without credentials, query, or fragment (http and private/loopback addresses require the operator setting TORVETH_ALLOW_LOCAL_PROVIDERS=1)"}
 		}
 		var id string
 		err := q.tx.QueryRow(q, `INSERT INTO model_providers(workspace,name,kind,base_url) VALUES($1,$2,$3,$4) RETURNING id::text`, q.workspace, in.Name, kind, baseURL).Scan(&id)
@@ -244,6 +253,123 @@ func (a *API) intelligence(m *http.ServeMux) {
 		return object{"id": id}, q.audit("model-provider.create", id)
 	}))
 	m.HandleFunc("PUT "+root+"/model-providers/{id}", a.wrap("owner", toggleModel("model_providers")))
+	m.HandleFunc("DELETE "+root+"/model-providers/{id}", a.wrap("owner", func(q *request) (any, error) {
+		id := q.PathValue("id")
+		if !validID(id) {
+			return nil, invalid
+		}
+		var refs int
+		if err := q.tx.QueryRow(q, `SELECT count(*) FROM model_profiles WHERE workspace=$1 AND provider=$2`, q.workspace, id).Scan(&refs); err != nil {
+			return nil, err
+		}
+		if refs > 0 {
+			return nil, problem{409, fmt.Sprintf("provider is referenced by %d model profile(s); disable or delete those profiles first", refs)}
+		}
+		tag, err := q.tx.Exec(q, `DELETE FROM model_providers WHERE workspace=$1 AND id=$2`, q.workspace, id)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, missing
+		}
+		return object{"deleted": true}, q.audit("model-provider.delete", id)
+	}))
+	// resolveProviderSecret decrypts a workspace credential server-side for
+	// a provider probe. The secret is used only for the outbound header.
+	resolveProviderSecret := func(q *request, credID string) (string, string, error) {
+		var kind string
+		var revoked bool
+		var ciphertext []byte
+		err := q.tx.QueryRow(q, `SELECT c.kind,c.revoked,cs.ciphertext FROM credentials c JOIN credential_secrets cs ON cs.workspace=c.workspace AND cs.id=c.id WHERE c.workspace=$1 AND c.id=$2`, q.workspace, credID).Scan(&kind, &revoked, &ciphertext)
+		if err != nil {
+			return "", "", missing
+		}
+		if revoked {
+			return "", "", problem{400, "credential is revoked"}
+		}
+		key, kerr := a.Store.credentialKey()
+		if kerr != nil {
+			return "", "", problem{503, "credential encryption is not configured on the server"}
+		}
+		plain, derr := decryptSecret(key, q.workspace, credID, ciphertext)
+		if derr != nil {
+			return "", "", problem{503, errCredentialKey.Error()}
+		}
+		return string(plain), kind, nil
+	}
+	providerProbeProblem := func(err error) error {
+		switch {
+		case errors.Is(err, errProviderAuth):
+			return problem{502, "provider authentication failed (401/403): check the credential and its permissions for this model"}
+		case errors.Is(err, errProviderRateLimited):
+			return problem{429, "provider rate limited the probe (429); wait and retry"}
+		case errors.Is(err, errProviderBlocked):
+			return problem{400, "provider address is blocked by the server SSRF guard; local/private endpoints require the operator setting TORVETH_ALLOW_LOCAL_PROVIDERS=1"}
+		case errors.Is(err, errProviderRejected):
+			return problem{502, err.Error()}
+		default:
+			return problem{502, "provider unreachable or invalid response: " + truncateRunes(err.Error(), 200)}
+		}
+	}
+	loadProvider := func(q *request, id string) (string, string, error) {
+		var kind, baseURL string
+		err := q.tx.QueryRow(q, `SELECT kind,base_url FROM model_providers WHERE workspace=$1 AND id=$2`, q.workspace, id).Scan(&kind, &baseURL)
+		if err != nil {
+			return "", "", missing
+		}
+		return kind, baseURL, nil
+	}
+	m.HandleFunc("POST "+root+"/model-providers/{id}/test", a.wrap("owner", func(q *request) (any, error) {
+		id := q.PathValue("id")
+		var in struct {
+			Credential string `json:"credential"`
+			Model      string `json:"model"`
+		}
+		if !validID(id) || q.decode(&in) != nil || !validID(in.Credential) || !validName(in.Model) || len(in.Model) > 128 {
+			return nil, invalid
+		}
+		kind, baseURL, err := loadProvider(q, id)
+		if err != nil {
+			return nil, err
+		}
+		if kind == "offline" {
+			return nil, problem{400, "offline providers have no connection to test"}
+		}
+		secret, credKind, err := resolveProviderSecret(q, in.Credential)
+		if err != nil {
+			return nil, err
+		}
+		latency, err := testProviderConnection(q, kind, baseURL, in.Model, secret, credKind)
+		if err != nil {
+			return nil, providerProbeProblem(err)
+		}
+		return object{"ok": true, "model": in.Model, "latency_ms": latency}, q.audit("model-provider.test", id)
+	}))
+	m.HandleFunc("POST "+root+"/model-providers/{id}/models", a.wrap("owner", func(q *request) (any, error) {
+		id := q.PathValue("id")
+		var in struct {
+			Credential string `json:"credential"`
+		}
+		if !validID(id) || q.decode(&in) != nil || !validID(in.Credential) {
+			return nil, invalid
+		}
+		kind, baseURL, err := loadProvider(q, id)
+		if err != nil {
+			return nil, err
+		}
+		if kind == "offline" {
+			return nil, problem{400, "offline providers have no models endpoint; enter a model ID manually"}
+		}
+		secret, credKind, err := resolveProviderSecret(q, in.Credential)
+		if err != nil {
+			return nil, err
+		}
+		models, err := listModels(q, kind, baseURL, secret, credKind)
+		if err != nil {
+			return nil, providerProbeProblem(err)
+		}
+		return object{"models": models}, q.audit("model-provider.models", id)
+	}))
 	m.HandleFunc("GET "+root+"/model-profiles", a.wrap("viewer", func(q *request) (any, error) {
 		return q.list(`SELECT mp.id,mp.name,mp.model,mp.token_budget,mp.enabled,mp.created_at,p.name provider,c.name credential,coalesce((SELECT sum(input_tokens+output_tokens) FROM model_usage u WHERE u.workspace=mp.workspace AND u.profile=mp.id),0) used_tokens FROM model_profiles mp JOIN model_providers p ON p.workspace=mp.workspace AND p.id=mp.provider LEFT JOIN credentials c ON c.workspace=mp.workspace AND c.id=mp.credential WHERE mp.workspace=$1 ORDER BY mp.name`, q.workspace)
 	}))
@@ -438,6 +564,28 @@ func truncateRunes(s string, n int) string {
 	return s
 }
 
+// startModelHeartbeat records activity heartbeats while a model call is in
+// flight so a future interpreter version can safely allow longer calls.
+// (RunDAGV3's scheduling options govern current runs; see docs/intelligence.md.)
+func startModelHeartbeat(ctx context.Context) (stop func()) {
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-done:
+				return
+			case <-ticker.C:
+				activity.RecordHeartbeat(ctx, "waiting for model provider")
+			}
+		}
+	}()
+	return func() { close(done) }
+}
+
 // Intelligence is the Tool/Model/Knowledge gateway activity. It revalidates
 // the run binding and profile pin, enforces grants and token budget, then
 // produces the agent summary — deterministically for the offline provider,
@@ -487,12 +635,12 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 		return fixture.IntelligenceResult{Agent: in.Agent, Provider: provider, Model: model, Summary: out.Summary, Citations: cits, Digest: digestOf(append(append([]byte{}, outRaw...), citRaw...))}, nil
 	}
 	// Profile must still be enabled, credential unrevoked, pin consistent.
-	var profileID, profProvider, profModel, profKind, profBaseURL, credKind string
-	var secret []byte
+	var profileID, profProvider, profModel, profKind, profBaseURL, credKind, credID string
+	var ciphertext []byte
 	var budget int64
 	var profEnabled, provEnabled, credRevoked bool
 	var hasCred bool
-	err = tx.QueryRow(ctx, `SELECT mp.id::text,mp.model,mp.token_budget,mp.enabled,pr.name,pr.enabled,pr.kind,pr.base_url,c.id IS NOT NULL,coalesce(c.revoked,false),coalesce(c.kind,''),cs.secret FROM model_profiles mp JOIN model_providers pr ON pr.workspace=mp.workspace AND pr.id=mp.provider LEFT JOIN credentials c ON c.workspace=mp.workspace AND c.id=mp.credential LEFT JOIN credential_secrets cs ON cs.workspace=mp.workspace AND cs.id=mp.credential WHERE mp.workspace=$1 AND mp.id=$2`, p.Workspace, p.Intelligence.Profile).Scan(&profileID, &profModel, &budget, &profEnabled, &profProvider, &provEnabled, &profKind, &profBaseURL, &hasCred, &credRevoked, &credKind, &secret)
+	err = tx.QueryRow(ctx, `SELECT mp.id::text,mp.model,mp.token_budget,mp.enabled,pr.name,pr.enabled,pr.kind,pr.base_url,c.id IS NOT NULL,coalesce(c.revoked,false),coalesce(c.kind,''),coalesce(c.id::text,''),cs.ciphertext FROM model_profiles mp JOIN model_providers pr ON pr.workspace=mp.workspace AND pr.id=mp.provider LEFT JOIN credentials c ON c.workspace=mp.workspace AND c.id=mp.credential LEFT JOIN credential_secrets cs ON cs.workspace=mp.workspace AND cs.id=mp.credential WHERE mp.workspace=$1 AND mp.id=$2`, p.Workspace, p.Intelligence.Profile).Scan(&profileID, &profModel, &budget, &profEnabled, &profProvider, &provEnabled, &profKind, &profBaseURL, &hasCred, &credRevoked, &credKind, &credID, &ciphertext)
 	if err != nil || !profEnabled || !provEnabled || (hasCred && credRevoked) || (profKind != "offline" && !hasCred) || profProvider != p.Intelligence.Provider || profModel != p.Intelligence.Model {
 		return fixture.IntelligenceResult{}, denied
 	}
@@ -541,12 +689,30 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 		if used+int64(estIn+512) > budget {
 			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model token budget exceeded", "BudgetExceeded", nil)
 		}
-		text, upIn, upOut, callErr := callModel(ctx, profKind, profBaseURL, profModel, string(secret), credKind, agentInstructions[in.Agent], modelPrompt)
+		key, kerr := d.Store.credentialKey()
+		if kerr != nil {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(errCredentialKey.Error(), "CredentialKey", nil)
+		}
+		plain, derr := decryptSecret(key, p.Workspace, credID, ciphertext)
+		if derr != nil {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(errCredentialKey.Error(), "CredentialKey", nil)
+		}
+		stopHeartbeat := startModelHeartbeat(ctx)
+		text, upIn, upOut, callErr := callModel(ctx, profKind, profBaseURL, profModel, string(plain), credKind, agentInstructions[in.Agent], modelPrompt)
+		stopHeartbeat()
 		if callErr != nil {
-			if errors.Is(callErr, errProviderRejected) {
+			switch {
+			case errors.Is(callErr, errProviderAuth):
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model provider authentication failed (401/403); check the profile credential", "PermissionDenied", nil)
+			case errors.Is(callErr, errProviderBlocked):
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model provider address blocked by the server SSRF guard", "PermissionDenied", nil)
+			case errors.Is(callErr, errProviderRejected):
 				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(callErr.Error(), "InvalidOutput", nil)
+			default:
+				// Rate-limited (after retries), transport, and 5xx errors
+				// stay retryable; nothing was persisted, so no double-record.
+				return fixture.IntelligenceResult{}, callErr
 			}
-			return fixture.IntelligenceResult{}, callErr
 		}
 		summary = truncateRunes(strings.TrimSpace(text), 2000)
 		if summary == "" {

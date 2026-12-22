@@ -29,7 +29,7 @@ export class ControlError extends Error {
 type JsonRequest = <T>(
   path: string,
   body?: unknown,
-  method?: 'POST' | 'PUT',
+  method?: 'POST' | 'PUT' | 'DELETE',
   key?: string,
   signal?: AbortSignal,
 ) => Promise<T>
@@ -40,7 +40,7 @@ export function control(token: string, expired: () => void): Request {
   async function send(
     path: string,
     body?: unknown,
-    method?: 'POST' | 'PUT',
+    method?: 'POST' | 'PUT' | 'DELETE',
     key?: string,
     signal?: AbortSignal,
   ) {

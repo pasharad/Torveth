@@ -560,7 +560,7 @@ paths:
                 items: {$ref: '#/components/schemas/ModelProvider'}
         default: *error
     post:
-      summary: Register a model provider (owner only); remote kinds require an https base_url (http only for loopback)
+      summary: Register a model provider (owner only); remote kinds require an https base_url (non-public addresses need the server-side local-provider opt-in)
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: *name, kind: {enum: [offline, anthropic, openai]}, base_url: {type: string, maxLength: 512}}}}}}
       responses: *idResult
   /v1/workspaces/{workspace}/model-providers/{id}:
@@ -569,6 +569,33 @@ paths:
       summary: Enable or disable a provider (owner only)
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}}
       responses: *one
+    delete:
+      summary: Delete a provider (owner only); 409 while model profiles reference it
+      responses: *one
+  /v1/workspaces/{workspace}/model-providers/{id}/test:
+    parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    post:
+      summary: Test a provider connection with a minimal completion using a workspace credential (owner only)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [credential, model], properties: {credential: *uuid, model: *name}}}}}
+      responses:
+        '200':
+          description: Connection succeeded; latency reported, no completion text persisted
+          content:
+            application/json:
+              schema: {type: object, required: [ok, model, latency_ms], properties: {ok: {type: boolean}, model: {type: string}, latency_ms: {type: integer, minimum: 0}}}
+        default: *error
+  /v1/workspaces/{workspace}/model-providers/{id}/models:
+    parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
+    post:
+      summary: List model IDs offered by a provider using a workspace credential (owner only); up to 200
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [credential], properties: {credential: *uuid}}}}}
+      responses:
+        '200':
+          description: Model IDs
+          content:
+            application/json:
+              schema: {type: object, required: [models], properties: {models: {type: array, items: {type: string}, maxItems: 200}}}
+        default: *error
   /v1/workspaces/{workspace}/model-profiles:
     parameters: [*ws]
     get:
