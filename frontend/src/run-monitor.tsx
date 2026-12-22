@@ -17,6 +17,7 @@ import { RunReport } from './run-report'
 import { AgentConfigSummary } from './agent-config-summary'
 import { ExecutionDetails } from './execution-selection'
 import { RunJobs } from './run-jobs'
+import { RunArtifacts } from './run-artifacts'
 import type { Execution } from './gateway'
 
 const RunPath = lazy(() => import('./run-path'))
@@ -24,7 +25,7 @@ const RunPath = lazy(() => import('./run-path'))
 export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
   const path = `${scope.base}/runs/${id}`
   const run = useRead<Run>(path, (q) => (terminal(q.state.data?.state) ? false : q.state.error ? 5000 : 2000))
-  const [view, setView] = useState<'overview' | 'report' | 'path'>('overview')
+  const [view, setView] = useState<'overview' | 'report' | 'path' | 'artifacts'>('overview')
   return (
     <Resource query={run} name="run status">
       {(data) => (
@@ -63,6 +64,15 @@ export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
               >
                 Test report
               </button>
+              {data.plan.Execution && (
+                <button
+                  aria-pressed={view === 'artifacts'}
+                  className={view === 'artifacts' ? 'primary' : ''}
+                  onClick={() => setView('artifacts')}
+                >
+                  Artifacts
+                </button>
+              )}
               <button onClick={() => run.refetch()} disabled={run.isFetching}>
                 Refresh status
               </button>
@@ -84,6 +94,8 @@ export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
               <Suspense fallback={<p role="status">Loading execution path…</p>}>
                 <RunPath run={data} />
               </Suspense>
+            ) : view === 'artifacts' && data.plan.Execution ? (
+              <RunArtifacts path={path} runState={data.state} />
             ) : (
               <RunReport run={data} stale={run.isRefetchError} />
             )}

@@ -26,7 +26,7 @@ export class ControlError extends Error {
   }
 }
 
-export type Request = <T>(
+type JsonRequest = <T>(
   path: string,
   body?: unknown,
   method?: 'POST' | 'PUT',
@@ -34,12 +34,21 @@ export type Request = <T>(
   signal?: AbortSignal,
 ) => Promise<T>
 
+export type Request = JsonRequest & { file: (path: string, signal: AbortSignal) => Promise<Response> }
+
 export function control(token: string, expired: () => void): Request {
-  return async (path, body, method, key, signal) => {
+  async function send(
+    path: string,
+    body?: unknown,
+    method?: 'POST' | 'PUT',
+    key?: string,
+    signal?: AbortSignal,
+  ) {
     const timeout = AbortSignal.timeout(15000)
     const response = await fetch('/v1' + path, {
       method: method ?? (body === undefined ? 'GET' : 'POST'),
       redirect: 'error',
+      cache: 'no-store',
       signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -51,8 +60,8 @@ export function control(token: string, expired: () => void): Request {
       throw new ControlError('Could not reach Control. Check the local server.', 0)
     })
     if (response.status === 401) expired()
-    const result = await response.json().catch(() => null)
-    if (!response.ok || !result) {
+    if (!response.ok) {
+      const result = await response.json().catch(() => null)
       throw new ControlError(
         result?.error ?? 'No usable response. Check the local server.',
         response.status,
@@ -60,8 +69,22 @@ export function control(token: string, expired: () => void): Request {
         result?.node_id,
       )
     }
+    return response
+  }
+  const json: JsonRequest = async (path, body, method, key, signal) => {
+    const response = await send(path, body, method, key, signal)
+    const result = await response.json().catch(() => null)
+    if (!result)
+      throw new ControlError(
+        'No usable response. Check the local server.',
+        response.status,
+        response.headers.get('X-Request-ID') ?? undefined,
+      )
     return result
   }
+  return Object.assign(json, {
+    file: (path: string, signal: AbortSignal) => send(path, undefined, undefined, undefined, signal),
+  })
 }
 
 export const API = createContext<Request | null>(null)
