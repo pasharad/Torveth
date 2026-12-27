@@ -1,5 +1,5 @@
 openapi: 3.0.3
-info: {title: Torveth local Control Plane, version: 0.6.0}
+info: {title: Torveth local Control Plane, version: 0.7.0}
 servers: [{url: 'http://127.0.0.1:8080'}]
 security: [{bearer: []}]
 components:
@@ -108,6 +108,7 @@ components:
           required: [Target, Method, Path, Expected]
           properties: {Target: {type: string}, Method: {type: string}, Path: {type: string}, Expected: {type: integer}}
         Decision: {type: string, enum: ['', approve, reject]}
+        OutputDigest: {type: string, description: 'Digest of the planner output the reviewer saw; V4 decisions must echo it'}
         Actor: *uuid
         Reason: {type: string, maxLength: 500}
         DecidedAt: &timestamp {type: string, format: date-time}
@@ -136,6 +137,20 @@ components:
               Approval: *approval
               ExecutionID: {type: string}
               Summary: {type: string}
+              StartedAt: *timestamp
+              FinishedAt: *timestamp
+              Intelligence:
+                type: object
+                properties:
+                  agent: {type: string}
+                  agent_version: {type: string}
+                  step_type: {type: string}
+                  provider: {type: string}
+                  model: {type: string}
+                  summary: {type: string}
+                  input_tokens: {type: integer}
+                  output_tokens: {type: integer}
+                  digest: {type: string}
               Evidence:
                 type: object
                 required: [Actual, Verdict, BodyDigest]
@@ -567,11 +582,32 @@ paths:
                   required: [seq, state, report, occurred_at]
                   properties: {seq: {type: integer}, state: *runState, report: *report, occurred_at: *timestamp}
         default: *error
+  /v1/workspaces/{workspace}/projects/{project}/runs/{run}/stream:
+    parameters: *runpath
+    get:
+      summary: Stream run projection updates as Server-Sent Events
+      description: >-
+        Sends `event: run` with the full RunDetail JSON and `id` equal to the
+        run_events sequence whenever the projection changes. Reconnect with
+        Last-Event-ID (or ?after=) to resume from a sequence; the current
+        snapshot is sent immediately when newer than that sequence. Comment
+        heartbeats keep the connection alive; `event: end` closes a terminal
+        run.
+      parameters:
+        - {name: Last-Event-ID, in: header, required: false, schema: {type: integer, minimum: 0}}
+        - {name: after, in: query, required: false, schema: {type: integer, minimum: 0}}
+      responses:
+        '200':
+          description: Server-Sent Events stream of run snapshots
+          content:
+            text/event-stream:
+              schema: {type: string}
+        default: *error
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}/decisions:
     parameters: *runpath
     post:
       summary: Decide a pending approval
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [id, action], properties: {id: {type: string}, action: {type: string, enum: [approve, reject]}, reason: {type: string, minLength: 1, maxLength: 500}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [id, action], properties: {id: {type: string}, action: {type: string, enum: [approve, reject]}, reason: {type: string, minLength: 1, maxLength: 500}, digest: {type: string, maxLength: 128, description: 'OutputDigest the reviewer saw; required for V4 approvals'}}}}}}
       responses: *one
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}/cancel:
     parameters: *runpath
