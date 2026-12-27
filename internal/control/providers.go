@@ -24,8 +24,9 @@ import (
 // UI, or Temporal history. Owners are trusted operators, but endpoints are
 // still constrained at creation time (validBaseURL) and again at dial time
 // (guardedTransport): non-public addresses are refused unless the operator
-// explicitly opted in with TORVETH_ALLOW_LOCAL_PROVIDERS=1, and cloud
-// metadata targets are always refused.
+// explicitly opted in with TORVETH_ALLOW_LOCAL_PROVIDERS=1 or listed the
+// host in TORVETH_PROVIDER_ALLOWED_HOSTS, and cloud metadata targets are
+// always refused.
 
 var providerKinds = map[string]bool{"offline": true, "anthropic": true, "openai": true}
 
@@ -45,6 +46,38 @@ var errProviderBlocked = errors.New("model provider address blocked")
 
 func allowLocalProviders() bool { return os.Getenv("TORVETH_ALLOW_LOCAL_PROVIDERS") == "1" }
 
+// allowedProviderHosts parses TORVETH_PROVIDER_ALLOWED_HOSTS: a
+// comma-separated list of exact hostnames or IP literals that may resolve
+// to loopback/private addresses without the broad local-provider opt-in.
+// Metadata targets are still refused. An allowlisted host must still use
+// https unless TORVETH_ALLOW_LOCAL_PROVIDERS=1.
+func allowedProviderHosts() map[string]bool {
+	out := map[string]bool{}
+	for _, entry := range strings.Split(os.Getenv("TORVETH_PROVIDER_ALLOWED_HOSTS"), ",") {
+		if h := normalizeHost(entry); h != "" {
+			out[h] = true
+		}
+	}
+	return out
+}
+
+func normalizeHost(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.TrimSuffix(h, ".")
+	if h == "" {
+		return ""
+	}
+	if ip, err := netip.ParseAddr(strings.Trim(h, "[]")); err == nil {
+		return ip.Unmap().String()
+	}
+	return h
+}
+
+func hostAllowed(host string, allowed map[string]bool) bool {
+	h := normalizeHost(host)
+	return h != "" && allowed[h]
+}
+
 func isMetadataHost(host string) bool {
 	switch strings.ToLower(host) {
 	case "metadata.google.internal", "metadata":
@@ -57,6 +90,10 @@ func isMetadataHost(host string) bool {
 }
 
 func validBaseURL(raw string, allowLocal bool) bool {
+	return validBaseURLFor(raw, allowLocal, nil)
+}
+
+func validBaseURLFor(raw string, allowLocal bool, allowedHosts map[string]bool) bool {
 	if len(raw) < 1 || len(raw) > 512 {
 		return false
 	}
@@ -80,9 +117,10 @@ func validBaseURL(raw string, allowLocal bool) bool {
 			return false
 		}
 		if ip.IsLoopback() || ip.IsPrivate() {
-			// Literal non-public addresses need the operator opt-in, and
-			// plain http is only ever allowed inside that opt-in.
-			return allowLocal
+			// Literal non-public addresses need the operator opt-in, or a
+			// host allowlist entry (which still requires https). Plain http
+			// is only ever allowed inside the broad opt-in.
+			return allowLocal || (u.Scheme == "https" && hostAllowed(host, allowedHosts))
 		}
 		return u.Scheme == "https"
 	}
@@ -109,7 +147,8 @@ func providerPath(base, suffix string) string {
 // resolution. TLS still uses the original hostname (http.Transport derives
 // ServerName from the request URL, not from the dialed address).
 type guardedTransport struct {
-	allowLocal bool
+	allowLocal   bool
+	allowedHosts map[string]bool
 }
 
 func (g *guardedTransport) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -144,8 +183,8 @@ func (g *guardedTransport) DialContext(ctx context.Context, network, addr string
 			lastErr = fmt.Errorf("%w: %s resolves to a blocked address (%s)", errProviderBlocked, host, ip)
 			continue
 		}
-		if !g.allowLocal && (ip.IsLoopback() || ip.IsPrivate()) {
-			lastErr = fmt.Errorf("%w: %s resolves to a non-public address (%s); set TORVETH_ALLOW_LOCAL_PROVIDERS=1 only for trusted local endpoints", errProviderBlocked, host, ip)
+		if !g.allowLocal && !hostAllowed(host, g.allowedHosts) && (ip.IsLoopback() || ip.IsPrivate()) {
+			lastErr = fmt.Errorf("%w: %s resolves to a non-public address (%s); set TORVETH_ALLOW_LOCAL_PROVIDERS=1 or list the host in TORVETH_PROVIDER_ALLOWED_HOSTS for trusted endpoints", errProviderBlocked, host, ip)
 			continue
 		}
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
@@ -161,7 +200,7 @@ func (g *guardedTransport) DialContext(ctx context.Context, network, addr string
 }
 
 func providerClient() *http.Client {
-	guard := &guardedTransport{allowLocal: allowLocalProviders()}
+	guard := &guardedTransport{allowLocal: allowLocalProviders(), allowedHosts: allowedProviderHosts()}
 	return &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport:     &http.Transport{Proxy: nil, MaxIdleConns: 1, DialContext: guard.DialContext},

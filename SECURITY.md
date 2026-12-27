@@ -74,8 +74,10 @@ OpenAI-compatible endpoints) with their own API keys. The security model:
   creation (HTTPS; no userinfo/query/fragment) and again at dial time.
   Private, loopback, link-local, and cloud-metadata addresses are refused
   unless the operator sets `TORVETH_ALLOW_LOCAL_PROVIDERS=1` for trusted
-  local endpoints (Ollama, test fakes); metadata targets stay blocked
-  regardless. Redirects are never followed.
+  local endpoints (Ollama, test fakes) or lists exact hostnames/IP literals
+  in `TORVETH_PROVIDER_ALLOWED_HOSTS` (comma-separated; listed hosts must
+  still use HTTPS); metadata targets stay blocked regardless. Redirects
+  are never followed.
 - Prompts sent to a remote provider contain the workflow target, path,
   recorded results, and cited knowledge excerpts — configure only
   endpoints you trust with that data.

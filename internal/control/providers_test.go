@@ -127,6 +127,7 @@ func TestCallModelOpenAIAndRejection(t *testing.T) {
 
 func TestProviderSSRFGuardBlocksLoopback(t *testing.T) {
 	t.Setenv("TORVETH_ALLOW_LOCAL_PROVIDERS", "")
+	t.Setenv("TORVETH_PROVIDER_ALLOWED_HOSTS", "")
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -139,6 +140,97 @@ func TestProviderSSRFGuardBlocksLoopback(t *testing.T) {
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("guarded provider received %d request(s)", hits.Load())
+	}
+}
+
+func TestProviderHostAllowlistParsing(t *testing.T) {
+	t.Setenv("TORVETH_PROVIDER_ALLOWED_HOSTS", " Aion.Snapp.Tech. , 10.21.232.4 ,, [::1] ")
+	got := allowedProviderHosts()
+	for _, want := range []string{"aion.snapp.tech", "10.21.232.4", "::1"} {
+		if !got[want] {
+			t.Errorf("allowlist missing %q: %v", want, got)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("allowlist = %v, want 3 entries", got)
+	}
+	if !hostAllowed("AION.SNAPP.TECH.", got) {
+		t.Error("host matching should be case-insensitive and ignore a trailing dot")
+	}
+	if hostAllowed("other.snapp.tech", got) {
+		t.Error("allowlist must match exact hosts only")
+	}
+	t.Setenv("TORVETH_PROVIDER_ALLOWED_HOSTS", "")
+	if len(allowedProviderHosts()) != 0 {
+		t.Error("empty setting should yield an empty allowlist")
+	}
+}
+
+func TestValidBaseURLAllowlist(t *testing.T) {
+	allow := map[string]bool{"10.21.232.4": true, "metadata.google.internal": true}
+	if validBaseURLFor("https://10.21.232.4/v1", false, nil) {
+		t.Error("accepted private literal without opt-in or allowlist")
+	}
+	if !validBaseURLFor("https://10.21.232.4/v1", false, allow) {
+		t.Error("rejected https private literal on the allowlist")
+	}
+	if validBaseURLFor("http://10.21.232.4/v1", false, allow) {
+		t.Error("allowlisted hosts must still use https without the broad opt-in")
+	}
+	if validBaseURLFor("https://10.21.232.5/v1", false, allow) {
+		t.Error("accepted private literal not on the allowlist")
+	}
+	// Metadata targets stay blocked even when named in the allowlist.
+	for _, raw := range []string{"https://169.254.169.254/latest", "https://metadata.google.internal/computeMetadata/"} {
+		if validBaseURLFor(raw, true, allow) {
+			t.Errorf("accepted metadata target %q", raw)
+		}
+	}
+}
+
+func TestProviderSSRFGuardAllowsListedHost(t *testing.T) {
+	t.Setenv("TORVETH_ALLOW_LOCAL_PROVIDERS", "")
+	t.Setenv("TORVETH_PROVIDER_ALLOWED_HOSTS", "127.0.0.1")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"allowed"}}]}`))
+	}))
+	defer srv.Close()
+	text, _, _, err := callModel(context.Background(), "openai", srv.URL, "m", "x", "api-key", "", "p")
+	if err != nil {
+		t.Fatalf("allowlisted loopback failed: %v", err)
+	}
+	if text != "allowed" || hits.Load() != 1 {
+		t.Fatalf("got %q after %d hit(s)", text, hits.Load())
+	}
+}
+
+func TestProviderSSRFGuardAllowlistIsExact(t *testing.T) {
+	t.Setenv("TORVETH_ALLOW_LOCAL_PROVIDERS", "")
+	t.Setenv("TORVETH_PROVIDER_ALLOWED_HOSTS", "gateway.example.com")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"should not happen"}}]}`))
+	}))
+	defer srv.Close()
+	_, _, _, err := callModel(context.Background(), "openai", srv.URL, "m", "x", "api-key", "", "p")
+	if !errors.Is(err, errProviderBlocked) {
+		t.Fatalf("loopback error = %v, want errProviderBlocked", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("guarded provider received %d request(s)", hits.Load())
+	}
+}
+
+func TestProviderSSRFGuardAllowlistNeverUnblocksMetadata(t *testing.T) {
+	t.Setenv("TORVETH_PROVIDER_ALLOWED_HOSTS", "169.254.169.254,metadata.google.internal")
+	guard := &guardedTransport{allowedHosts: allowedProviderHosts()}
+	for _, addr := range []string{"169.254.169.254:443", "metadata.google.internal:443"} {
+		if _, err := guard.DialContext(context.Background(), "tcp", addr); !errors.Is(err, errProviderBlocked) {
+			t.Errorf("dial %s error = %v, want errProviderBlocked", addr, err)
+		}
 	}
 }
 
