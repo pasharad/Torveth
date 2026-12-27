@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
+import { useContext, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { API, ControlError } from './control'
 import { active, terminal, type Run } from './run-model'
@@ -18,6 +18,7 @@ export function useRunStream(
   const request = useContext(API)!
   const queryClient = useQueryClient()
   const lastId = useRef<string | undefined>(undefined)
+  const [reconnects, setReconnects] = useState(0)
   const shouldStream = !!state && active(state)
 
   useEffect(() => {
@@ -27,6 +28,7 @@ export function useRunStream(
     }
     let stopped = false
     let attempt = 0
+    let connections = 0
     let controller: AbortController | undefined
     let timer: number | undefined
     const schedule = () => {
@@ -45,6 +47,10 @@ export function useRunStream(
           lastEventId: lastId.current,
           onOpen: () => {
             if (stopped) return
+            // Any open after a failed attempt or a closed stream is a reconnect:
+            // the first snapshot it delivers may have skipped states.
+            if (connections > 0 || attempt > 0) setReconnects((count) => count + 1)
+            connections += 1
             attempt = 0
             setStatus('live')
           },
@@ -90,4 +96,5 @@ export function useRunStream(
       setStatus('idle')
     }
   }, [path, shouldStream, request, queryClient, setStatus])
+  return reconnects
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -13,6 +13,7 @@ import {
   type NodeProps,
 } from '@xyflow/react'
 import { connectionIssue, descriptor, layout, nodeLabel, positionLimit, type Graph, type Wire } from './graph'
+import { useCardAssembly } from './motion'
 import '@xyflow/react/dist/style.css'
 import './workflow.css'
 
@@ -28,6 +29,7 @@ type FlowNode = Node<
     invalid: boolean
     selected: boolean
     index: number
+    assembleIndex: number
     status?: NodeState
     inspect: () => void
   },
@@ -45,7 +47,11 @@ function NodeCard({ id, data }: NodeProps<FlowNode>) {
   const updateInternals = useUpdateNodeInternals()
   useEffect(() => updateInternals(id), [data.component, id, updateInternals])
   return (
-    <div className={`node-card ${data.selected ? 'selected' : ''} ${data.invalid ? 'invalid' : ''}`}>
+    <div
+      className={`node-card card-assemble ${data.selected ? 'selected' : ''} ${data.invalid ? 'invalid' : ''}`}
+      style={{ '--assemble-index': data.assembleIndex } as CSSProperties}
+      data-assembly-index={data.assembleIndex}
+    >
       <div className="node-step overline">
         Step {String(data.index + 1).padStart(2, '0')}
         {data.invalid ? ' / Invalid' : ''}
@@ -106,6 +112,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change, move, exe
   const [feedback, setFeedback] = useState('')
   const flow = useReactFlow()
   const defaults = layout(graph)
+  const assembly = useCardAssembly(graph.nodes.map((n) => n.id))
   const nodes: FlowNode[] = graph.nodes.map((n, i) => ({
     id: n.id,
     type: 'step',
@@ -117,6 +124,7 @@ function Canvas({ graph, editable, selected, invalid, inspect, change, move, exe
       invalid: invalid.includes(n.id),
       selected: selected === n.id,
       index: i,
+      assembleIndex: assembly.get(n.id) ?? 0,
       status: execution?.node(n.id),
       inspect: () => inspect(n.id),
     },

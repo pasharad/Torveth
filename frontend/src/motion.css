@@ -1,0 +1,348 @@
+/* Approved M5 motion rules: DESIGN.md "Motion" and .figma-suite/code-rules.md "Motion".
+ * Durations and easings come from docs/handoff/tokens.css. Only transform and opacity
+ * animate, plus offset-distance on the static edge path for handover envelopes.
+ * Every rule has a static equivalent under prefers-reduced-motion: reduce. */
+
+/* Card assembly */
+@keyframes card-assemble {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.node-card.card-assemble {
+  animation: card-assemble var(--motion-duration-assemble) var(--motion-ease-out) both;
+  animation-delay: calc(var(--assemble-index, 0) * var(--motion-stagger));
+}
+
+/* Output envelope */
+@keyframes envelope-travel {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+.envelope-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.handover-envelope {
+  offset-rotate: 0deg;
+  offset-anchor: 0 0;
+  animation: envelope-travel var(--motion-duration-envelope) var(--motion-ease-in-out) both;
+  pointer-events: none;
+}
+.handover-envelope .envelope-body {
+  fill: var(--color-surface);
+  stroke: var(--color-text-heading);
+  stroke-width: 1.5;
+}
+.handover-envelope .envelope-flap {
+  fill: none;
+  stroke: var(--color-text-heading);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+/* Running and waiting halos */
+@keyframes halo-breathe {
+  0%,
+  100% {
+    opacity: 0.15;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.015);
+  }
+}
+@keyframes halo-attention {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(1.01);
+  }
+}
+.state-halo {
+  position: absolute;
+  inset: calc(var(--space-1) * -1);
+  border: 2px solid var(--color-success-surface);
+  border-radius: calc(var(--radius-card) + var(--space-1));
+  pointer-events: none;
+}
+.halo-running {
+  animation: halo-breathe var(--motion-duration-live) var(--motion-ease-in-out) infinite;
+}
+.halo-waiting {
+  border-color: var(--color-warning-text);
+  animation: halo-attention var(--motion-duration-attention) var(--motion-ease-in-out) infinite;
+}
+
+/* Waiting approval row enters once */
+@keyframes approve-row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.live-actions-enter {
+  animation: approve-row-enter var(--motion-duration-assemble) var(--motion-ease-out) both;
+}
+
+/* Success and failure moments */
+@keyframes moment-success {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes moment-failure {
+  0% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+  75% {
+    transform: translateX(-2px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+@keyframes overlay-fade {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.node-moment.moment-success {
+  animation: moment-success var(--motion-duration-moment) var(--motion-ease-out) both;
+}
+.node-moment.moment-failure {
+  animation: moment-failure var(--motion-duration-failure) var(--motion-ease-in-out) both;
+}
+.state-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-card);
+  pointer-events: none;
+}
+.overlay-success {
+  background: var(--color-success-surface);
+  animation: overlay-fade var(--motion-duration-moment) var(--motion-ease-out) both;
+}
+.overlay-failure {
+  background: var(--color-error-surface);
+  animation: overlay-fade var(--motion-duration-failure) var(--motion-ease-in-out) both;
+}
+
+/* Dialog, drawer and view transitions */
+@keyframes dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes dialog-exit {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+@keyframes scrim-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes scrim-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes drawer-enter {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes drawer-exit {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes drawer-enter-mobile {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes drawer-exit-mobile {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+dialog[open] {
+  animation: dialog-enter var(--motion-duration-dialog) var(--motion-ease-out);
+}
+dialog[open]::backdrop {
+  animation: scrim-enter var(--motion-duration-dialog) var(--motion-ease-out);
+}
+dialog.evidence-drawer[open] {
+  animation: drawer-enter var(--motion-duration-base) var(--motion-ease-out);
+}
+.dialog-ghost-host {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+.dialog-ghost-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--color-scrim);
+  animation: scrim-exit var(--motion-duration-exit) var(--motion-ease-out) both;
+}
+dialog.dialog-ghost {
+  display: block;
+  pointer-events: none;
+  animation: dialog-exit var(--motion-duration-exit) var(--motion-ease-out) both;
+}
+dialog.dialog-ghost.evidence-drawer {
+  animation-name: drawer-exit;
+}
+@keyframes view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.view-panel {
+  animation: view-enter var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+@media (width<768px) {
+  dialog.evidence-drawer[open] {
+    animation-name: drawer-enter-mobile;
+  }
+  dialog.dialog-ghost.evidence-drawer {
+    animation-name: drawer-exit-mobile;
+  }
+}
+
+/* Button press */
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  .button {
+    transition: transform var(--motion-duration-press) var(--motion-ease-out);
+  }
+  button:not(:disabled):active,
+  .button:active {
+    transform: scale(0.98);
+  }
+}
+
+/* Static equivalents */
+@media (prefers-reduced-motion: reduce) {
+  .node-card.card-assemble,
+  .node-moment.moment-success,
+  .node-moment.moment-failure,
+  .state-halo,
+  .state-overlay,
+  .live-actions-enter,
+  .handover-envelope,
+  .envelope-layer,
+  .view-panel,
+  dialog[open],
+  dialog[open]::backdrop,
+  dialog.evidence-drawer[open],
+  .dialog-ghost-scrim,
+  dialog.dialog-ghost,
+  dialog.dialog-ghost.evidence-drawer {
+    animation: none;
+  }
+  .state-overlay,
+  .handover-envelope,
+  .dialog-ghost-host {
+    display: none;
+  }
+  .state-halo {
+    opacity: 0.45;
+  }
+  .halo-waiting {
+    opacity: 0.55;
+  }
+}
