@@ -23,6 +23,10 @@ rather than a separate polish phase:
 - Layouts are checked at desktop size and at a 390px phone width in the
   browser test suite, and the main surfaces must remain usable without
   horizontal scrolling at that width.
+- Motion is decorative and always has a static equivalent: Studio honors
+  `prefers-reduced-motion: reduce` by turning off card assembly, edge
+  envelopes, pulsing halos, success/failure moments and dialog/drawer
+  transitions. State remains readable as text and color without motion.
 
 Torveth has **not yet had an independent accessibility audit**, and WCAG
 conformance is a goal we measure against, not a certified claim. If any part

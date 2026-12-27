@@ -224,7 +224,29 @@ No icon library or vector icon set is defined for the canonical `76:*` set. Lega
 
 ## Motion
 
-No motion or transition is specified in canonical frames. Legacy run headers mention a "Reduce motion" toggle; honor `prefers-reduced-motion` and avoid motion-dependent state feedback. Do not animate run/evidence updates in a way that hides text status changes.
+Motion is approved (M5) for a calm, evidence-led feel: Studio should feel alive and modern without delaying or obscuring information. Tokens live in `docs/handoff/tokens.css` (`--motion-*`); keyframes live in `frontend/src/motion.css`.
+
+- Every animation reflects a real state change. Never fake progress, never delay information or controls for effect, and never animate a state that did not change.
+- Animate only `transform` and `opacity` with CSS (or SVG for the handover envelope). The envelope moves along a static edge path with `offset-distance`; nothing else animates layout, size, color or stroke.
+- Stay smooth with 50 nodes: assembly stagger applies to the first 12 nodes only, at most 6 envelopes run at once, and only cards in RUNNING or WAITING_APPROVAL animate continuously.
+- Respect `prefers-reduced-motion: reduce` with a static equivalent: cards appear instantly, no envelopes, halos become static rings, success/failure rely on pill text and border, dialogs/drawers/tabs change instantly.
+- State is always readable as text and color; motion is never the only signal.
+- No in-app motion toggle; the OS/browser setting is the single control.
+
+| Animation | Trigger | Motion | Duration / easing | Reduced motion |
+| --- | --- | --- | --- | --- |
+| Card assembly | Flow opened or created in the builder, a run view opens or starts, a node is added in the builder | opacity 0→1, translateY(8px) scale(0.97)→none; 35ms stagger for the first 12 nodes, the rest together | 220ms `--motion-ease-out` | Instant, no stagger |
+| Output envelope | Live run graph: a node enters RUNNING or WAITING_APPROVAL with a SUCCEEDED upstream source, once per edge and never on the first snapshot | a small SVG envelope travels along the edge path and fades in and out at the ends; at most 6 at once | 600ms `--motion-ease-in-out` | No envelope |
+| Running card | Node state RUNNING, while it persists | sage halo ring breathes: opacity 0.15↔0.45, scale 1↔1.015 | 1.8s `--motion-ease-in-out` infinite | Static 2px ring |
+| Waiting for approval | Node state WAITING_APPROVAL with a pending decision | slower warning halo: opacity 0.2↔0.55, scale 1↔1.01; the Approve/Reject row fades and lifts in once | 2.6s infinite; row 220ms | Static warning border; buttons appear instantly |
+| Success moment | A node transitions to SUCCEEDED, once | scale 1→1.03→1 with a sage overlay fading opacity 0.35→0 | 360ms `--motion-ease-out` | None; pill text and border only |
+| Failure moment | A node transitions to FAILED, once | translateX shake 0→-3px→3px→-2px→0 with an error overlay fading opacity 0.35→0 | 320ms `--motion-ease-in-out` | None; pill text and border only |
+| Dialog | Dialog opens or closes | scrim opacity 0→1; panel opacity 0→1, translateY(8px) scale(0.98)→none; exit reverses in 140ms after the action is committed | 180ms in, 140ms out, `--motion-ease-out` | Instant |
+| Drawer | Node/evidence drawer opens or closes | slide from the right (from the bottom on mobile) 24px with opacity; exit 140ms | 200ms in, 140ms out, `--motion-ease-out` | Instant |
+| View change | Switching a run view tab | new panel opacity 0→1 and translateY(4px)→none | 160ms `--motion-ease-out` | Instant |
+| Button press | `:active` on buttons | scale 0.98 | 90ms `--motion-ease-out` | None |
+
+The legacy run header's "Reduce motion" toggle remains a legacy idea and is not built; the browser setting is honored instead.
 
 ## Accessibility
 
@@ -262,7 +284,8 @@ These are derived from the canonical `76:*` frames and marked **inferred** until
 - **No marketing greeting**: do not include "Welcome back" in any future auth surface (C07; inferred).
 - **Dark mode**: not designed for canonical `76:*`; do not ship a dark theme by porting legacy `6:*` values (inferred). Confirm whether dark mode is required.
 - **Elevation**: flat; scrim only for modality; no shadows (confirmed by file: zero effects).
-- **Accessibility target**: WCAG 2.2 AA, visible focus, 44px touch targets, reduced motion (proposed, pending confirmation).
+- **Accessibility target**: WCAG 2.2 AA, visible focus, 44px touch targets, reduced motion (confirmed).
+- **Motion**: calm and evidence-led, transform/opacity only, static equivalents under `prefers-reduced-motion: reduce`, no in-app toggle (confirmed, see Motion).
 - **Auth**: the legacy login screen is not supported by the backend contract (CLI-provisioned bearer token, no signup); do not build the login form until auth is specified (see `docs/handoff/api-reconciliation.md`).
 
 ## Figma bindings
@@ -290,7 +313,7 @@ These are derived from the canonical `76:*` frames and marked **inferred** until
 - Decide whether Projects carry a description; whether workflows expose draft/published versions as numbers or IDs; how publish chooses an approved component; how run start selects scenario and idempotency key.
 - Design decision reason capture, evidence loading/restricted states, report export, and result retry behavior against actual endpoints.
 - Define real components and variables in Figma (and a content/state kit for loading/empty/error/toast/focus) or continue with code-first implementation and map after the fact.
-- Decide icon library, mobile navigation, dark mode, RTL/localization, keyboard shortcuts, and motion/reduced-motion behavior.
+- Decide icon library, mobile navigation, dark mode, RTL/localization, and keyboard shortcuts.
 - Confirm typography consolidation and spacing scale cleanup before implementation; `27/28` and `21/22/24/25` are near-duplicates.
 
 ## Do's and Don'ts

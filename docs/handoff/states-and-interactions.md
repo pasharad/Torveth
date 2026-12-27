@@ -164,7 +164,7 @@ Run status and test outcome are **separate fields**. Render the matching label +
 - Ensure touch targets ≥44×44px; measured mobile buttons are 41px high — increase hit area without changing visual size if needed.
 - Do not rely on color alone; status pills always include text. Announce async state changes with appropriate live-region politeness.
 - Keyboard completeness: all cards/result rows selectable via keyboard; menus/dropdowns operable; Escape closes dialogs/sheets where cancellation is allowed; results can be filtered/read without pointer (no such controls designed yet).
-- Reduced motion: honor `prefers-reduced-motion`; no motion is required by canonical frames. Legacy `Reduce motion` toggle (`6:1419`) is only a legacy idea.
+- Reduced motion: honor `prefers-reduced-motion: reduce` with the static equivalents in `DESIGN.md` "Motion" (approved M5); the legacy `Reduce motion` toggle (`6:1419`) is only a legacy idea.
 - Avoid 11–12px essential text; overline labels are visual metadata, keep accessible names/helper text at ≥13–14px.
 
 ## Client-side state model recommendations
