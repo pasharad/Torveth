@@ -438,6 +438,7 @@ function Builder({
           graph={graph}
           node={selected}
           editable={scope.editable && !busy}
+          agentsBase={scope.base.split('/projects/')[0]}
           onClose={closeInspect}
           apply={apply}
           connect={(edges) => change({ ...graph, edges })}

@@ -2,6 +2,9 @@ package control
 
 import (
 	"errors"
+	"fmt"
+	"sort"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"torveth/internal/fixture"
@@ -68,6 +71,39 @@ func start(q *request) (any, error) {
 			return nil, err
 		}
 		p.Intelligence = &fixture.IntelligenceRef{Profile: in.ModelProfile, Provider: provider, Model: model}
+	}
+	// Pinned per-node models are revalidated at start: a provider or
+	// credential disabled/revoked since publish fails the start with the
+	// node named, instead of failing mid-run.
+	if len(p.AgentPins) > 0 {
+		nodes := make([]string, 0, len(p.AgentPins))
+		for node := range p.AgentPins {
+			nodes = append(nodes, node)
+		}
+		sort.Strings(nodes)
+		checked := map[string]bool{}
+		for _, node := range nodes {
+			pin := p.AgentPins[node]
+			if pin.Profile == "" || checked[pin.Profile] {
+				continue
+			}
+			checked[pin.Profile] = true
+			var profEnabled, provEnabled, credRevoked, hasCred bool
+			var kind string
+			err := q.tx.QueryRow(q, `SELECT mp.enabled,pr.enabled,pr.kind,c.id IS NOT NULL,coalesce(c.revoked,false) FROM model_profiles mp JOIN model_providers pr ON pr.workspace=mp.workspace AND pr.id=mp.provider LEFT JOIN credentials c ON c.workspace=mp.workspace AND c.id=mp.credential WHERE mp.workspace=$1 AND mp.id=$2`, q.workspace, pin.Profile).Scan(&profEnabled, &provEnabled, &kind, &hasCred, &credRevoked)
+			switch {
+			case err != nil:
+				return nil, problem{400, fmt.Sprintf("pinned model for node %q is unavailable: its profile no longer exists", node)}
+			case !profEnabled:
+				return nil, problem{400, fmt.Sprintf("pinned model for node %q is unavailable: profile %q is disabled", node, pin.Model)}
+			case !provEnabled:
+				return nil, problem{400, fmt.Sprintf("pinned model for node %q is unavailable: provider %q is disabled", node, pin.Provider)}
+			case kind != "offline" && !hasCred:
+				return nil, problem{400, fmt.Sprintf("pinned model for node %q is unavailable: its remote profile has no credential", node)}
+			case credRevoked:
+				return nil, problem{400, fmt.Sprintf("pinned model for node %q is unavailable: its credential is revoked", node)}
+			}
+		}
 	}
 	id = uuid.NewString()
 	_, err = q.tx.Exec(q, `INSERT INTO runs(workspace,project,id,version,actor,request_key,scenario,plan,digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, q.workspace, q.project, id, in.Version, q.actor, key, in.Scenario, p, p.hash())

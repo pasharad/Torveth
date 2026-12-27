@@ -17,10 +17,11 @@ const RuntimeQueue = "torveth-runtime-v2"
 
 // Only the validated graph snapshot crosses the workflow boundary, never a file path.
 type DAGInput struct {
-	Execution    *Execution       `json:",omitempty"`
-	Binding      *Binding         `json:",omitempty"`
-	Route        *Route           `json:",omitempty"`
-	Intelligence *IntelligenceRef `json:",omitempty"`
+	Execution    *Execution          `json:",omitempty"`
+	Binding      *Binding            `json:",omitempty"`
+	Route        *Route              `json:",omitempty"`
+	Intelligence *IntelligenceRef    `json:",omitempty"`
+	Agents       map[string]AgentPin `json:",omitempty"`
 	Graph        graph.Workflow
 	Scenario     string
 }
@@ -124,6 +125,11 @@ func RunDAGV3(ctx workflow.Context, in DAGInput) (DAGReport, error) { return run
 func runDAG(ctx workflow.Context, in DAGInput, version int) (DAGReport, error) {
 	if in.Intelligence != nil && (version != 3 || in.Intelligence.Profile == "" || in.Intelligence.Provider == "" || in.Intelligence.Model == "") {
 		return DAGReport{}, temporal.NewNonRetryableApplicationError("invalid intelligence binding", "InvalidConfig", nil)
+	}
+	for _, pin := range in.Agents {
+		if version != 3 || pin.AgentVersion == "" || pin.AgentDigest == "" || pin.StepType == "" || (pin.Profile != "" && (pin.Provider == "" || pin.Model == "")) {
+			return DAGReport{}, temporal.NewNonRetryableApplicationError("invalid agent pin", "InvalidConfig", nil)
+		}
 	}
 	if version == 3 {
 		if in.Route != nil || in.Binding == nil || in.Binding.Plan == "" || in.Binding.Run != workflow.GetInfo(ctx).WorkflowExecution.ID || workflow.GetInfo(ctx).TaskQueueName != ControlQueue {

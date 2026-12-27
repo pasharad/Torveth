@@ -52,14 +52,19 @@ func publish(q *request) (any, error) {
 	if !found {
 		return nil, problem{400, "published workflows require a registered triage node"}
 	}
-	id := uuid.NewString()
-	_, err = q.tx.Exec(q, "INSERT INTO versions(workspace,project,id,draft,revision,component,digest,graph,config) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", q.workspace, q.project, id, draft, in.Revision, in.Component, p.Digest, p.Workflow, in.Config)
+	pins, err := resolveAgentPins(q, p.Workflow.Nodes)
 	if err != nil {
 		return nil, err
 	}
-	return object{"id": id, "digest": p.Digest}, q.audit("workflow.publish", id)
+	pinsJSON, _ := json.Marshal(pins)
+	id := uuid.NewString()
+	_, err = q.tx.Exec(q, "INSERT INTO versions(workspace,project,id,draft,revision,component,digest,graph,config,agent_pins) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", q.workspace, q.project, id, draft, in.Revision, in.Component, p.Digest, p.Workflow, in.Config, pinsJSON)
+	if err != nil {
+		return nil, err
+	}
+	return object{"id": id, "digest": p.Digest, "agent_pins": pins}, q.audit("workflow.publish", id)
 }
 
 func versions(q *request) (any, error) {
-	return q.list(`SELECT id,draft,revision,component,digest,graph,config FROM versions WHERE workspace=$1 AND project=$2 ORDER BY draft,revision`, q.workspace, q.project)
+	return q.list(`SELECT id,draft,revision,component,digest,graph,config,agent_pins FROM versions WHERE workspace=$1 AND project=$2 ORDER BY draft,revision`, q.workspace, q.project)
 }

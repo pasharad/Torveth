@@ -88,7 +88,7 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		}
 	case "retrieve@1.0.0":
 		s.test = s.inputs["spec"].test
-		if in.Intelligence != nil {
+		if s.intelActive(in) {
 			s.launchIntel(ctx, in, IntelligenceInput{Binding: in.Binding, Node: s.node.ID, Agent: AgentKnowledgeRetriever, Query: s.test.Target + " " + s.test.Method + " " + s.test.Path, Target: s.test.Target, Method: s.test.Method, Path: s.test.Path, Expected: s.test.Expected})
 			s.State = "RUNNING"
 			return nil
@@ -98,7 +98,7 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		s.context = s.inputs["context"].context
 	case "planner@1.0.0":
 		s.test = s.inputs["spec"].test
-		if in.Intelligence != nil {
+		if s.intelActive(in) {
 			s.launchIntel(ctx, in, IntelligenceInput{Binding: in.Binding, Node: s.node.ID, Agent: AgentTestPlanner, Query: s.test.Target + " " + s.test.Method + " " + s.test.Path, Target: s.test.Target, Method: s.test.Method, Path: s.test.Path, Expected: s.test.Expected})
 			s.State = "RUNNING"
 			return nil
@@ -121,7 +121,7 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 		return nil
 	case "generate@1.0.0":
 		s.test = s.inputs["plan"].test
-		if in.Intelligence != nil {
+		if s.intelActive(in) {
 			s.launchIntel(ctx, in, IntelligenceInput{Binding: in.Binding, Node: s.node.ID, Agent: AgentAPITestGenerator, Query: s.test.Target + " " + s.test.Method + " " + s.test.Path, Target: s.test.Target, Method: s.test.Method, Path: s.test.Path, Expected: s.test.Expected})
 			s.State = "RUNNING"
 			return nil
@@ -150,7 +150,7 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 	case "triage@1.0.0":
 		source := s.inputs["result"]
 		s.test = source.test
-		if in.Intelligence != nil {
+		if s.intelActive(in) {
 			s.launchIntel(ctx, in, IntelligenceInput{Binding: in.Binding, Node: s.node.ID, Agent: AgentFailureAnalysis, Query: source.test.Target + " " + source.test.Method + " " + source.test.Path, Target: source.test.Target, Method: source.test.Method, Path: source.test.Path, Expected: source.test.Expected, Actual: source.Evidence.Actual, Verdict: source.Evidence.Verdict})
 			s.State = "RUNNING"
 			return nil
@@ -173,7 +173,7 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 	case "report@1.0.0":
 		s.Evidence = s.inputs["result"].Evidence
 		s.test = s.inputs["result"].test
-		if in.Intelligence != nil {
+		if s.intelActive(in) {
 			s.launchIntel(ctx, in, IntelligenceInput{Binding: in.Binding, Node: s.node.ID, Agent: AgentReport, Query: s.test.Target + " " + s.test.Method + " " + s.test.Path, Target: s.test.Target, Method: s.test.Method, Path: s.test.Path, Expected: s.test.Expected, Actual: s.Evidence.Actual, Verdict: s.Evidence.Verdict, Analysis: s.inputs["analysis"].Summary})
 			s.State = "RUNNING"
 			return nil
@@ -186,10 +186,29 @@ func (s *step) advance(ctx workflow.Context, in DAGInput, runID, digest string, 
 	return nil
 }
 
+// intelActive reports whether intelligence runs for this node: a publish-time
+// pin with a resolved model profile, or the legacy run-level profile. A pin
+// without a profile (and no run-level profile) keeps fixture-local behaviour;
+// with no pins at all this is exactly the pre-M2 condition, so replay of
+// existing histories is unchanged.
+func (s *step) intelActive(in DAGInput) bool {
+	if pin, ok := in.Agents[s.node.ID]; ok {
+		return pin.Profile != "" || in.Intelligence != nil
+	}
+	return in.Intelligence != nil
+}
+
 // launchIntel schedules one intelligence activity. The deterministic test
 // case stays pinned by the graph inputs; the activity only plans, retrieves
 // and reports on it.
 func (s *step) launchIntel(ctx workflow.Context, in DAGInput, input IntelligenceInput) {
+	if pin, ok := in.Agents[s.node.ID]; ok {
+		input.AgentVersion = pin.AgentVersion
+		input.StepType = pin.StepType
+		if pin.Agent != "" {
+			input.Agent = pin.Agent
+		}
+	}
 	if c := s.node.Config; c != nil && c.Timeout != nil {
 		ctx = workflow.WithStartToCloseTimeout(ctx, time.Duration(*c.Timeout)*time.Second)
 	}
