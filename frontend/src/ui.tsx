@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ControlError, useWrite, validName, type Identified } from './control'
+import { blankGraph, type WorkflowTemplate } from './graph'
 import { motionEnabled } from './motion'
 
 export function Badge({ value }: { value: { label: string; tone?: string } }) {
@@ -171,27 +172,33 @@ export function CreateDialog({
   kind,
   path,
   graph,
-  workflowTemplates,
+  templates,
   close,
   created,
 }: {
   kind: 'workspace' | 'project' | 'workflow'
   path: string
   graph?: unknown
-  workflowTemplates?: { label: string; description: string; graph: unknown }[]
+  templates?: WorkflowTemplate[]
   close: () => void
   created: (id: string) => void
 }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [invalid, setInvalid] = useState(false)
-  const [template, setTemplate] = useState(0)
+  const [templateId, setTemplateId] = useState(templates?.[0]?.id ?? 'blank')
   const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!templates) return
+    if (templateId !== 'blank' && !templates.some((t) => t.id === templateId))
+      setTemplateId(templates[0]?.id ?? 'blank')
+  }, [templates, templateId])
+  const selected = templates?.find((t) => t.id === templateId)
   const save = useWrite(
     (api) =>
       api<Identified>(path, {
         name: name.trim(),
-        graph: workflowTemplates?.[template].graph ?? graph,
+        graph: templates ? (templateId === 'blank' ? blankGraph : (selected?.graph ?? blankGraph)) : graph,
         description: description.trim() || undefined,
       }),
     (result) => created(result.id),
@@ -245,22 +252,27 @@ export function CreateDialog({
             />
           </label>
         )}
-        {workflowTemplates && (
+        {templates && (
           <label>
             Starter workflow
             <select
-              value={template}
-              onChange={(e) => setTemplate(Number(e.target.value))}
+              value={templateId}
+              onChange={(e) => setTemplateId(e.target.value)}
               disabled={save.isPending}
               aria-describedby="workflow-template-description"
             >
-              {workflowTemplates.map((option, i) => (
-                <option key={option.label} value={i}>
-                  {option.label}
+              {templates.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.name}
                 </option>
               ))}
+              <option value="blank">Blank workflow</option>
             </select>
-            <small id="workflow-template-description">{workflowTemplates[template].description}</small>
+            <small id="workflow-template-description">
+              {templateId === 'blank'
+                ? 'Start with an empty canvas and add steps yourself.'
+                : selected?.description}
+            </small>
           </label>
         )}
         <ErrorNotice error={save.error}>

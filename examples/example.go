@@ -7,3 +7,6 @@ var APIQA string
 
 //go:embed conditional.json
 var Conditional string
+
+//go:embed api-qa-branches.json
+var APIBranches string

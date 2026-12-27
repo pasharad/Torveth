@@ -1,18 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate } from 'react-router'
 import { ControlError, type Identified, type Scope, useRead, useWrite, validName } from './control'
-import { CreateDialog, Dialog, ErrorNotice, Header, Resource } from './ui'
+import { Badge, CreateDialog, Dialog, ErrorNotice, Header, Resource } from './ui'
 import {
-  conditionalStarter,
   parseGraph,
   moveNode,
-  starter,
   validate,
   type Draft,
   type Graph,
   type Issue,
   type Step,
   type Version,
+  type WorkflowTemplate,
 } from './graph'
 import { WorkflowCanvas } from './workflow-canvas'
 import { NodeInspector } from './node-inspector'
@@ -30,9 +29,12 @@ export default function Workflows({ scope, draftId }: { scope: Scope; draftId?: 
 
 function WorkflowsContent({ scope, draftId }: { scope: Scope; draftId?: string }) {
   const path = `${scope.base}/workflows`
+  const templatesPath = `/workspaces/${scope.workspace.id}/workflow-templates`
   const drafts = useRead<Draft[]>(path)
   const versions = useRead<Version[]>(`${scope.base}/versions`)
+  const templates = useRead<WorkflowTemplate[]>(templatesPath)
   const [creating, setCreating] = useState(false)
+  const [managing, setManaging] = useState(false)
   const navigate = useNavigate()
   const verified = drafts.data?.find((d) => d.id === draftId)
   if (draftId)
@@ -63,6 +65,8 @@ function WorkflowsContent({ scope, draftId }: { scope: Scope; draftId?: string }
               versionsError={versions.error}
               loadingVersions={versions.isFetching}
               refreshVersions={() => versions.refetch()}
+              templatesPath={templatesPath}
+              onTemplateSaved={() => templates.refetch()}
               reload={() =>
                 drafts.refetch().then((q) => (q.isSuccess ? q.data.find((d) => d.id === draftId) : undefined))
               }
@@ -77,14 +81,18 @@ function WorkflowsContent({ scope, draftId }: { scope: Scope; draftId?: string }
         <p>Compose QA steps, publish a version and choose where it runs.</p>
         <div className="actions">
           {scope.editable && (
-            <button className="primary" onClick={() => setCreating(true)}>
+            <button className="primary" onClick={() => setCreating(true)} disabled={templates.isPending}>
               New workflow
             </button>
           )}
+          <button onClick={() => setManaging(true)} disabled={templates.isPending}>
+            Templates
+          </button>
           <button
             onClick={() => {
               drafts.refetch()
               versions.refetch()
+              templates.refetch()
             }}
             disabled={drafts.isFetching}
           >
@@ -93,6 +101,7 @@ function WorkflowsContent({ scope, draftId }: { scope: Scope; draftId?: string }
         </div>
       </Header>
       <ErrorNotice error={versions.error}>Could not load published versions.</ErrorNotice>
+      <ErrorNotice error={templates.error}>Could not load workflow templates.</ErrorNotice>
       <Resource query={drafts} name="workflow drafts">
         {(items) =>
           items.length ? (
@@ -116,7 +125,7 @@ function WorkflowsContent({ scope, draftId }: { scope: Scope; draftId?: string }
             <p>
               No workflows yet.{' '}
               {scope.editable
-                ? 'Create a workflow from the API QA example.'
+                ? 'Create a workflow from a template or a blank canvas.'
                 : 'An editor can create the first workflow.'}
             </p>
           )
@@ -126,18 +135,7 @@ function WorkflowsContent({ scope, draftId }: { scope: Scope; draftId?: string }
         <CreateDialog
           kind="workflow"
           path={path}
-          workflowTemplates={[
-            {
-              label: 'API QA',
-              description: 'Run an HTTP check, then triage and summarize the result.',
-              graph: starter,
-            },
-            {
-              label: 'API QA with pass/fail branches',
-              description: 'Route each verdict to its own triage node and merge the analyses for the report.',
-              graph: conditionalStarter,
-            },
-          ]}
+          templates={templates.data ?? []}
           close={() => setCreating(false)}
           created={async (id) => {
             setCreating(false)
@@ -146,7 +144,151 @@ function WorkflowsContent({ scope, draftId }: { scope: Scope; draftId?: string }
           }}
         />
       )}
+      {managing && (
+        <TemplatesDialog
+          templatesPath={templatesPath}
+          templates={templates.data ?? []}
+          editable={scope.editable}
+          changed={() => templates.refetch()}
+          close={() => setManaging(false)}
+        />
+      )}
     </>
+  )
+}
+
+function TemplatesDialog({
+  templatesPath,
+  templates,
+  editable,
+  changed,
+  close,
+}: {
+  templatesPath: string
+  templates: WorkflowTemplate[]
+  editable: boolean
+  changed: () => void
+  close: () => void
+}) {
+  const [editing, setEditing] = useState<string | undefined>()
+  const [confirming, setConfirming] = useState<string | undefined>()
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const rename = useWrite(
+    (api) =>
+      api<Identified>(`${templatesPath}/${editing}`, { name: name.trim(), description: description.trim() }, 'PUT'),
+    () => {
+      setEditing(undefined)
+      changed()
+    },
+  )
+  const remove = useWrite(
+    (api) => api<{ deleted: boolean }>(`${templatesPath}/${confirming}`, undefined, 'DELETE'),
+    () => {
+      setConfirming(undefined)
+      changed()
+    },
+  )
+  const busy = rename.isPending || remove.isPending
+  return (
+    <Dialog title="Workflow templates" close={close} busy={busy}>
+      <p>Templates appear in the starter workflow list when creating a workflow.</p>
+      <ul className="stack templates-list">
+        {templates.map((t) => (
+          <li key={t.id} className="stack">
+            <div className="actions between">
+              <span>
+                <strong>{t.name}</strong> {t.builtin && <Badge value={{ label: 'Built-in' }} />}
+              </span>
+              {editable && !t.builtin && !busy && (
+                <span className="actions">
+                  <button
+                    onClick={() => {
+                      setConfirming(undefined)
+                      rename.reset()
+                      setEditing(t.id)
+                      setName(t.name)
+                      setDescription(t.description)
+                    }}
+                  >
+                    Rename
+                  </button>
+                  <button
+                    onClick={() => {
+                      setEditing(undefined)
+                      remove.reset()
+                      setConfirming(t.id)
+                    }}
+                  >
+                    Delete
+                  </button>
+                </span>
+              )}
+            </div>
+            {editing === t.id ? (
+              <form
+                className="stack"
+                noValidate
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (!validName(name)) return
+                  rename.mutate()
+                }}
+              >
+                <label>
+                  Template name *
+                  <input
+                    value={name}
+                    maxLength={128}
+                    required
+                    readOnly={busy}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Description (optional)
+                  <textarea
+                    value={description}
+                    maxLength={500}
+                    readOnly={busy}
+                    onChange={(e) => setDescription(e.target.value)}
+                  />
+                </label>
+                <ErrorNotice error={rename.error}>Could not save the template.</ErrorNotice>
+                <div className="actions between">
+                  <button type="button" onClick={() => setEditing(undefined)} disabled={busy}>
+                    Cancel
+                  </button>
+                  <button className="primary" disabled={busy || !validName(name)}>
+                    {rename.isPending ? 'Saving template…' : 'Save template'}
+                  </button>
+                </div>
+              </form>
+            ) : confirming === t.id ? (
+              <div className="stack">
+                <p>Delete template “{t.name}”? Workflows already created from it are not affected.</p>
+                <ErrorNotice error={remove.error}>Could not delete the template.</ErrorNotice>
+                <div className="actions between">
+                  <button type="button" onClick={() => setConfirming(undefined)} disabled={busy}>
+                    Cancel
+                  </button>
+                  <button className="primary" onClick={() => remove.mutate()} disabled={busy}>
+                    {remove.isPending ? 'Deleting template…' : 'Delete template'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              t.description && <small>{t.description}</small>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div className="actions between">
+        <button type="button" onClick={close} disabled={busy}>
+          Close
+        </button>
+      </div>
+    </Dialog>
   )
 }
 
@@ -158,6 +300,8 @@ function Builder({
   versionsError,
   loadingVersions,
   refreshVersions,
+  templatesPath,
+  onTemplateSaved,
   reload,
 }: {
   scope: Scope
@@ -167,6 +311,8 @@ function Builder({
   versionsError: Error | null
   loadingVersions: boolean
   refreshVersions: () => void
+  templatesPath: string
+  onTemplateSaved: () => void
   reload: () => Promise<Draft | undefined>
 }) {
   const path = `${scope.base}/workflows`
@@ -177,6 +323,7 @@ function Builder({
   const [issues, setIssues] = useState<Issue[]>([])
   const [note, setNote] = useState('')
   const [showPublish, setShowPublish] = useState(false)
+  const [showTemplate, setShowTemplate] = useState(false)
   const [loading, setLoading] = useState(false)
   const returnTo = useRef<HTMLElement | null>(null)
   const issueBox = useRef<HTMLDivElement>(null)
@@ -302,6 +449,9 @@ function Builder({
                 </button>
                 <button onClick={check} disabled={busy}>
                   {validation.isPending ? 'Validating…' : 'Validate'}
+                </button>
+                <button onClick={() => setShowTemplate(true)} disabled={busy}>
+                  Save as template
                 </button>
                 <button
                   className="primary"
@@ -492,6 +642,18 @@ function Builder({
           }}
         />
       )}
+      {showTemplate && (
+        <SaveTemplateDialog
+          templatesPath={templatesPath}
+          graph={graph}
+          close={() => setShowTemplate(false)}
+          saved={(name) => {
+            setShowTemplate(false)
+            onTemplateSaved()
+            setNote(`Saved template “${name}”.`)
+          }}
+        />
+      )}
       {blocker.state === 'blocked' && (
         <Dialog title="Discard unsaved changes?" close={blocker.reset}>
           <p>Save the draft before leaving to keep your changes.</p>
@@ -504,5 +666,77 @@ function Builder({
         </Dialog>
       )}
     </div>
+  )
+}
+
+function SaveTemplateDialog({
+  templatesPath,
+  graph,
+  close,
+  saved,
+}: {
+  templatesPath: string
+  graph: Graph
+  close: () => void
+  saved: (name: string) => void
+}) {
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const save = useWrite(
+    (api) =>
+      api<Identified>(templatesPath, {
+        name: name.trim(),
+        description: description.trim(),
+        graph,
+      }),
+    () => saved(name.trim()),
+  )
+  return (
+    <Dialog title="Save as template" close={close} busy={save.isPending}>
+      <p>Save this draft as a workflow template for this workspace.</p>
+      <form
+        className="stack"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!validName(name)) {
+            input.current?.focus()
+            return
+          }
+          if (!save.isPending) save.mutate()
+        }}
+      >
+        <label>
+          Template name *
+          <input
+            ref={input}
+            value={name}
+            required
+            maxLength={128}
+            readOnly={save.isPending}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <label>
+          Description (optional)
+          <textarea
+            value={description}
+            maxLength={500}
+            readOnly={save.isPending}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </label>
+        <ErrorNotice error={save.error}>Could not save the template.</ErrorNotice>
+        <div className="actions between">
+          <button type="button" onClick={close} disabled={save.isPending}>
+            Cancel
+          </button>
+          <button className="primary" disabled={save.isPending || !validName(name)}>
+            {save.isPending ? 'Saving template…' : 'Save template'}
+          </button>
+        </div>
+      </form>
+    </Dialog>
   )
 }

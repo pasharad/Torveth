@@ -1,13 +1,30 @@
 import { expect, test, type Page } from '@playwright/test'
-import { conditionalStarter, type Graph } from '../src/graph'
+import { conditionalStarter, starter, type Graph } from '../src/graph'
 import { stepCatalogFixture } from '../src/step-catalog-fixture'
 import type { Run } from '../src/run-model'
 
 const workspace = '/workspaces/workspace-qa'
 const project = `${workspace}/projects/project-qa`
 const workflows = `${project}/workflows`
+const templatesPath = `${workspace}/workflow-templates`
 const draftId = 'draft-qa'
 const runPath = `${project}/runs/run-qa`
+const builtinTemplates = [
+  {
+    id: 'tpl-api',
+    name: 'API QA',
+    description: 'Run an HTTP check, then triage and summarize the result.',
+    graph: starter,
+    builtin: true,
+  },
+  {
+    id: 'tpl-branches',
+    name: 'API QA with pass/fail branches',
+    description: 'Route each verdict to its own triage node and merge the analyses for the report.',
+    graph: conditionalStarter,
+    builtin: true,
+  },
+]
 
 async function login(page: Page, path: string) {
   await page.goto(path)
@@ -63,6 +80,7 @@ test('creates and edits a branched draft, preserving positions, settings and ext
       '/v1/workspaces': [{ id: 'workspace-qa', name: 'Quality', role: 'owner' }],
       [`/v1${workspace}/projects`]: [{ id: 'project-qa', name: 'Regression' }],
       [`/v1${workspace}/step-catalog`]: stepCatalogFixture,
+      [`/v1${templatesPath}`]: builtinTemplates,
       [`/v1${workflows}`]: draft ? [draft] : [],
       [`/v1${project}/versions`]: [],
     }
@@ -137,6 +155,95 @@ test('creates and edits a branched draft, preserving positions, settings and ext
   await expect(inspector.getByLabel('Timeout in seconds')).toHaveValue('12')
   await inspector.getByText('Canvas position', { exact: true }).click()
   await expect(inspector.getByLabel('X coordinate')).toHaveValue('1120.5')
+})
+
+test('saves a draft as a template, creates from it, and manages custom templates', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  let templates: { id: string; name: string; description: string; graph: Graph; builtin: boolean }[] =
+    [...builtinTemplates]
+  const drafts: { id: string; name: string; revision: number; graph: Graph }[] = [
+    { id: draftId, name: 'Checkout flow', revision: 1, graph: conditionalStarter },
+  ]
+  const createdGraphs: Graph[] = []
+  let nextDraft = 0
+  await page.route('**/v1/**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === `/v1${templatesPath}` && request.method() === 'POST') {
+      const body = request.postDataJSON() as { name: string; description: string; graph: Graph }
+      expect(body.graph).toEqual(conditionalStarter)
+      templates = [...templates, { id: 'tpl-custom', ...body, builtin: false }]
+      return route.fulfill({ json: { id: 'tpl-custom' } })
+    }
+    if (path === `/v1${templatesPath}/tpl-custom` && request.method() === 'PUT') {
+      const body = request.postDataJSON() as { name: string; description: string }
+      templates = templates.map((t) => (t.id === 'tpl-custom' ? { ...t, ...body } : t))
+      return route.fulfill({ json: { id: 'tpl-custom', ...body } })
+    }
+    if (path === `/v1${templatesPath}/tpl-custom` && request.method() === 'DELETE') {
+      templates = templates.filter((t) => t.id !== 'tpl-custom')
+      return route.fulfill({ json: { deleted: true } })
+    }
+    if (path === `/v1${workflows}` && request.method() === 'POST') {
+      const body = request.postDataJSON() as { name: string; graph: Graph }
+      createdGraphs.push(body.graph)
+      const id = `draft-new-${++nextDraft}`
+      drafts.push({ id, name: body.name, revision: 1, graph: body.graph })
+      return route.fulfill({ json: { id, revision: 1 } })
+    }
+    const records: Record<string, unknown> = {
+      '/v1/me': { id: 'principal-qa' },
+      '/v1/workspaces': [{ id: 'workspace-qa', name: 'Quality', role: 'owner' }],
+      [`/v1${workspace}/projects`]: [{ id: 'project-qa', name: 'Regression' }],
+      [`/v1${workspace}/step-catalog`]: stepCatalogFixture,
+      [`/v1${templatesPath}`]: templates,
+      [`/v1${workflows}`]: drafts,
+      [`/v1${project}/versions`]: [],
+      [`/v1${workflows}/${draftId}`]: drafts[0],
+    }
+    return route.fulfill({
+      status: path in records ? 200 : 404,
+      json: records[path] ?? { error: 'Unknown endpoint' },
+    })
+  })
+  await login(page, `${workflows}/${draftId}`)
+  await page.getByRole('button', { name: 'Save as template' }).click()
+  const saveDialog = page.getByRole('dialog', { name: 'Save as template' })
+  await saveDialog.getByLabel('Template name').fill('Checkout regression')
+  await saveDialog.getByLabel('Description').fill('Branching checkout flow')
+  await saveDialog.getByRole('button', { name: 'Save template' }).click()
+  await expect(saveDialog).toHaveCount(0)
+  await expect(page.getByText('Saved template “Checkout regression”.', { exact: true })).toBeVisible()
+  expect(templates.at(-1)).toMatchObject({ name: 'Checkout regression', builtin: false })
+
+  await page.getByRole('link', { name: 'Workflows', exact: true }).first().click()
+  await page.getByRole('button', { name: 'New workflow' }).click()
+  await page.getByLabel('Workflow name').fill('Checkout run')
+  await page.getByLabel('Starter workflow').selectOption({ label: 'Checkout regression' })
+  await page.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Checkout run' })).toBeVisible()
+  expect(createdGraphs[0]).toEqual(conditionalStarter)
+
+  await page.getByRole('link', { name: 'Workflows', exact: true }).first().click()
+  await page.getByRole('button', { name: 'Templates' }).click()
+  const manager = page.getByRole('dialog', { name: 'Workflow templates' })
+  const row = manager.locator('li').filter({ hasText: 'Checkout regression' })
+  await row.getByRole('button', { name: 'Rename' }).click()
+  await manager.getByLabel('Template name').fill('Checkout regression v2')
+  await manager.getByRole('button', { name: 'Save template' }).click()
+  await expect(manager.getByText('Checkout regression v2', { exact: true })).toBeVisible()
+  await expect(manager.locator('li').filter({ hasText: 'API QA with pass/fail branches' }).getByRole('button', { name: 'Rename' })).toHaveCount(0)
+  await manager.locator('li').filter({ hasText: 'Checkout regression v2' }).getByRole('button', { name: 'Delete' }).click()
+  await manager.getByRole('button', { name: 'Delete template' }).click()
+  await expect(manager.getByText('Checkout regression', { exact: true })).toHaveCount(0)
+  await manager.getByRole('button', { name: 'Close' }).click()
+
+  await page.getByRole('button', { name: 'New workflow' }).click()
+  await page.getByLabel('Workflow name').fill('Empty flow')
+  await page.getByLabel('Starter workflow').selectOption({ label: 'Blank workflow' })
+  await page.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Empty flow' })).toBeVisible()
+  expect(createdGraphs[1]).toEqual({ version: 'torveth.graph/v0.1', nodes: [], edges: [] })
 })
 
 test('displays observed and skipped branches from a run projection without duplicating HTTP evidence', async ({
