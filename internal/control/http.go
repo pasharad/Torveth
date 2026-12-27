@@ -39,8 +39,8 @@ var conflict = problem{409, "resource conflict"}
 type request struct {
 	context.Context
 	*http.Request
-	tx                                   pgx.Tx
-	actor, workspace, project, requestID string
+	tx                                         pgx.Tx
+	actor, role, workspace, project, requestID string
 }
 type endpoint func(*request) (any, error)
 

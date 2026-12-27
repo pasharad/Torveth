@@ -235,6 +235,8 @@ func TestIntelligenceJourney(t *testing.T) {
 			out = `{"schema_version":1,"verdict":"PASS","summary":"remote model summary","causes":[],"citations":[]}`
 		case strings.Contains(prompt, "Produce the report-v1 step output"):
 			out = `{"schema_version":1,"title":"Run report","summary":"remote model summary","verdict":"PASS","counts":{"passed":1,"failed":0,"not_executed":0},"findings":[],"sources":[]}`
+		case strings.Contains(prompt, "Produce the custom-contract-check-v1 step output"):
+			out = `{"summary":"custom model summary"}`
 		}
 		reply, _ := json.Marshal(map[string]any{"content": []map[string]string{{"type": "text", "text": out}}, "usage": map[string]int{"input_tokens": 13, "output_tokens": 7}})
 		_, _ = w.Write(reply)
@@ -377,6 +379,80 @@ func TestIntelligenceJourney(t *testing.T) {
 			require.Equal(t, "offline-local", o.Provider, "node override should win over agent default")
 		}
 	}
+
+	// Custom step types: admin-defined, agent-backed steps with an
+	// admin-supplied output JSON Schema. Published versions snapshot the
+	// definition, so disabling the type blocks new edits but not runs.
+	contractBody := `{"key":"contract-check","name":"Contract check","description":"Checks contracts","inputs":{"spec":"Spec"},"outputs":{"spec":"Spec"},"output_schema":{"type":"object","required":["summary"],"properties":{"summary":{"type":"string"}}}}`
+	check(owner, "POST", ws+"/step-types", contractBody, "", 200)
+	contractAgent := check(owner, "POST", ws+"/agents", fmt.Sprintf(`{"name":"contract-agent","step_type":"contract-check","instructions":"Check the contract and summarise.","model_profile":%q,"tools":["model.complete"]}`, remoteProfile), "", 200)
+	contractAgentVersion := contractAgent["version_id"].(string)
+	contractGraphWith := func(agentVersion string) string {
+		var g map[string]any
+		require.NoError(t, json.Unmarshal([]byte(examples.APIQA), &g))
+		node := map[string]any{"id": "contract", "component": "contract-check@1.0.0"}
+		if agentVersion != "" {
+			node["config"] = json.RawMessage(fmt.Sprintf(`{"version":1,"agent_version":%q}`, agentVersion))
+		}
+		g["nodes"] = append(g["nodes"].([]any), node)
+		g["edges"] = append(g["edges"].([]any), map[string]any{"from": "spec", "output": "spec", "to": "contract", "input": "spec"})
+		raw, err := json.Marshal(g)
+		require.NoError(t, err)
+		return string(raw)
+	}
+	// A custom node must select an agent version at publish.
+	noAgentDraft := project + "/workflows/" + idOf(project+"/workflows", fmt.Sprintf(`{"name":"contract-no-agent","graph":%s}`, contractGraphWith("")))
+	code, b = call(owner, "POST", noAgentDraft+"/publish", fmt.Sprintf(`{"component":%q,"revision":1}`, component), "")
+	require.Equal(t, 400, code, "%s", b)
+	contractGraph := contractGraphWith(contractAgentVersion)
+	contractVersionID := publishVariant("contract-check", contractGraph)
+	contractRun := check(owner, "POST", project+"/runs", fmt.Sprintf(`{"version":%q,"scenario":"healthy","model_profile":%q}`, contractVersionID, remoteProfile), "intel-contract", 200)["id"].(string)
+	waitState(contractRun, "WAITING_APPROVAL")
+	approve(contractRun)
+	waitState(contractRun, "COMPLETED")
+	code, b = call(owner, "GET", project+"/runs/"+contractRun+"/steps", "", "")
+	require.Equal(t, 200, code, "%s", b)
+	require.Contains(t, string(b), `"node":"contract"`)
+	require.Contains(t, string(b), `"schema":"custom-contract-check-v1"`)
+	require.Contains(t, string(b), `"step_type":"contract-check"`)
+	code, b = call(owner, "GET", project+"/runs/"+contractRun+"/intelligence", "", "")
+	require.Equal(t, 200, code, "%s", b)
+	var contractOutputs []struct {
+		Node     string `json:"node"`
+		Agent    string `json:"agent"`
+		StepType string `json:"step_type"`
+		Provider string `json:"provider"`
+		Output   struct {
+			Summary string `json:"summary"`
+		} `json:"output"`
+	}
+	require.NoError(t, json.Unmarshal(b, &contractOutputs))
+	contractSeen := false
+	for _, o := range contractOutputs {
+		if o.Node == "contract" {
+			contractSeen = true
+			require.Equal(t, "contract-agent", o.Agent)
+			require.Equal(t, "contract-check", o.StepType)
+			require.Equal(t, "gateway-remote", o.Provider)
+			require.Equal(t, "custom model summary", o.Output.Summary)
+		}
+	}
+	require.True(t, contractSeen, "custom step output missing in %v", contractOutputs)
+	code, b = call(owner, "GET", project+"/runs/"+contractRun+"/steps/contract/output.json", "", "")
+	require.Equal(t, 200, code, "%s", b)
+	require.JSONEq(t, `{"summary":"custom model summary"}`, string(b))
+	code, b = call(owner, "GET", project+"/runs/"+contractRun+"/steps/contract/output.md", "", "")
+	require.Equal(t, 200, code, "%s", b)
+	require.Contains(t, string(b), "## Output")
+	// Disabling hides the type from new edits; the published version keeps
+	// running from its snapshot.
+	check(owner, "PUT", ws+"/step-types/contract-check@1.0.0/enabled", `{"enabled":false}`, "", 200)
+	check(owner, "POST", project+"/workflows/validate", contractGraph, "", 400)
+	contractRun2 := check(owner, "POST", project+"/runs", fmt.Sprintf(`{"version":%q,"scenario":"healthy","model_profile":%q}`, contractVersionID, remoteProfile), "intel-contract-2", 200)["id"].(string)
+	waitState(contractRun2, "WAITING_APPROVAL")
+	approve(contractRun2)
+	waitState(contractRun2, "COMPLETED")
+	check(owner, "PUT", ws+"/step-types/contract-check@1.0.0/enabled", `{"enabled":true}`, "", 200)
 
 	// A pinned provider disabled after publish fails the start clearly.
 	check(owner, "PUT", ws+"/model-providers/"+remoteProvider, `{"enabled":false}`, "", 200)

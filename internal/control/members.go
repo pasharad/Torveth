@@ -7,7 +7,13 @@ import (
 	"net/http"
 )
 
-var memberRoles = map[string]bool{"owner": true, "editor": true, "viewer": true}
+var memberRoles = map[string]bool{"admin": true, "owner": true, "editor": true, "viewer": true}
+
+func callerRole(q *request) (string, error) {
+	var role string
+	err := q.tx.QueryRow(q, `SELECT role FROM members WHERE workspace=$1 AND actor=$2`, q.workspace, q.actor).Scan(&role)
+	return role, err
+}
 
 func (a *API) members(m *http.ServeMux) {
 	m.HandleFunc("GET "+root+"/members", a.wrap("owner", func(q *request) (any, error) {
@@ -30,6 +36,14 @@ func (a *API) members(m *http.ServeMux) {
 		}
 		if !memberRoles[role] {
 			return nil, invalid
+		}
+		caller, err := callerRole(q)
+		if err != nil {
+			return nil, err
+		}
+		// Owners can onboard editors and viewers; only admins grant owner or admin.
+		if (role == "admin" || role == "owner") && caller != "admin" {
+			return nil, forbidden
 		}
 		var key [32]byte
 		if _, err := rand.Read(key[:]); err != nil {
@@ -54,6 +68,13 @@ func (a *API) members(m *http.ServeMux) {
 		if !validID(id) || id == q.actor || q.decode(&in) != nil || in.Disabled == nil {
 			return nil, invalid
 		}
+		var targetRole string
+		if err := q.tx.QueryRow(q, `SELECT coalesce((SELECT role FROM members WHERE workspace=$1 AND actor=$2),'')`, q.workspace, id).Scan(&targetRole); err != nil {
+			return nil, err
+		}
+		if (targetRole == "admin" || targetRole == "owner") && q.role != "admin" {
+			return nil, forbidden
+		}
 		tag, err := q.tx.Exec(q, `UPDATE principals SET disabled=$3 WHERE id=$1 AND EXISTS(SELECT 1 FROM members WHERE workspace=$2 AND actor=principals.id)`, id, q.workspace, *in.Disabled)
 		if err != nil {
 			return nil, err
@@ -66,10 +87,18 @@ func (a *API) members(m *http.ServeMux) {
 	m.HandleFunc("PUT "+root+"/members/{actor}", a.wrap("owner", func(q *request) (any, error) {
 		actor := q.PathValue("actor")
 		var in struct{ Role string }
-		if q.decode(&in) != nil || !validID(actor) || actor == q.actor || (in.Role != "viewer" && in.Role != "editor" && in.Role != "removed") {
+		if q.decode(&in) != nil || !validID(actor) || actor == q.actor || (!memberRoles[in.Role] && in.Role != "removed") {
 			return nil, invalid
 		}
-		_, err := q.tx.Exec(q, `INSERT INTO members VALUES($1,$2,$3) ON CONFLICT(workspace,actor) DO UPDATE SET role=excluded.role WHERE members.role!='owner'`, q.workspace, actor, in.Role)
+		var targetRole string
+		if err := q.tx.QueryRow(q, `SELECT coalesce((SELECT role FROM members WHERE workspace=$1 AND actor=$2),'')`, q.workspace, actor).Scan(&targetRole); err != nil {
+			return nil, err
+		}
+		// Only admins may change owner or admin members, or grant those roles.
+		if ((targetRole == "admin" || targetRole == "owner") || in.Role == "admin" || in.Role == "owner") && q.role != "admin" {
+			return nil, forbidden
+		}
+		_, err := q.tx.Exec(q, `INSERT INTO members VALUES($1,$2,$3) ON CONFLICT(workspace,actor) DO UPDATE SET role=excluded.role`, q.workspace, actor, in.Role)
 		if err != nil {
 			return nil, err
 		}

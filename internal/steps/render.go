@@ -415,8 +415,21 @@ func Markdown(schemaName string, raw []byte) ([]byte, error) {
 		err = renderAnalysis(&b, raw)
 	case strings.HasPrefix(schemaName, "report-v"):
 		err = renderReport(&b, raw)
+	case strings.HasPrefix(schemaName, "custom-"):
+		// Admin-supplied schemas have no bespoke renderer; show the typed
+		// output as an indented JSON code block (safe for any content).
+		var pretty bytes.Buffer
+		if err := json.Indent(&pretty, raw, "", "  "); err != nil {
+			return nil, err
+		}
+		b.WriteString("## Output\n\n")
+		for _, line := range strings.Split(pretty.String(), "\n") {
+			b.WriteString("    ")
+			b.WriteString(line)
+			b.WriteString("\n")
+		}
 	default:
-		return nil, fmt.Errorf("no Markdown renderer for %s", schemaName)
+		return nil, fmt.Errorf("no Markdown renderer for schema %q", schemaName)
 	}
 	if err != nil {
 		return nil, err

@@ -36,19 +36,7 @@ type Config struct {
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// Derived from the canonical step catalog: agent settings are accepted only
-// on agent-capable components.
-var agentComponents = func() map[string]bool {
-	out := map[string]bool{}
-	for _, c := range steps.All() {
-		if c.AgentCapable {
-			out[c.Ref] = true
-		}
-	}
-	return out
-}()
-
-func (n Node) validateSettings() error {
+func (n Node) validateSettings(d descriptor) error {
 	if pos := n.Position; pos != nil {
 		for _, v := range []*float64{pos.X, pos.Y} {
 			if v == nil || *v < -100000 || *v > 100000 {
@@ -63,10 +51,10 @@ func (n Node) validateSettings() error {
 		if c.Label != nil && (strings.TrimSpace(*c.Label) == "" || utf8.RuneCountInString(*c.Label) > 80) {
 			return &NodeError{n.ID, "label must contain 1–80 characters"}
 		}
-		if c.Timeout != nil && (*c.Timeout < 1 || *c.Timeout > 30 || (n.Component != "http@1.0.0" && n.Component != "triage@1.0.0")) {
+		if c.Timeout != nil && (*c.Timeout < 1 || *c.Timeout > 30 || !d.timeout) {
 			return &NodeError{n.ID, "only HTTP and triage support a 1–30 second timeout"}
 		}
-		if (c.AgentVersion != "" || c.ModelProfile != "") && !agentComponents[n.Component] {
+		if (c.AgentVersion != "" || c.ModelProfile != "") && !d.agentCapable {
 			return &NodeError{n.ID, "only agent steps accept agent or model settings"}
 		}
 		if c.AgentVersion != "" && !uuidPattern.MatchString(c.AgentVersion) {
@@ -99,17 +87,20 @@ type Plan struct {
 }
 
 type ports map[string]string
-type descriptor struct{ inputs, outputs ports }
+type descriptor struct {
+	inputs, outputs ports
+	agentCapable    bool
+	timeout         bool
+}
 
-// Closed fixture catalog, derived from internal/steps. The graph cannot
-// supply its own port declarations.
-var catalog = func() map[string]descriptor {
-	out := map[string]descriptor{}
+// BuiltinComponents returns the compiled-in step catalog keyed by ref.
+func BuiltinComponents() map[string]steps.Component {
+	out := map[string]steps.Component{}
 	for _, c := range steps.All() {
-		out[c.Ref] = descriptor{inputs: c.Inputs, outputs: c.Outputs}
+		out[c.Ref] = c
 	}
 	return out
-}()
+}
 
 var nodeID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 
@@ -121,7 +112,14 @@ type NodeError struct {
 
 func (e *NodeError) Error() string { return e.Message }
 
-func Compile(r io.Reader) (Plan, error) {
+// Compile validates a graph against the compiled-in step catalog.
+func Compile(r io.Reader) (Plan, error) { return CompileWith(r, BuiltinComponents()) }
+
+// CompileWith validates a graph against the supplied component catalog: the
+// workspace's enabled step types for editable graphs, or a published
+// version's snapshot at run time. The graph cannot supply its own port
+// declarations.
+func CompileWith(r io.Reader, components map[string]steps.Component) (Plan, error) {
 	const maxBytes = 1 << 20
 	input := &io.LimitedReader{R: r, N: maxBytes + 1}
 	dec := json.NewDecoder(input)
@@ -140,7 +138,7 @@ func Compile(r io.Reader) (Plan, error) {
 	slices.SortFunc(w.Edges, func(a, b Edge) int {
 		return cmp.Or(cmp.Compare(a.To, b.To), cmp.Compare(a.Input, b.Input), cmp.Compare(a.From, b.From), cmp.Compare(a.Output, b.Output))
 	})
-	levels, err := w.validate()
+	levels, err := w.validate(components)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -151,7 +149,11 @@ func Compile(r io.Reader) (Plan, error) {
 	return Plan{Workflow: w, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(snapshot)), Levels: levels}, nil
 }
 
-func (w Workflow) validate() ([][]string, error) {
+func (w Workflow) validate(components map[string]steps.Component) ([][]string, error) {
+	catalog := make(map[string]descriptor, len(components))
+	for ref, c := range components {
+		catalog[ref] = descriptor{inputs: ports(c.Inputs), outputs: ports(c.Outputs), agentCapable: c.AgentCapable, timeout: c.Timeout}
+	}
 	nodes := make(map[string]descriptor)
 	var entry string
 	for _, n := range w.Nodes {
@@ -165,7 +167,7 @@ func (w Workflow) validate() ([][]string, error) {
 		if !ok {
 			return nil, &NodeError{n.ID, fmt.Sprintf("%s: unknown component", n.ID)}
 		}
-		if err := n.validateSettings(); err != nil {
+		if err := n.validateSettings(d); err != nil {
 			return nil, err
 		}
 		nodes[n.ID] = d

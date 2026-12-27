@@ -154,3 +154,21 @@ func TestSafeCell(t *testing.T) {
 		require.Equal(t, want, steps.SafeCell(in), "%q", in)
 	}
 }
+
+func TestCustomSchemaValidationAndRendering(t *testing.T) {
+	schema := []byte(`{"type":"object","required":["summary"],"properties":{"summary":{"type":"string"},"score":{"type":"integer"}}}`)
+	require.NoError(t, steps.ValidSchema(schema))
+	require.Error(t, steps.ValidSchema([]byte(`{"type":`)))
+	require.Error(t, steps.ValidSchema([]byte(`[]`)))
+	require.Error(t, steps.ValidSchema([]byte(`{"type":"object","x":"`+strings.Repeat("a", steps.MaxCustomSchemaBytes)+`"}`)))
+	require.NoError(t, steps.ValidateRaw(schema, []byte(`{"summary":"ok","score":2}`)))
+	require.Error(t, steps.ValidateRaw(schema, []byte(`{"summary":1}`)))
+	require.Error(t, steps.ValidateRaw(schema, []byte(`not json`)))
+	out, err := steps.Markdown("custom-contract-v1", []byte(`{"summary":"ok","script":"<b>x</b>"}`))
+	require.NoError(t, err)
+	require.Contains(t, string(out), "## Output")
+	require.Contains(t, string(out), `"summary": "ok"`)
+	require.Contains(t, string(out), `<b>x</b>`)
+	_, err = steps.Markdown("unknown-v1", []byte(`{}`))
+	require.Error(t, err)
+}

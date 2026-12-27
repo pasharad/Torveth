@@ -53,9 +53,15 @@ func splitParts(raw []byte) [][]byte {
 // saveStepOutput validates and persists a typed step output idempotently. The
 // provenance row is immutable and survives expiry; content is split into
 // bounded parts and removed on expiry.
-func saveStepOutput(ctx context.Context, tx pgx.Tx, workspace, run, node, stepType, schema, provider, model string, agentVersion any, raw []byte) (string, error) {
-	if err := steps.Validate(schema, raw); err != nil {
-		return "", err
+func saveStepOutput(ctx context.Context, tx pgx.Tx, workspace, run, node, stepType, schema string, schemaRaw json.RawMessage, provider, model string, agentVersion any, raw []byte) (string, error) {
+	var verr error
+	if len(schemaRaw) > 0 {
+		verr = steps.ValidateRaw(schemaRaw, raw)
+	} else {
+		verr = steps.Validate(schema, raw)
+	}
+	if verr != nil {
+		return "", verr
 	}
 	if len(raw) == 0 || len(raw) > maxStepOutputBytes {
 		return "", problem{400, "step output exceeds the size limit"}
@@ -186,7 +192,7 @@ func (d Dispatcher) StepOutput(ctx context.Context, in fixture.StepPersistInput)
 	var outDigest string
 	err = pgx.BeginFunc(ctx, d.Store.Pool, func(tx pgx.Tx) error {
 		var e error
-		outDigest, e = saveStepOutput(ctx, tx, p.Workspace, b.Run, in.Node, in.StepType, in.Schema, "", "", agentVersion, raw)
+		outDigest, e = saveStepOutput(ctx, tx, p.Workspace, b.Run, in.Node, in.StepType, in.Schema, nil, "", "", agentVersion, raw)
 		return e
 	})
 	if err != nil {
@@ -197,13 +203,34 @@ func (d Dispatcher) StepOutput(ctx context.Context, in fixture.StepPersistInput)
 
 func (a *API) stepOutputs(m *http.ServeMux) {
 	m.HandleFunc("GET "+root+"/step-catalog", a.wrap("viewer", func(q *request) (any, error) {
+		_, rows, err := workspaceStepCatalog(q)
+		if err != nil {
+			return nil, err
+		}
+		enabled := map[string]bool{}
+		for _, r := range rows {
+			enabled[r.Ref] = r.Enabled
+		}
+		list := []steps.Component{}
+		for _, c := range steps.All() {
+			if enabled[c.Ref] {
+				list = append(list, c)
+			}
+		}
 		schemas := map[string]json.RawMessage{}
 		for _, name := range steps.SchemaNames() {
 			if raw, ok := steps.SchemaRaw(name); ok {
 				schemas[name] = raw
 			}
 		}
-		return object{"catalog_version": steps.CatalogVersion, "steps": steps.All(), "schemas": schemas}, nil
+		for _, r := range rows {
+			if r.Builtin || !r.Enabled {
+				continue
+			}
+			list = append(list, r.component())
+			schemas[r.SchemaName] = r.OutputSchema
+		}
+		return object{"catalog_version": steps.CatalogVersion, "steps": list, "schemas": schemas}, nil
 	}))
 	m.HandleFunc("GET "+runPath+"/steps", a.wrap("viewer", func(q *request) (any, error) {
 		return q.list(`SELECT o.node,o.step_type,o.schema_name schema,o.schema_version,o.digest,o.size_bytes,
@@ -422,6 +449,19 @@ func typedPayload(in fixture.IntelligenceInput) string {
 		return "{}"
 	}
 	return string(raw)
+}
+
+func stepTitleFor(in fixture.IntelligenceInput) string {
+	if in.StepTitle != "" {
+		return in.StepTitle
+	}
+	return steps.StepTitle(in.StepType)
+}
+
+func sameJSON(a, b []byte) bool {
+	ca, errA := canonicalJSON(a)
+	cb, errB := canonicalJSON(b)
+	return errA == nil && errB == nil && bytes.Equal(ca, cb)
 }
 
 func summaryFromTypedOutput(raw []byte) string {

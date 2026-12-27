@@ -63,7 +63,7 @@ const AGENTS = [
 const TOOLS = ['knowledge.query', 'model.complete', 'evidence.read']
 
 export default function IntelligenceView({ base, workspace }: { base: string; workspace: Workspace }) {
-  const owner = workspace.role === 'owner'
+  const owner = ['owner', 'admin'].includes(workspace.role)
   const editor = owner || workspace.role === 'editor'
   const credentials = useRead<Credential[]>(`${base}/credentials`)
   const providers = useRead<ModelProvider[]>(`${base}/model-providers`)

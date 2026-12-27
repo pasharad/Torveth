@@ -9,10 +9,11 @@ import (
 )
 
 type plan struct {
-	Execution                                  *fixture.Execution          `json:",omitempty"`
-	Intelligence                               *fixture.IntelligenceRef    `json:",omitempty"`
-	AgentPins                                  map[string]fixture.AgentPin `json:",omitempty"`
-	Config                                     map[string]any              `json:",omitempty"`
+	Execution                                  *fixture.Execution             `json:",omitempty"`
+	Intelligence                               *fixture.IntelligenceRef       `json:",omitempty"`
+	AgentPins                                  map[string]fixture.AgentPin    `json:",omitempty"`
+	StepTypes                                  map[string]fixture.StepTypeDef `json:",omitempty"`
+	Config                                     map[string]any                 `json:",omitempty"`
 	Workspace, Project                         string
 	Interpreter, Version, GraphDigest          string
 	Graph                                      graph.Workflow
@@ -33,18 +34,23 @@ func (p plan) validTarget() bool {
 	return p.Policy == "demo-policy/rev1" && p.Target == "fixture/v1/"+p.Scenario
 }
 func (p plan) input(id string) fixture.DAGInput {
-	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Execution: p.Execution, Intelligence: p.Intelligence, Agents: p.AgentPins, Spec: p.Spec, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
+	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Execution: p.Execution, Intelligence: p.Intelligence, Agents: p.AgentPins, StepTypes: p.StepTypes, Spec: p.Spec, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
 }
 
 func (q *request) snapshot(version, scenario string) (plan, error) {
 	p := plan{Workspace: q.workspace, Project: q.project, Interpreter: "RunDAGV4", Version: version, Scenario: scenario, Target: "fixture/v1/" + scenario, Policy: "demo-policy/rev1"}
-	var pinsRaw []byte
-	err := q.tx.QueryRow(q, `SELECT graph,digest,component::text,config,coalesce(agent_pins,'{}'::jsonb) FROM versions WHERE workspace=$1 AND project=$2 AND id=$3`, q.workspace, q.project, version).Scan(&p.Graph, &p.GraphDigest, &p.Component, &p.Config, &pinsRaw)
+	var pinsRaw, defsRaw []byte
+	err := q.tx.QueryRow(q, `SELECT graph,digest,component::text,config,coalesce(agent_pins,'{}'::jsonb),coalesce(step_types,'{}'::jsonb) FROM versions WHERE workspace=$1 AND project=$2 AND id=$3`, q.workspace, q.project, version).Scan(&p.Graph, &p.GraphDigest, &p.Component, &p.Config, &pinsRaw, &defsRaw)
 	if err != nil {
 		return p, err
 	}
 	if len(pinsRaw) > 2 {
 		if err := json.Unmarshal(pinsRaw, &p.AgentPins); err != nil {
+			return p, err
+		}
+	}
+	if len(defsRaw) > 2 {
+		if err := json.Unmarshal(defsRaw, &p.StepTypes); err != nil {
 			return p, err
 		}
 	}

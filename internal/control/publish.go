@@ -2,8 +2,13 @@ package control
 
 import (
 	"encoding/json"
+	"fmt"
+
 	"github.com/google/uuid"
 	"torveth/contracts"
+	"torveth/internal/fixture"
+	"torveth/internal/graph"
+	"torveth/internal/steps"
 )
 
 func publish(q *request) (any, error) {
@@ -39,7 +44,7 @@ func publish(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := compile(raw)
+	p, err := compileWorkspace(q, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -60,8 +65,13 @@ func publish(q *request) (any, error) {
 		return nil, err
 	}
 	pinsJSON, _ := json.Marshal(pins)
+	defs, err := snapshotStepTypes(q, p.Workflow.Nodes)
+	if err != nil {
+		return nil, err
+	}
+	defsJSON, _ := json.Marshal(defs)
 	id := uuid.NewString()
-	_, err = q.tx.Exec(q, "INSERT INTO versions(workspace,project,id,draft,revision,component,digest,graph,config,agent_pins) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", q.workspace, q.project, id, draft, in.Revision, in.Component, p.Digest, p.Workflow, in.Config, pinsJSON)
+	_, err = q.tx.Exec(q, "INSERT INTO versions(workspace,project,id,draft,revision,component,digest,graph,config,agent_pins,step_types) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", q.workspace, q.project, id, draft, in.Revision, in.Component, p.Digest, p.Workflow, in.Config, pinsJSON, defsJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -70,4 +80,30 @@ func publish(q *request) (any, error) {
 
 func versions(q *request) (any, error) {
 	return q.list(`SELECT id,draft,revision,component,digest,graph,config,agent_pins FROM versions WHERE workspace=$1 AND project=$2 ORDER BY draft,revision`, q.workspace, q.project)
+}
+
+// snapshotStepTypes captures the definition of every custom step type a
+// published graph references, so the version keeps running after the type is
+// edited, disabled or deleted.
+func snapshotStepTypes(q *request, nodes []graph.Node) (map[string]fixture.StepTypeDef, error) {
+	out := map[string]fixture.StepTypeDef{}
+	for _, node := range nodes {
+		if _, ok := steps.Find(node.Component); ok {
+			continue
+		}
+		if _, ok := out[node.Component]; ok {
+			continue
+		}
+		var r stepTypeRow
+		var inputs, outputs, schema []byte
+		err := q.tx.QueryRow(q, `SELECT ref,step_type,name,description,inputs,outputs,schema_name,output_schema,enabled,builtin FROM step_types WHERE workspace=$1 AND ref=$2 AND builtin=false`, q.workspace, node.Component).
+			Scan(&r.Ref, &r.StepType, &r.Name, &r.Description, &inputs, &outputs, &r.SchemaName, &schema, &r.Enabled, &r.Builtin)
+		if err != nil {
+			return nil, problem{400, fmt.Sprintf("node %q references an unknown step type", node.ID)}
+		}
+		_ = json.Unmarshal(inputs, &r.Inputs)
+		_ = json.Unmarshal(outputs, &r.Outputs)
+		out[node.Component] = fixture.StepTypeDef{Ref: r.Ref, StepType: r.StepType, Name: r.Name, SchemaName: r.SchemaName, Schema: json.RawMessage(schema), Inputs: r.Inputs, Outputs: r.Outputs}
+	}
+	return out, nil
 }

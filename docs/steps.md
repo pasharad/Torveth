@@ -5,13 +5,18 @@ JSON output, persisted with provenance and passed structurally to the next
 node. New runs are executed by the `RunDAGV4` interpreter; `RunDAGV1`–`V3`
 remain registered and unchanged so existing histories replay.
 
-## Closed catalog and schemas
+## Catalog and schemas
 
-`GET /v1/workspaces/{workspace}/step-catalog` (viewer) returns the closed step
-catalog (`torveth.steps/v1`): each component's ports, step type, whether it is
-agent-capable or accepts a timeout, and the JSON Schema for its output.
-`internal/steps` is the single source of truth; the graph compiler derives its
-catalog from it.
+`GET /v1/workspaces/{workspace}/step-catalog` (viewer) returns the workspace's
+enabled step catalog (`torveth.steps/v1`): each component's ports, step type,
+whether it is agent-capable or accepts a timeout, and the JSON Schema for its
+output. Built-ins come from `internal/steps`; workspace admins seed them into
+`step_types` on first read and can enable or disable them, and can add custom
+agent-backed step types with an admin-supplied JSON Schema (`custom-<key>-v1`,
+max 16 KiB, one output port). The graph compiler derives its catalog from the
+enabled rows; published versions snapshot custom definitions in
+`versions.step_types` and keep running after a type is disabled or deleted.
+Custom outputs render as an indented JSON block in `output.md`.
 
 | Component | Output schema | Notes |
 | --- | --- | --- |

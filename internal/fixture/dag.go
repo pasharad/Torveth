@@ -10,6 +10,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 	"torveth/internal/graph"
+	"torveth/internal/steps"
 )
 
 const StatusQuery = "dag-status"
@@ -17,12 +18,13 @@ const RuntimeQueue = "torveth-runtime-v2"
 
 // Only the validated graph snapshot crosses the workflow boundary, never a file path.
 type DAGInput struct {
-	Execution    *Execution          `json:",omitempty"`
-	Binding      *Binding            `json:",omitempty"`
-	Route        *Route              `json:",omitempty"`
-	Intelligence *IntelligenceRef    `json:",omitempty"`
-	Agents       map[string]AgentPin `json:",omitempty"`
-	Spec         *SpecInput          `json:",omitempty"`
+	Execution    *Execution             `json:",omitempty"`
+	Binding      *Binding               `json:",omitempty"`
+	Route        *Route                 `json:",omitempty"`
+	Intelligence *IntelligenceRef       `json:",omitempty"`
+	Agents       map[string]AgentPin    `json:",omitempty"`
+	Spec         *SpecInput             `json:",omitempty"`
+	StepTypes    map[string]StepTypeDef `json:",omitempty"`
 	Graph        graph.Workflow
 	Scenario     string
 }
@@ -55,10 +57,14 @@ func PrepareDAG(r io.Reader, scenario string) (DAGInput, error) {
 }
 
 func compileDAG(r io.Reader, scenario string) (graph.Plan, error) {
+	return compileDAGWith(r, scenario, graph.BuiltinComponents())
+}
+
+func compileDAGWith(r io.Reader, scenario string, components map[string]steps.Component) (graph.Plan, error) {
 	if scenario != "healthy" && scenario != "unavailable" {
 		return graph.Plan{}, errors.New("expected healthy or unavailable")
 	}
-	p, err := graph.Compile(r)
+	p, err := graph.CompileWith(r, components)
 	if err != nil {
 		return graph.Plan{}, err
 	}

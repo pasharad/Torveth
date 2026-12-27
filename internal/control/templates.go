@@ -60,7 +60,7 @@ func (a *API) workflowTemplates(m *http.ServeMux) {
 		if q.decode(&in) != nil || !validName(in.Name) || utf8.RuneCountInString(in.Description) > 500 || len(in.Graph) == 0 || in.Graph[0] != '{' {
 			return nil, invalid
 		}
-		if _, err := compile(in.Graph); err != nil {
+		if _, err := compileWorkspace(q, in.Graph); err != nil {
 			return nil, err
 		}
 		id := uuid.NewString()

@@ -2,6 +2,9 @@ package control
 
 import "errors"
 
+// Workspace roles are ordered: admin > owner > editor > viewer.
+var roleRank = map[string]int{"viewer": 1, "editor": 2, "owner": 3, "admin": 4}
+
 func (q *request) authorize(required string) error {
 	if required == "" {
 		return nil
@@ -17,7 +20,8 @@ func (q *request) authorize(required string) error {
 	if role == "removed" {
 		return missing
 	}
-	if role != "owner" && required != "viewer" && !(required == "editor" && role == "editor") {
+	q.role = role
+	if roleRank[role] < roleRank[required] {
 		return forbidden
 	}
 	if q.project != "" {

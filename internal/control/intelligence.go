@@ -597,15 +597,23 @@ func startModelHeartbeat(ctx context.Context) (stop func()) {
 func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInput) (fixture.IntelligenceResult, error) {
 	denied := temporal.NewNonRetryableApplicationError("unapproved intelligence binding", "PermissionDenied", nil)
 	typed := in.Schema != ""
+	custom := typed && len(in.SchemaRaw) > 0
 	b := in.Binding
-	if b == nil || !validID(b.Run) || !validID(b.Component) || !(allowedAgents[in.Agent] || in.AgentVersion != "" || agentStepTypes[in.StepType]) {
+	if b == nil || !validID(b.Run) || !validID(b.Component) || !(allowedAgents[in.Agent] || in.AgentVersion != "" || agentStepTypes[in.StepType] || custom) {
 		return fixture.IntelligenceResult{}, denied
 	}
 	if typed {
-		if !steps.Known(in.Schema) || in.StepType == "" || steps.SchemaForStepType(in.StepType) != in.Schema {
+		if custom {
+			if !stepKeyPattern.MatchString(in.StepType) || in.Schema != customSchemaName(in.StepType) || steps.ValidSchema(in.SchemaRaw) != nil {
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("step output schema does not match the step type", "InvalidConfig", nil)
+			}
+		} else if !steps.Known(in.Schema) || in.StepType == "" || steps.SchemaForStepType(in.StepType) != in.Schema {
 			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("step output schema does not match the step type", "InvalidConfig", nil)
 		}
 		if in.Agent == "" {
+			if custom {
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("custom step types require an agent", "InvalidConfig", nil)
+			}
 			in.Agent = builtinKeyForStep(in.StepType)
 		}
 	}
@@ -636,8 +644,24 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 	if stepType == "" {
 		stepType = in.StepType
 	}
-	if typed && steps.SchemaForStepType(stepType) != in.Schema {
-		return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("step output schema does not match the pinned step type", "InvalidConfig", nil)
+	if typed {
+		if custom {
+			if stepType != in.StepType || in.Schema != customSchemaName(stepType) {
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("step output schema does not match the pinned step type", "InvalidConfig", nil)
+			}
+			ref := ""
+			for _, n := range p.Graph.Nodes {
+				if n.ID == in.Node {
+					ref = n.Component
+				}
+			}
+			def, ok := p.StepTypes[ref]
+			if !ok || def.StepType != in.StepType || def.SchemaName != in.Schema || !sameJSON(def.Schema, in.SchemaRaw) {
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("custom step type does not match the published version", "InvalidConfig", nil)
+			}
+		} else if steps.SchemaForStepType(stepType) != in.Schema {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("step output schema does not match the pinned step type", "InvalidConfig", nil)
+		}
 	}
 	// Load the pinned agent version (instructions and tool grants are data
 	// read at call time; the digest pins which version was approved).
@@ -689,7 +713,7 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 				summary = agentOut.Summary
 			}
 			if summary == "" {
-				summary = steps.StepTitle(in.StepType) + " output"
+				summary = stepTitleFor(in) + " output"
 			}
 			return fixture.IntelligenceResult{Agent: in.Agent, AgentVersion: storedAgentVersion, StepType: storedStep, Provider: storedProvider, Model: storedModel, Summary: summary, Citations: cits, Digest: storedDigest, Output: raw}, nil
 		}
@@ -733,7 +757,9 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 		return e == nil && enabled
 	}
 	required := requiredTools[in.Agent]
-	if hasVersion || typed {
+	if custom {
+		required = []string{"model.complete"}
+	} else if hasVersion || typed {
 		required = requiredToolsForStep(stepType)
 	}
 	for _, tool := range required {
@@ -771,7 +797,10 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 		if derr != nil {
 			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(errCredentialKey.Error(), "CredentialKey", nil)
 		}
-		schemaRaw, _ := steps.SchemaRaw(in.Schema)
+		schemaRaw := in.SchemaRaw
+		if !custom {
+			schemaRaw, _ = steps.SchemaRaw(in.Schema)
+		}
 		instructions := agentInstructions[in.Agent]
 		if hasVersion && strings.TrimSpace(versionInstructions) != "" {
 			instructions = versionInstructions
@@ -821,13 +850,17 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 				raw, perr = canonicalJSON(raw)
 			}
 			if perr == nil {
-				perr = steps.Validate(in.Schema, raw)
+				if custom {
+					perr = steps.ValidateRaw(in.SchemaRaw, raw)
+				} else {
+					perr = steps.Validate(in.Schema, raw)
+				}
 			}
 			if perr == nil {
 				outBytes = raw
 				summary = summaryFromTypedOutput(raw)
 				if summary == "" {
-					summary = steps.StepTitle(in.StepType) + " output"
+					summary = stepTitleFor(in) + " output"
 				}
 				break
 			}
@@ -837,6 +870,9 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model output did not match "+in.Schema+": "+lastErr, "InvalidOutput", nil)
 		}
 	} else if typed {
+		if custom {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("custom step types require a remote model provider", "InvalidConfig", nil)
+		}
 		out, sum, terr := typedOffline(in, citations)
 		if terr != nil {
 			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(terr.Error(), "InvalidOutput", nil)
@@ -972,7 +1008,11 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 		versionArg = pin.AgentVersion
 	}
 	if typed {
-		if _, err := saveStepOutput(ctx, tx, p.Workspace, b.Run, in.Node, stepType, in.Schema, profProvider, profModel, versionArg, outBytes); err != nil {
+		var schemaRaw json.RawMessage
+		if custom {
+			schemaRaw = in.SchemaRaw
+		}
+		if _, err := saveStepOutput(ctx, tx, p.Workspace, b.Run, in.Node, stepType, in.Schema, schemaRaw, profProvider, profModel, versionArg, outBytes); err != nil {
 			return fixture.IntelligenceResult{}, err
 		}
 	}

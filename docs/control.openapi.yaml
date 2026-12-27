@@ -57,7 +57,7 @@ components:
     Workspace: &workspaceRow
       type: object
       required: [id, name, role]
-      properties: {id: *uuid, name: *name, role: {type: string, enum: [owner, editor, viewer]}}
+      properties: {id: *uuid, name: *name, role: {type: string, enum: [admin, owner, editor, viewer]}}
     Project: &projectRow
       type: object
       required: [id, name, description]
@@ -343,9 +343,23 @@ components:
       properties:
         id: *uuid
         name: *name
-        step_type: {type: string, enum: [knowledge-retrieval, test-plan-creator, test-case-creator, test-executor, failure-analyzer, report-writer]}
+        step_type: {type: string, description: Built-in agent step type or a workspace custom step type key}
         builtin: {type: boolean}
         versions: {type: array, items: {$ref: '#/components/schemas/AgentVersion'}}
+    StepType:
+      type: object
+      required: [ref, step_type, name, description, inputs, outputs, schema_name, output_schema, enabled, builtin]
+      properties:
+        ref: {type: string, example: 'contract-check@1.0.0'}
+        step_type: {type: string, description: Built-in step type or the custom key}
+        name: *name
+        description: {type: string, maxLength: 500}
+        inputs: {type: object, additionalProperties: {type: string}}
+        outputs: {type: object, additionalProperties: {type: string}}
+        schema_name: {type: string}
+        output_schema: {type: object, description: Built-in embedded schema or admin-supplied JSON Schema}
+        enabled: {type: boolean}
+        builtin: {type: boolean}
     StepComponent:
       type: object
       required: [ref, name, description, step_type, inputs, outputs, output_schema, agent_capable, timeout]
@@ -406,41 +420,41 @@ paths:
   /v1/workspaces:
     get: {summary: List memberships, responses: {'200': {description: Workspaces, content: {application/json: {schema: {type: array, items: *workspaceRow}}}}, default: *error}}
     post:
-      summary: Create workspace and owner membership
+      summary: Create workspace and admin membership
       requestBody: &named {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: *name}}}}}
       responses: *idResult
   /v1/workspaces/{workspace}/members:
     parameters: [*ws]
-    get: {summary: List workspace roles as owner, responses: &many {'200': *list, default: *error}}
+    get: {summary: List workspace roles as owner or admin, responses: &many {'200': *list, default: *error}}
   /v1/workspaces/{workspace}/members/{actor}:
     parameters: [*ws, {name: actor, in: path, required: true, schema: *uuid}]
     put:
-      summary: Assign or remove a member as owner
+      summary: Assign or remove a member as owner or admin; only admins grant or change admin/owner roles
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [role], properties: {role: {type: string, enum: [viewer, editor, removed]}}}
+            schema: {type: object, required: [role], properties: {role: {type: string, enum: [admin, owner, editor, viewer, removed]}}}
       responses: *one
   /v1/workspaces/{workspace}/principals:
     parameters: [*ws]
     post:
-      summary: Provision a principal with a one-time bearer token and assign a workspace role (owner only)
+      summary: Provision a principal with a one-time bearer token and assign a workspace role (owner or admin; only admins grant admin or owner)
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [name], properties: {name: *name, role: {type: string, enum: [owner, editor, viewer], default: viewer}}}
+            schema: {type: object, required: [name], properties: {name: *name, role: {type: string, enum: [admin, owner, editor, viewer], default: viewer}}}
       responses: *one
   /v1/workspaces/{workspace}/principals/{id}:
     parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
     put:
-      summary: Disable or re-enable a principal in this workspace (owner only)
+      summary: Disable or re-enable a principal in this workspace (owner or admin; only admins change admin or owner principals)
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [disabled], properties: {disabled: {type: boolean}}}}}}
       responses: *one
   /v1/workspaces/{workspace}/audit:
     parameters: [*ws]
-    get: {summary: Last 200 audit entries for owner, responses: *many}
+    get: {summary: Last 200 audit entries for owner or admin, responses: *many}
   /v1/workspaces/{workspace}/targets:
     parameters: [*ws]
     get: {summary: List operator-authorized aliases and capabilities, responses: *many}
@@ -632,7 +646,7 @@ paths:
   /v1/workspaces/{workspace}/step-catalog:
     parameters: [*ws]
     get:
-      summary: Closed step catalog with ports, step types, and output JSON Schemas
+      summary: Enabled step catalog (built-in and custom) with ports, step types, and output JSON Schemas
       responses:
         '200':
           description: Step catalog
@@ -873,6 +887,63 @@ paths:
       summary: Enable or disable a grant (owner only)
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}}
       responses: *one
+  /v1/workspaces/{workspace}/step-types:
+    parameters: [*ws]
+    get:
+      summary: List workspace step types as admin; built-ins are seeded on first read
+      responses:
+        '200':
+          description: Step types
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/StepType'}
+        default: *error
+    post:
+      summary: Create an agent-backed custom step type with an admin-supplied output JSON Schema (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, name, inputs, outputs, output_schema]
+              properties:
+                key: {type: string, pattern: '^[a-z][a-z0-9_-]{0,47}$'}
+                name: *name
+                description: {type: string, maxLength: 500}
+                inputs: {type: object, additionalProperties: {type: string}}
+                outputs: {type: object, additionalProperties: {type: string}}
+                output_schema: {type: object}
+      responses: *one
+  /v1/workspaces/{workspace}/step-types/{ref}:
+    parameters: [*ws, {name: ref, in: path, required: true, schema: {type: string}}]
+    put:
+      summary: Edit a custom step type (admin only); built-in step types are immutable
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, inputs, outputs, output_schema]
+              properties:
+                name: *name
+                description: {type: string, maxLength: 500}
+                inputs: {type: object, additionalProperties: {type: string}}
+                outputs: {type: object, additionalProperties: {type: string}}
+                output_schema: {type: object}
+      responses: *one
+    delete:
+      summary: Delete a custom step type (admin only); published versions keep their snapshot
+      responses: *one
+  /v1/workspaces/{workspace}/step-types/{ref}/enabled:
+    parameters: [*ws, {name: ref, in: path, required: true, schema: {type: string}}]
+    put:
+      summary: Enable or disable a built-in or custom step type (admin only); disabled types leave the palette and are rejected in new graph edits
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}}
+      responses: *one
   /v1/workspaces/{workspace}/workflow-templates:
     parameters: [*ws]
     get:
@@ -914,7 +985,7 @@ paths:
         default: *error
     post:
       summary: Create an agent at version 1 (editor or owner)
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, step_type, instructions], properties: {name: *name, step_type: {type: string, enum: [knowledge-retrieval, test-plan-creator, test-case-creator, test-executor, failure-analyzer, report-writer]}, instructions: {type: string, minLength: 1, maxLength: 4000}, model_profile: {type: string}, tools: {type: array, items: {type: string, enum: [knowledge.query, model.complete, evidence.read]}}, output_schema: {type: object}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, step_type, instructions], properties: {name: *name, step_type: {type: string, description: Built-in agent step type or a workspace custom step type key}, instructions: {type: string, minLength: 1, maxLength: 4000}, model_profile: {type: string}, tools: {type: array, items: {type: string, enum: [knowledge.query, model.complete, evidence.read]}}, output_schema: {type: object}}}}}}
       responses: *one
   /v1/workspaces/{workspace}/agents/{id}/versions:
     parameters: [*ws, {name: id, in: path, required: true, schema: *uuid}]
