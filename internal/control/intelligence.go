@@ -244,8 +244,8 @@ func (a *API) intelligence(m *http.ServeMux) {
 			if baseURL != "" {
 				return nil, problem{400, "offline providers do not take a base_url"}
 			}
-		} else if !validBaseURL(baseURL, allowLocalProviders()) {
-			return nil, problem{400, "base_url must be an https URL without credentials, query, or fragment (http and private/loopback addresses require the operator setting TORVETH_ALLOW_LOCAL_PROVIDERS=1)"}
+		} else if !validBaseURLFor(baseURL, allowLocalProviders(), allowedProviderHosts()) {
+			return nil, problem{400, "base_url must be an https URL without credentials, query, or fragment (private/loopback addresses require the operator setting TORVETH_ALLOW_LOCAL_PROVIDERS=1 or a TORVETH_PROVIDER_ALLOWED_HOSTS entry)"}
 		}
 		var id string
 		err := q.tx.QueryRow(q, `INSERT INTO model_providers(workspace,name,kind,base_url) VALUES($1,$2,$3,$4) RETURNING id::text`, q.workspace, in.Name, kind, baseURL).Scan(&id)
@@ -306,7 +306,7 @@ func (a *API) intelligence(m *http.ServeMux) {
 		case errors.Is(err, errProviderRateLimited):
 			return problem{429, "provider rate limited the probe (429); wait and retry"}
 		case errors.Is(err, errProviderBlocked):
-			return problem{400, "provider address is blocked by the server SSRF guard; local/private endpoints require the operator setting TORVETH_ALLOW_LOCAL_PROVIDERS=1"}
+			return problem{400, "provider address is blocked by the server SSRF guard; local/private endpoints require the operator setting TORVETH_ALLOW_LOCAL_PROVIDERS=1 or a TORVETH_PROVIDER_ALLOWED_HOSTS entry"}
 		case errors.Is(err, errProviderRejected):
 			return problem{502, err.Error()}
 		default:

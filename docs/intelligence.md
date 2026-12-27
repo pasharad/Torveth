@@ -24,8 +24,10 @@ remains deferred until a dedicated server exists.
   e.g. base `https://ai.snapp.tech/anthropic` with model `aion/auto`.
   Destinations are re-validated at dial time (SSRF guard): private,
   loopback, and link-local addresses are refused unless the operator set
-  `TORVETH_ALLOW_LOCAL_PROVIDERS=1`; cloud metadata targets are always
-  refused; redirects are never followed. Owners can test a connection
+  `TORVETH_ALLOW_LOCAL_PROVIDERS=1` or listed the exact host in
+  `TORVETH_PROVIDER_ALLOWED_HOSTS` (comma-separated hostnames or IP
+  literals; listed hosts still require https); cloud metadata targets are
+  always refused; redirects are never followed. Owners can test a connection
   (`POST .../model-providers/{id}/test`), list models
   (`POST .../model-providers/{id}/models`, manual model-ID entry remains
   the fallback), and delete a provider (`DELETE ...`, 409 while profiles
