@@ -104,6 +104,16 @@ func (a *API) Reconcile(ctx context.Context, id string) error {
 				}
 				next = failedState(failure)
 				raw = nil
+				// Keep the per-node report when the closed workflow can still
+				// answer the status query, so failed nodes show their reason.
+				if result, qerr := a.Temporal.QueryWorkflow(ctx, id, rid, fixture.StatusQuery); qerr == nil {
+					var report fixture.DAGReport
+					if result.Get(&report) == nil && report.State == "FAILED" {
+						if b, merr := json.Marshal(report); merr == nil {
+							raw = b
+						}
+					}
+				}
 			default:
 				next = "FAILED"
 				raw = nil

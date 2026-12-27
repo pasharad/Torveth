@@ -94,6 +94,14 @@ OpenAI-compatible endpoints) with their own API keys. The security model:
   (`step-output.read`, `run.download`).
 - Only the approved GET request is ever executed; non-GET and out-of-scope
   cases are recorded `not_executed` and never reported as passed.
+- V4 approval decisions are bound to the plan output digest the reviewer
+  saw (`OutputDigest`) in addition to the plan hash; a missing or mismatched
+  digest is rejected (`409`) and the gate stays pending. Older V1–V3
+  approvals keep their previous flow.
+- The run stream (`GET .../runs/{run}/stream`) requires the same bearer
+  token and viewer membership, is read-only, carries no raw model output
+  (only the projection snapshot with summaries), and is audited
+  (`run.stream`). Studio renders output previews as plain text, never HTML.
 
 In-scope reports include authentication or authorization bypasses in the
 control API, approval/hash-binding flaws that let an unapproved plan run,

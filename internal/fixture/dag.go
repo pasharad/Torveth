@@ -71,6 +71,8 @@ func compileDAG(r io.Reader, scenario string) (graph.Plan, error) {
 type NodeStatus struct {
 	ExecutionID  string `json:",omitempty"`
 	State        string
+	StartedAt    string              `json:",omitempty"`
+	FinishedAt   string              `json:",omitempty"`
 	Approval     *Approval           `json:",omitempty"`
 	Evidence     *Evidence           `json:",omitempty"`
 	Intelligence *IntelligenceResult `json:",omitempty"`

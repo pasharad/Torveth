@@ -195,8 +195,8 @@ func TestTypedStepsJourney(t *testing.T) {
 	approve := func(runID string) {
 		t.Helper()
 		current := check(owner, "GET", project+"/runs/"+runID, "", 200)
-		gate := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)["ID"].(string)
-		check(owner, "POST", project+"/runs/"+runID+"/decisions", fmt.Sprintf(`{"id":%q,"action":"approve","reason":"Checked"}`, gate), 200)
+		gate := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)
+		check(owner, "POST", project+"/runs/"+runID+"/decisions", fmt.Sprintf(`{"id":%q,"action":"approve","reason":"Checked","digest":%q}`, gate["ID"], gate["OutputDigest"]), 200)
 	}
 
 	reqSpec := "- users can list orders\n- GET /orders returns orders\n- POST /orders creates an order\n- <script>alert(1)</script>\n- GET /health returns ok"
@@ -212,9 +212,39 @@ func TestTypedStepsJourney(t *testing.T) {
 	require.Equal(t, 409, res.StatusCode)
 
 	waitState(runID, "WAITING_APPROVAL")
+	runPath := project + "/runs/" + runID
+	// Approval is bound to the digest of the plan output the reviewer saw.
+	pendingRun := check(owner, "GET", runPath, "", 200)
+	pendingApproval := pendingRun["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)
+	require.True(t, strings.HasPrefix(pendingApproval["OutputDigest"].(string), "sha256:"), "%v", pendingApproval)
+	code, b, _ = call(viewer, "GET", runPath+"/steps", "")
+	require.Equal(t, 200, code, "%s", b)
+	var pendingSteps []struct {
+		Node   string `json:"node"`
+		Digest string `json:"digest"`
+	}
+	require.NoError(t, json.Unmarshal(b, &pendingSteps))
+	planDigest := ""
+	for _, row := range pendingSteps {
+		if row.Node == "plan" {
+			planDigest = row.Digest
+		}
+	}
+	require.Equal(t, planDigest, pendingApproval["OutputDigest"])
+	// Missing or mismatched digest decisions are rejected and leave the gate pending.
+	check(owner, "POST", runPath+"/decisions", fmt.Sprintf(`{"id":%q,"action":"approve","reason":"Checked"}`, pendingApproval["ID"]), 409)
+	check(owner, "POST", runPath+"/decisions", fmt.Sprintf(`{"id":%q,"action":"approve","reason":"Checked","digest":"sha256:%s"}`, pendingApproval["ID"], strings.Repeat("0", 64)), 409)
+	check(owner, "POST", runPath+"/decisions", fmt.Sprintf(`{"id":%q,"action":"approve","reason":"Checked","digest":"not-a-digest"}`, pendingApproval["ID"]), 400)
 	approve(runID)
 	waitState(runID, "COMPLETED")
-	runPath := project + "/runs/" + runID
+	// V4 nodes record elapsed-time boundaries.
+	completedRun := check(owner, "GET", runPath, "", 200)
+	completedNodes := completedRun["report"].(map[string]any)["Nodes"].(map[string]any)
+	for _, node := range []string{"spec", "knowledge", "plan", "review", "generate", "execute", "triage", "report"} {
+		status := completedNodes[node].(map[string]any)
+		require.NotEmpty(t, status["StartedAt"], node)
+		require.NotEmpty(t, status["FinishedAt"], node)
+	}
 
 	// Step listing: every step has provenance, a schema, and available content.
 	code, b, _ = call(viewer, "GET", runPath+"/steps", "")
@@ -460,6 +490,11 @@ func TestTypedStepsJourney(t *testing.T) {
 	waitState(remoteRun, "WAITING_APPROVAL")
 	approve(remoteRun)
 	waitState(remoteRun, "COMPLETED")
+	remoteDetail := check(owner, "GET", project+"/runs/"+remoteRun, "", 200)
+	genStatus := remoteDetail["report"].(map[string]any)["Nodes"].(map[string]any)["generate"].(map[string]any)
+	genIntel := genStatus["Intelligence"].(map[string]any)
+	require.Greater(t, genIntel["input_tokens"].(float64), 0.0)
+	require.Greater(t, genIntel["output_tokens"].(float64), 0.0)
 	code, b, _ = call(viewer, "GET", project+"/runs/"+remoteRun+"/steps/generate/cases.csv", "")
 	require.Equal(t, 200, code, "%s", b)
 	require.Contains(t, string(b), `'=cmd|'`)
@@ -493,4 +528,14 @@ func TestTypedStepsJourney(t *testing.T) {
 		}
 	}
 	require.False(t, sawGenerate, "invalid model output must not persist a step output")
+	// The failed run keeps its node report so the failure reason is visible.
+	failedRun := check(owner, "GET", project+"/runs/"+badRun, "", 200)
+	require.Equal(t, "FAILED", failedRun["state"])
+	failedReport, ok := failedRun["report"].(map[string]any)
+	require.True(t, ok, "failed run report retained: %v", failedRun["report"])
+	generateStatus := failedReport["Nodes"].(map[string]any)["generate"].(map[string]any)
+	require.Equal(t, "FAILED", generateStatus["State"])
+	require.Contains(t, generateStatus["Summary"], "model output did not match test-suite-v1")
+	require.NotEmpty(t, generateStatus["StartedAt"])
+	require.NotEmpty(t, generateStatus["FinishedAt"])
 }

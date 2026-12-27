@@ -228,13 +228,13 @@ func TestControlPlane(t *testing.T) {
 		current := check(owner, "GET", run, "", "", 200)
 		require.Equal(t, original, current["temporal_run"])
 		require.Equal(t, "WAITING_APPROVAL", current["state"])
-		gate := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)["ID"].(string)
+		gate := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)
 		w.Stop()
 		w = worker.New(api.Temporal, fixture.ControlQueue, worker.Options{})
 		d.Register(w)
 		require.NoError(t, w.Start())
 		check(owner, "PUT", draft, fmt.Sprintf(`{"revision":%d,`, index+1)+draftBody[1:], "", 200)
-		decision := `{"id":"` + gate + `","action":"approve","reason":"Checked target"}`
+		decision := fmt.Sprintf(`{"id":%q,"action":"approve","reason":"Checked target","digest":%q}`, gate["ID"], gate["OutputDigest"])
 		check(owner, "POST", run+"/decisions", strings.Replace(decision, "Checked target", "  ", 1), "", 400)
 		check(viewer, "POST", run+"/decisions", decision, "", 403)
 		check(owner, "POST", run+"/decisions", decision, "", 200)
@@ -330,7 +330,7 @@ func TestControlPlane(t *testing.T) {
 				require.Equal(t, "health", pending["Test"].(map[string]any)["Target"])
 				require.NoError(t, client.Poll(ctx))
 				require.EqualValues(t, index, hits.Load())
-				check(owner, "POST", url+"/decisions", fmt.Sprintf(`{"action":"approve","id":%q}`, pending["ID"]), "", 200)
+				check(owner, "POST", url+"/decisions", fmt.Sprintf(`{"action":"approve","id":%q,"digest":%q}`, pending["ID"], pending["OutputDigest"]), "", 200)
 				require.Eventually(t, func() bool {
 					var ok bool
 					return store.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE run=$1 AND state='QUEUED')`, jobRun).Scan(&ok) == nil && ok

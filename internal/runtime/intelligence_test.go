@@ -153,8 +153,8 @@ func TestIntelligenceJourney(t *testing.T) {
 	approve := func(runID string) {
 		t.Helper()
 		current := check(owner, "GET", project+"/runs/"+runID, "", "", 200)
-		gate := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)["ID"].(string)
-		check(owner, "POST", project+"/runs/"+runID+"/decisions", fmt.Sprintf(`{"id":%q,"action":"approve","reason":"Checked intelligence run"}`, gate), "", 200)
+		gate := current["report"].(map[string]any)["Nodes"].(map[string]any)["review"].(map[string]any)["Approval"].(map[string]any)
+		check(owner, "POST", project+"/runs/"+runID+"/decisions", fmt.Sprintf(`{"id":%q,"action":"approve","reason":"Checked intelligence run","digest":%q}`, gate["ID"], gate["OutputDigest"]), "", 200)
 	}
 
 	// Happy path: all five agent nodes complete with cited, persisted outputs.
