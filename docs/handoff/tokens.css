@@ -138,9 +138,11 @@
   /* Motion — approved M5 rules (see DESIGN.md "Motion"); not from Figma frames. */
   --motion-duration-press: 90ms;
   --motion-duration-fast: 160ms;
+  --motion-duration-dialog: 180ms;
   --motion-duration-exit: 140ms;
   --motion-duration-base: 200ms;
   --motion-duration-assemble: 220ms;
+  --motion-duration-failure: 320ms;
   --motion-duration-moment: 360ms;
   --motion-duration-envelope: 600ms;
   --motion-duration-live: 1.8s;
