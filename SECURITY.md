@@ -80,6 +80,21 @@ OpenAI-compatible endpoints) with their own API keys. The security model:
   recorded results, and cited knowledge excerpts — configure only
   endpoints you trust with that data.
 
+## Step outputs and downloads
+
+- Typed step outputs are validated against closed JSON Schemas before they
+  are persisted. The provenance row is immutable; content lives in bounded
+  512 KiB parts, expires after 7 days, and is removed by the hourly sweep.
+  Expired content returns `410`; provenance remains visible.
+- The run `spec` input is stored as submitted in the immutable plan (up to
+  65,536 bytes) and rendered with HTML escaping. Model output and spec text
+  are untrusted data: they never choose a host, credential, or target.
+- `cases.csv` neutralizes spreadsheet formula prefixes in every cell.
+  Downloads are attachments with `nosniff` and are audited
+  (`step-output.read`, `run.download`).
+- Only the approved GET request is ever executed; non-GET and out-of-scope
+  cases are recorded `not_executed` and never reported as passed.
+
 In-scope reports include authentication or authorization bypasses in the
 control API, approval/hash-binding flaws that let an unapproved plan run,
 runner credential or target-alias confusion, and path traversal or

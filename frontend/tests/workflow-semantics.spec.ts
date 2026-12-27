@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { conditionalStarter, type Graph } from '../src/graph'
+import { stepCatalogFixture } from '../src/step-catalog-fixture'
 import type { Run } from '../src/run-model'
 
 const workspace = '/workspaces/workspace-qa'
@@ -61,6 +62,7 @@ test('creates and edits a branched draft, preserving positions, settings and ext
       '/v1/me': { id: 'principal-qa' },
       '/v1/workspaces': [{ id: 'workspace-qa', name: 'Quality', role: 'owner' }],
       [`/v1${workspace}/projects`]: [{ id: 'project-qa', name: 'Regression' }],
+      [`/v1${workspace}/step-catalog`]: stepCatalogFixture,
       [`/v1${workflows}`]: draft ? [draft] : [],
       [`/v1${project}/versions`]: [],
     }
@@ -187,6 +189,7 @@ test('displays observed and skipped branches from a run projection without dupli
       '/v1/me': { id: 'principal-qa' },
       '/v1/workspaces': [{ id: 'workspace-qa', name: 'Quality', role: 'viewer' }],
       [`/v1${workspace}/projects`]: [{ id: 'project-qa', name: 'Regression' }],
+      [`/v1${workspace}/step-catalog`]: stepCatalogFixture,
       [`/v1${runPath}`]: run,
       [`/v1${runPath}/events`]: [],
     }

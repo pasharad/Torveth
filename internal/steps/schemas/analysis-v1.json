@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://torveth.invalid/steps/analysis-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "verdict", "summary", "causes", "citations"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "verdict": {"type": "string", "enum": ["PASS", "FAIL", "NOT_EXECUTED"]},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "causes": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 1000}},
+    "citations": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"$ref": "#/$defs/citation"}
+    },
+    "merged_from": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"type": "string", "maxLength": 64}
+    }
+  },
+  "$defs": {
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "document", "title", "version", "chunk", "digest", "excerpt"],
+      "properties": {
+        "source": {"type": "string", "maxLength": 128},
+        "document": {"type": "string", "maxLength": 64},
+        "title": {"type": "string", "maxLength": 256},
+        "version": {"type": "string", "maxLength": 64},
+        "chunk": {"type": "integer", "minimum": 0},
+        "digest": {"type": "string", "maxLength": 100},
+        "excerpt": {"type": "string", "maxLength": 1000}
+      }
+    }
+  }
+}

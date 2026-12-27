@@ -29,9 +29,13 @@ export function matchingRunners(runners: Runner[], environment: Environment, ada
 
 export type RunSelection =
   { mode: 'fixture'; scenario: Scenario } | { mode: 'environment'; environment: string; adapter: string }
+export type SpecKind = 'requirements' | 'openapi'
+export type SpecInput = { kind: SpecKind; text: string }
+export const maxSpecBytes = 65536
+export const specBytes = (text: string) => new TextEncoder().encode(text).length
 export type StartBody =
-  | { version: string; scenario: Scenario; model_profile?: string }
-  | { version: string; environment: string; adapter: Adapter; model_profile?: string }
+  | { version: string; scenario: Scenario; model_profile?: string; spec?: SpecInput }
+  | { version: string; environment: string; adapter: Adapter; model_profile?: string; spec?: SpecInput }
 
 // A model profile pins provider + model + optional credential + token budget
 // (Phase 6). Only the profile id crosses to run start; the server resolves
@@ -53,14 +57,16 @@ export function resolveStart(
   selection: RunSelection,
   environments: Environment[] | undefined,
   modelProfile?: string,
+  spec?: SpecInput,
 ): StartBody | undefined {
   if (!version) return
   const pinned = modelProfile ? { model_profile: modelProfile } : {}
-  if (selection.mode === 'fixture') return { version, scenario: selection.scenario, ...pinned }
+  const supplied = spec && spec.text ? { spec } : {}
+  if (selection.mode === 'fixture') return { version, scenario: selection.scenario, ...pinned, ...supplied }
   const environment = environments?.find((e) => e.enabled && e.id === selection.environment)
   const adapter = environment && allowedAdapters(environment).find((a) => a === selection.adapter)
   if (!environment || !adapter) return
-  return { version, environment: environment.id, adapter, ...pinned }
+  return { version, environment: environment.id, adapter, ...pinned, ...supplied }
 }
 export type JobState = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'OUTCOME_UNKNOWN'
 export type Job = {

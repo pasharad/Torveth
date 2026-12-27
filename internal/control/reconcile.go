@@ -142,6 +142,9 @@ func (a *API) Monitor(ctx context.Context) {
 			if _, err := a.Store.Exec(ctx, `DELETE FROM artifact_objects o USING artifacts a WHERE a.id=o.artifact AND a.expires_at<=now()`); err != nil {
 				slog.Warn("artifact cleanup deferred")
 			}
+			if _, err := a.Store.Exec(ctx, `DELETE FROM step_output_parts p USING step_outputs o WHERE p.workspace=o.workspace AND p.run=o.run AND p.node=o.node AND o.expires_at<=now()`); err != nil {
+				slog.Warn("step output cleanup deferred")
+			}
 			nextSweep = time.Now().Add(time.Hour)
 		}
 		if err := a.Store.expireJobs(ctx); err != nil {

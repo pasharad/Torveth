@@ -22,6 +22,7 @@ type DAGInput struct {
 	Route        *Route              `json:",omitempty"`
 	Intelligence *IntelligenceRef    `json:",omitempty"`
 	Agents       map[string]AgentPin `json:",omitempty"`
+	Spec         *SpecInput          `json:",omitempty"`
 	Graph        graph.Workflow
 	Scenario     string
 }

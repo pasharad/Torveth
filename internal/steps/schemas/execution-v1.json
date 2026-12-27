@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://torveth.invalid/steps/execution-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "verdict", "target", "cases", "summary"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "verdict": {"type": "string", "enum": ["PASS", "FAIL", "NOT_EXECUTED"]},
+    "target": {"type": "string", "minLength": 1, "maxLength": 500},
+    "executed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "method", "path", "expected_status", "actual_status", "verdict"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "title": {"type": "string", "maxLength": 200},
+        "method": {"type": "string", "enum": ["GET"]},
+        "path": {"type": "string", "pattern": "^/[^\\s]*$", "maxLength": 500},
+        "expected_status": {"type": "integer", "minimum": 100, "maximum": 599},
+        "actual_status": {"type": "integer", "minimum": 100, "maximum": 599},
+        "verdict": {"type": "string", "enum": ["PASS", "FAIL"]}
+      }
+    },
+    "cases": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "method", "path", "expected_status", "status"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1, "maxLength": 64},
+          "title": {"type": "string", "maxLength": 200},
+          "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]},
+          "path": {"type": "string", "pattern": "^/[^\\s]*$", "maxLength": 500},
+          "expected_status": {"type": "integer", "minimum": 100, "maximum": 599},
+          "status": {"type": "string", "enum": ["passed", "failed", "not_executed"]},
+          "actual_status": {"type": "integer", "minimum": 100, "maximum": 599},
+          "reason": {"type": "string", "maxLength": 500}
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "failed", "not_executed"],
+      "properties": {
+        "passed": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "not_executed": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

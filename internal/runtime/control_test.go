@@ -218,7 +218,13 @@ func TestControlPlane(t *testing.T) {
 		_, err = store.Exec(ctx, `UPDATE projections SET temporal_run=NULL,state='PENDING_START' WHERE run=$1`, id)
 		require.NoError(t, err)
 		require.NoError(t, api.Reconcile(ctx, id))
-		require.NoError(t, api.Reconcile(ctx, id))
+		require.Eventually(t, func() bool {
+			if err := api.Reconcile(ctx, id); err != nil {
+				return false
+			}
+			var s string
+			return store.QueryRow(ctx, "SELECT state FROM projections WHERE run=$1", id).Scan(&s) == nil && s == "WAITING_APPROVAL"
+		}, 10*time.Second, 100*time.Millisecond)
 		current := check(owner, "GET", run, "", "", 200)
 		require.Equal(t, original, current["temporal_run"])
 		require.Equal(t, "WAITING_APPROVAL", current["state"])
@@ -246,6 +252,7 @@ func TestControlPlane(t *testing.T) {
 		wait(id, "COMPLETED")
 		replayer := worker.NewWorkflowReplayer()
 		replayer.RegisterWorkflow(fixture.RunDAGV3)
+		replayer.RegisterWorkflow(fixture.RunDAGV4)
 		require.NoError(t, replayer.ReplayWorkflowExecution(ctx, api.Temporal.WorkflowService(), nil, "default", workflow.Execution{ID: id, RunID: original.(string)}))
 		current = check(owner, "GET", run, "", "", 200)
 		require.Equal(t, version, current["version"])

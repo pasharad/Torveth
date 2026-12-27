@@ -4,11 +4,15 @@ import { ControlError, type Identified, type Scope, useRead, useWrite, validName
 import { type Draft, type Version } from './graph'
 import { active, date, runStatus, type RunListEntry } from './run-model'
 import {
+  maxSpecBytes,
   resolveStart,
+  specBytes,
   type Environment,
   type Execution,
   type ModelProfile,
   type RunSelection,
+  type SpecInput,
+  type SpecKind,
   type StartBody,
 } from './gateway'
 import { ExecutionDetails, ExecutionSelection } from './execution-selection'
@@ -99,6 +103,8 @@ function StartRun({
   const base = `/workspaces/${scope.workspace.id}`
   const [selection, setSelection] = useState<RunSelection>({ mode: 'fixture', scenario: 'healthy' })
   const [modelProfile, setModelProfile] = useState('')
+  const [specKind, setSpecKind] = useState<SpecKind | ''>('')
+  const [specText, setSpecText] = useState('')
   const [idempotency, setIdempotency] = useState(() => crypto.randomUUID() as string)
   const [attempt, setAttempt] = useState<{
     body: StartBody
@@ -114,6 +120,16 @@ function StartRun({
   )
   const profiles = useRead<ModelProfile[]>(`${base}/model-profiles`, undefined, !frozen)
   const enabledProfiles = profiles.data?.filter((p) => p.enabled) ?? []
+  const specSize = specBytes(specText)
+  const specError = !specKind
+    ? ''
+    : !specText.trim()
+      ? 'Enter spec text for the selected kind.'
+      : specSize > maxSpecBytes
+        ? `Spec text must be at most ${maxSpecBytes.toLocaleString()} bytes.`
+        : ''
+  const spec: SpecInput | undefined = specKind && !specError ? { kind: specKind, text: specText } : undefined
+  const specInvalid = !attempt && specError !== ''
   const body =
     attempt?.body ??
     resolveStart(
@@ -121,6 +137,7 @@ function StartRun({
       selection,
       environments.isError ? undefined : environments.data,
       modelProfile || undefined,
+      spec,
     )
   const key = attempt?.key ?? idempotency.trim()
   const start = useWrite(
@@ -152,7 +169,7 @@ function StartRun({
         className="stack"
         onSubmit={(e) => {
           e.preventDefault()
-          if (start.isPending || !body || (!matched && !frozen) || !validName(key)) return
+          if (start.isPending || !body || (!matched && !frozen) || !validName(key) || specInvalid) return
           if (!attempt) {
             const env =
               'environment' in body ? environments.data?.find((e) => e.id === body.environment) : undefined
@@ -216,11 +233,19 @@ function StartRun({
           </details>
         )}
         {attempt ? (
-          <p className="notice">
-            {attempt.body.model_profile
-              ? `Model profile pinned: ${attempt.profileLabel ?? 'the selected profile'}`
-              : 'No model profile pinned. This run uses the previous deterministic behaviour.'}
-          </p>
+          <>
+            <p className="notice">
+              {attempt.body.model_profile
+                ? `Model profile pinned: ${attempt.profileLabel ?? 'the selected profile'}`
+                : 'No model profile pinned. This run uses the previous deterministic behaviour.'}
+            </p>
+            {attempt.body.spec && (
+              <p className="notice">
+                Spec pinned: {attempt.body.spec.kind} ({specBytes(attempt.body.spec.text).toLocaleString()}{' '}
+                bytes)
+              </p>
+            )}
+          </>
         ) : (
           <div className="stack">
             <label>
@@ -277,6 +302,57 @@ function StartRun({
             environments={environments}
           />
         )}
+        {!attempt && (
+          <div className="stack">
+            <label>
+              Spec kind (optional)
+              <select
+                value={specKind}
+                disabled={start.isPending}
+                onChange={(e) => {
+                  setSpecKind(e.target.value as SpecKind | '')
+                  start.reset()
+                }}
+                aria-describedby="spec-help"
+              >
+                <option value="">No spec (fixture default)</option>
+                <option value="requirements">Requirements text</option>
+                <option value="openapi">OpenAPI document</option>
+              </select>
+            </label>
+            {specKind && (
+              <>
+                <label>
+                  Spec text
+                  <textarea
+                    rows={6}
+                    value={specText}
+                    disabled={start.isPending}
+                    onChange={(e) => {
+                      setSpecText(e.target.value)
+                      start.reset()
+                    }}
+                    aria-invalid={!!specError}
+                    aria-required={!!specKind}
+                    aria-describedby={specError ? 'spec-counter spec-error' : 'spec-counter'}
+                  />
+                </label>
+                <small id="spec-counter">
+                  {specSize.toLocaleString()} / {maxSpecBytes.toLocaleString()} bytes
+                </small>
+                {specError && (
+                  <span id="spec-error" role="alert">
+                    {specError}
+                  </span>
+                )}
+              </>
+            )}
+            <small id="spec-help">
+              Optional. Requirements bullets or METHOD /path lines, or an OpenAPI 3 / Swagger 2 document.
+              Without a spec, the fixture default GET /health is used.
+            </small>
+          </div>
+        )}
         <label>
           Idempotency key
           <input
@@ -303,7 +379,7 @@ function StartRun({
           </button>
           <button
             className="primary"
-            disabled={start.isPending || (!matched && !frozen) || !body || !validName(key)}
+            disabled={start.isPending || (!matched && !frozen) || !body || !validName(key) || specInvalid}
           >
             {start.isPending ? 'Requesting start…' : uncertain ? 'Retry same request' : 'Start run'}
           </button>

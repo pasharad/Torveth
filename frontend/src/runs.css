@@ -68,3 +68,18 @@ dialog.evidence-drawer {
 .node-summary {
   white-space: pre-line;
 }
+.spec-preview {
+  white-space: pre-wrap;
+}
+.spec-text {
+  margin: 0;
+  max-height: 40dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  padding: var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+}

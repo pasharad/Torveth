@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
+import { stepCatalogFixture } from '../src/step-catalog-fixture'
 
 const credentialFile = process.env.TORVETH_TEST_CREDENTIAL_FILE
 
@@ -148,6 +149,7 @@ test('viewer can browse projects without seeing workspace mutation controls', as
       '/v1/me': { id: 'viewer-id' },
       '/v1/workspaces': [{ id: 'view-space', name: 'Quality', role: 'viewer' }],
       '/v1/workspaces/view-space/projects': [{ id: 'view-project', name: 'API regression' }],
+      '/v1/workspaces/view-space/step-catalog': stepCatalogFixture,
       '/v1/workspaces/view-space/components': [
         {
           id: 'component-id',

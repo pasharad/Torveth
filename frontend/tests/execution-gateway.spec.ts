@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { starter } from '../src/graph'
+import { stepCatalogFixture } from '../src/step-catalog-fixture'
 import { type Job, type Environment, type Runner } from '../src/gateway'
 import { type Run } from '../src/run-model'
 
@@ -84,6 +85,7 @@ async function setup(
     '/me': { id: 'user' },
     '/workspaces': [{ id: 'qa', name: 'QA', role }],
     [`${base}/projects`]: [{ id: 'p', name: 'API' }],
+    [`${base}/step-catalog`]: stepCatalogFixture,
     [`${base}/environments`]: [
       environment,
       { ...environment, id: 'env-2', name: 'Disabled', enabled: false },

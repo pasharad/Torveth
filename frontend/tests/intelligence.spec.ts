@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { stepCatalogFixture } from '../src/step-catalog-fixture'
 
 const FP = 'sha256:' + 'a'.repeat(64)
 const DIG = 'sha256:' + 'b'.repeat(64)
@@ -17,6 +18,7 @@ async function mockApi(page: Page) {
     if (p === '/workspaces') return json([{ id: 'ws-1', name: 'QA Workspace', role: 'owner' }])
     if (p === '/workspaces/ws-1/projects')
       return json([{ id: 'pr-1', name: 'API regression', description: 'Fixture coverage' }])
+    if (p === '/workspaces/ws-1/step-catalog') return json(stepCatalogFixture)
     if (p.endsWith('/credentials') && method === 'GET')
       return json([
         {

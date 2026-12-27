@@ -18,6 +18,7 @@ type plan struct {
 	Graph                                      graph.Workflow
 	Component, Framework, Digest, SchemaDigest string
 	Target, Policy, Scenario                   string
+	Spec                                       *fixture.SpecInput `json:",omitempty"`
 }
 
 func (p plan) hash() string {
@@ -32,11 +33,11 @@ func (p plan) validTarget() bool {
 	return p.Policy == "demo-policy/rev1" && p.Target == "fixture/v1/"+p.Scenario
 }
 func (p plan) input(id string) fixture.DAGInput {
-	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Execution: p.Execution, Intelligence: p.Intelligence, Agents: p.AgentPins, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
+	return fixture.DAGInput{Graph: p.Graph, Scenario: p.Scenario, Execution: p.Execution, Intelligence: p.Intelligence, Agents: p.AgentPins, Spec: p.Spec, Binding: &fixture.Binding{Run: id, Component: p.Component, Digest: p.Digest, Plan: p.hash()}}
 }
 
 func (q *request) snapshot(version, scenario string) (plan, error) {
-	p := plan{Workspace: q.workspace, Project: q.project, Interpreter: "RunDAGV3", Version: version, Scenario: scenario, Target: "fixture/v1/" + scenario, Policy: "demo-policy/rev1"}
+	p := plan{Workspace: q.workspace, Project: q.project, Interpreter: "RunDAGV4", Version: version, Scenario: scenario, Target: "fixture/v1/" + scenario, Policy: "demo-policy/rev1"}
 	var pinsRaw []byte
 	err := q.tx.QueryRow(q, `SELECT graph,digest,component::text,config,coalesce(agent_pins,'{}'::jsonb) FROM versions WHERE workspace=$1 AND project=$2 AND id=$3`, q.workspace, q.project, version).Scan(&p.Graph, &p.GraphDigest, &p.Component, &p.Config, &pinsRaw)
 	if err != nil {

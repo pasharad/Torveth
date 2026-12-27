@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -224,7 +225,19 @@ func TestIntelligenceJourney(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"remote model summary"}],"usage":{"input_tokens":13,"output_tokens":7}}`))
+		raw, _ := io.ReadAll(r.Body)
+		prompt := string(raw)
+		out := `{"schema_version":1,"title":"Remote plan","summary":"remote model summary","cases":[{"id":"c1","title":"Health","method":"GET","path":"/health","expected_status":200,"priority":"high"}],"risks":[],"citations":[]}`
+		switch {
+		case strings.Contains(prompt, "Produce the test-suite-v1 step output"):
+			out = `{"schema_version":1,"summary":"remote model summary","cases":[{"id":"tc-1","title":"Health","method":"GET","path":"/health","expected_status":200,"steps":["Send GET /health","Expect HTTP 200"],"priority":"high"}]}`
+		case strings.Contains(prompt, "Produce the analysis-v1 step output"):
+			out = `{"schema_version":1,"verdict":"PASS","summary":"remote model summary","causes":[],"citations":[]}`
+		case strings.Contains(prompt, "Produce the report-v1 step output"):
+			out = `{"schema_version":1,"title":"Run report","summary":"remote model summary","verdict":"PASS","counts":{"passed":1,"failed":0,"not_executed":0},"findings":[],"sources":[]}`
+		}
+		reply, _ := json.Marshal(map[string]any{"content": []map[string]string{{"type": "text", "text": out}}, "usage": map[string]int{"input_tokens": 13, "output_tokens": 7}})
+		_, _ = w.Write(reply)
 	}))
 	defer fake.Close()
 	remoteProvider := idOf(ws+"/model-providers", fmt.Sprintf(`{"name":"gateway-remote","kind":"anthropic","base_url":%q}`, fake.URL+"/anthropic"))

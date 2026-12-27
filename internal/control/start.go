@@ -19,6 +19,10 @@ func start(q *request) (any, error) {
 		Environment  string `json:"environment"`
 		Adapter      string `json:"adapter"`
 		ModelProfile string `json:"model_profile"`
+		Spec         *struct {
+			Kind string `json:"kind"`
+			Text string `json:"text"`
+		} `json:"spec"`
 	}
 	key := q.Header.Get("Idempotency-Key")
 	if !validName(key) || q.decode(&in) != nil || !validID(in.Version) {
@@ -26,6 +30,13 @@ func start(q *request) (any, error) {
 	}
 	if in.ModelProfile != "" && !validID(in.ModelProfile) {
 		return nil, invalid
+	}
+	var spec *fixture.SpecInput
+	if in.Spec != nil {
+		spec = &fixture.SpecInput{Kind: in.Spec.Kind, Text: in.Spec.Text}
+		if err := spec.Validate(); err != nil {
+			return nil, problem{400, "invalid spec: " + err.Error()}
+		}
 	}
 	if in.Environment != "" {
 		if !validID(in.Environment) || in.Scenario != "" || in.Adapter == "" {
@@ -42,7 +53,8 @@ func start(q *request) (any, error) {
 	var prior plan
 	err := q.tx.QueryRow(q, `SELECT id::text,project::text,version::text,scenario,plan FROM runs WHERE workspace=$1 AND request_key=$2`, q.workspace, key).Scan(&id, &projectID, &version, &scenario, &prior)
 	if err == nil {
-		if projectID != q.project || version != in.Version || scenario != in.Scenario || (in.Environment != "" && (prior.Execution == nil || prior.Execution.Environment != in.Environment || prior.Execution.Adapter != in.Adapter)) || (in.ModelProfile != "" && (prior.Intelligence == nil || prior.Intelligence.Profile != in.ModelProfile)) || (in.ModelProfile == "" && prior.Intelligence != nil) {
+		sameSpec := (spec == nil && prior.Spec == nil) || (spec != nil && prior.Spec != nil && *spec == *prior.Spec)
+		if projectID != q.project || version != in.Version || scenario != in.Scenario || !sameSpec || (in.Environment != "" && (prior.Execution == nil || prior.Execution.Environment != in.Environment || prior.Execution.Adapter != in.Adapter)) || (in.ModelProfile != "" && (prior.Intelligence == nil || prior.Intelligence.Profile != in.ModelProfile)) || (in.ModelProfile == "" && prior.Intelligence != nil) {
 			return nil, conflict
 		}
 		return object{"id": id}, nil
@@ -54,6 +66,7 @@ func start(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.Spec = spec
 	if in.Environment != "" {
 		e := &fixture.Execution{Environment: in.Environment, Adapter: in.Adapter}
 		err = q.tx.QueryRow(q, `SELECT name,target,mode,path,binding FROM environments JOIN qa_targets USING(workspace,target) WHERE workspace=$1 AND id=$2 AND enabled AND $3=ANY(adapters) FOR SHARE`, q.workspace, in.Environment, in.Adapter).Scan(&e.Name, &e.Target, &e.Mode, &e.Path, &e.Binding)

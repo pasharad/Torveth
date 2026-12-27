@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -125,7 +126,11 @@ func send(w http.ResponseWriter, id string, value any, err error) int {
 	if file, ok := value.(download); ok && err == nil {
 		w.Header().Set("Content-Type", file.media)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Disposition", "attachment")
+		disposition := "attachment"
+		if file.filename != "" {
+			disposition = fmt.Sprintf("attachment; filename=%q", file.filename)
+		}
+		w.Header().Set("Content-Disposition", disposition)
 		w.Header().Set("X-Artifact-Digest", file.digest)
 		_, _ = w.Write(file.data)
 		return code

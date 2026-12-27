@@ -1,4 +1,6 @@
 import example from '../../examples/api-qa.json' with { type: 'json' }
+import { descriptor } from './step-catalog'
+export { catalog, descriptor, setCatalog, type Descriptor, type StepComponent } from './step-catalog'
 
 type Extensions = Record<string, unknown>
 export type GraphPosition = { x: number; y: number } & Extensions
@@ -17,52 +19,6 @@ export type Version = {
   config?: unknown
 }
 export type Issue = { message: string; node?: string }
-type Ports = Record<string, string>
-type Descriptor = { name: string; inputs: Ports; outputs: Ports }
-
-// Mirrors the closed fixture catalog in internal/graph/graph.go. Control is authoritative.
-export const catalog: Readonly<Record<string, Descriptor>> = {
-  'spec@1.0.0': { name: 'API spec', inputs: {}, outputs: { spec: 'Spec' } },
-  'retrieve@1.0.0': { name: 'Retrieve context', inputs: { spec: 'Spec' }, outputs: { context: 'Context' } },
-  'filter@1.0.0': { name: 'Filter context', inputs: { context: 'Context' }, outputs: { context: 'Context' } },
-  'planner@1.0.0': {
-    name: 'Plan tests',
-    inputs: { spec: 'Spec', context: 'Context' },
-    outputs: { plan: 'TestPlan' },
-  },
-  'approval@1.0.0': {
-    name: 'Review plan',
-    inputs: { plan: 'TestPlan' },
-    outputs: { approved: 'ApprovedPlan' },
-  },
-  'generate@1.0.0': {
-    name: 'Generate tests',
-    inputs: { plan: 'ApprovedPlan' },
-    outputs: { tests: 'TestSuite' },
-  },
-  'http@1.0.0': { name: 'Run HTTP test', inputs: { tests: 'TestSuite' }, outputs: { result: 'TestResult' } },
-  'condition@1.0.0': {
-    name: 'Branch on test verdict',
-    inputs: { result: 'TestResult' },
-    outputs: { pass: 'TestResult', fail: 'TestResult' },
-  },
-  'triage@1.0.0': {
-    name: 'Triage result',
-    inputs: { result: 'TestResult' },
-    outputs: { analysis: 'Analysis' },
-  },
-  'merge@1.0.0': {
-    name: 'Merge analyses',
-    inputs: { left: 'Analysis', right: 'Analysis' },
-    outputs: { analysis: 'Analysis' },
-  },
-  'report@1.0.0': {
-    name: 'Summarize results',
-    inputs: { result: 'TestResult', analysis: 'Analysis' },
-    outputs: {},
-  },
-}
-export const descriptor = (ref: string) => (Object.hasOwn(catalog, ref) ? catalog[ref] : undefined)
 export const starter: Graph = example
 export const conditionalStarter: Graph = {
   ...starter,
@@ -96,18 +52,9 @@ export const conditionalStarter: Graph = {
 }
 export const validId = (id: string) => /^[a-z][a-z0-9_-]{0,63}$/.test(id)
 export const positionLimit = 100_000
-export const supportsTimeout = (component: string) => ['http@1.0.0', 'triage@1.0.0'].includes(component)
-// Agent step type served by each agent-capable component (mirrors the
-// control plane's publish-time pinning rules).
-export const stepTypeByComponent: Readonly<Record<string, string>> = {
-  'retrieve@1.0.0': 'knowledge-retrieval',
-  'planner@1.0.0': 'test-plan-creator',
-  'generate@1.0.0': 'test-case-creator',
-  'triage@1.0.0': 'failure-analyzer',
-  'report@1.0.0': 'report-writer',
-  'http@1.0.0': 'test-executor',
-}
-export const agentCapable = (component: string) => component in stepTypeByComponent
+export const supportsTimeout = (component: string) => descriptor(component)?.timeout ?? false
+export const stepType = (component: string) => descriptor(component)?.step_type
+export const agentCapable = (component: string) => descriptor(component)?.agent_capable ?? false
 export const validUuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 const record = (value: unknown): value is Extensions =>
@@ -229,7 +176,7 @@ export function validate(g: Graph): Issue[] {
         )
           issues.push({
             node: n.id,
-            message: `${n.id}: only HTTP and triage nodes accept a timeout of 1 to 30 whole seconds.`,
+            message: `${n.id}: only steps that accept a timeout allow 1 to 30 whole seconds.`,
           })
       }
     }
@@ -256,6 +203,11 @@ export function validate(g: Graph): Issue[] {
     }
   return issues
 }
+
+export const publishIssue = (g: Graph) =>
+  g.nodes.some((n) => n.component === 'spec@1.0.0') && g.nodes.some((n) => n.component === 'report@1.0.0')
+    ? undefined
+    : 'Publishing requires at least one spec node and one report node.'
 
 export function layout(g: Graph) {
   const depth = new Map<string, number>(),

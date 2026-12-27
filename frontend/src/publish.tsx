@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { type Component, type Identified, type Scope, useRead, useWrite } from './control'
-import { validate, type Graph } from './graph'
+import { publishIssue, validate, type Graph } from './graph'
 import { Dialog, ErrorNotice, Resource } from './ui'
 import { configFields, compileConfig, type ConfigInput } from './agent-config'
 import { AgentConfigFields } from './agent-config-fields'
@@ -36,6 +36,7 @@ export function Publish({
   const fields = selected?.manifest ? configFields(selected.manifest.config_schema) : []
   const config = fields ? compileConfig(fields, values) : undefined
   const issues = validate(graph)
+  const rule = publishIssue(graph)
   const publish = useWrite(
     async (api) => {
       await api(`${scope.base}/workflows/validate`, graph)
@@ -49,9 +50,12 @@ export function Publish({
   )
   return (
     <Dialog title="Publish workflow" close={close} busy={publish.isPending}>
-      <p>
-        Control will validate saved revision {revision} and pin it to the selected approved triage component.
-      </p>
+      <p>Control will validate saved revision {revision} and pin it to the selected approved component.</p>
+      {rule && (
+        <p className="notice error" role="alert">
+          {rule}
+        </p>
+      )}
       {issues.length > 0 && (
         <p className="notice error" role="alert">
           The draft has {issues.length} validation {issues.length === 1 ? 'issue' : 'issues'}. Close this
@@ -64,7 +68,7 @@ export function Publish({
         ref={form}
         onSubmit={(e) => {
           e.preventDefault()
-          if (!selected || !config || issues.length || publish.isPending || components.isError) return
+          if (!selected || !config || issues.length || rule || publish.isPending || components.isError) return
           if (config.errors.size || config.tooLarge) {
             setChecked(true)
             requestAnimationFrame(() =>
@@ -101,7 +105,7 @@ export function Publish({
               </label>
             ) : (
               <p>
-                No approved triage component is available for this graph. Check the triage node and{' '}
+                No approved component is available for this graph. Check the graph nodes and{' '}
                 <Link to={`${workspace}/components`}>component registry</Link>.
               </p>
             )
@@ -149,7 +153,9 @@ export function Publish({
           </button>
           <button
             className="primary"
-            disabled={!selected || !config || publish.isPending || components.isError || issues.length > 0}
+            disabled={
+              !selected || !config || publish.isPending || components.isError || issues.length > 0 || !!rule
+            }
           >
             {publish.isPending ? 'Publishing…' : 'Publish revision'}
           </button>

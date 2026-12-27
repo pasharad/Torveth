@@ -43,14 +43,17 @@ func publish(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	found := false
+	hasSpec, hasReport := false, false
 	for _, node := range p.Workflow.Nodes {
-		if node.Component == "triage@1.0.0" {
-			found = true
+		switch node.Component {
+		case "spec@1.0.0":
+			hasSpec = true
+		case "report@1.0.0":
+			hasReport = true
 		}
 	}
-	if !found {
-		return nil, problem{400, "published workflows require a registered triage node"}
+	if !hasSpec || !hasReport {
+		return nil, problem{400, "published workflows require at least one spec node and one report node"}
 	}
 	pins, err := resolveAgentPins(q, p.Workflow.Nodes)
 	if err != nil {

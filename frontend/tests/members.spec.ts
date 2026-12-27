@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { stepCatalogFixture } from '../src/step-catalog-fixture'
 
 const ownerId = '11111111-1111-1111-1111-111111111111'
 const teammateId = '22222222-2222-2222-2222-222222222222'
@@ -15,6 +16,7 @@ async function mockApi(page: Page, role: string) {
     if (p === '/me') return json({ id: ownerId })
     if (p === '/workspaces') return json([{ id: 'ws-1', name: 'QA Workspace', role }])
     if (p === '/workspaces/ws-1/projects') return json([{ id: 'pr-1', name: 'API regression' }])
+    if (p === '/workspaces/ws-1/step-catalog') return json(stepCatalogFixture)
     if (p === '/workspaces/ws-1/members')
       return json([
         { actor: ownerId, name: 'owner-user', role: 'owner', disabled: false },
