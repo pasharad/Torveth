@@ -48,7 +48,10 @@ test('runs the authorized local Playwright adapter and downloads its screenshot'
   await start.getByRole('combobox', { name: 'Adapter', exact: true }).selectOption('playwright')
   await expect(start.getByText('A matching runner is online.')).toBeVisible()
   await start.getByRole('button', { name: 'Start run', exact: true }).click()
-  await page.getByRole('button', { name: 'Approve', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Approvals' })
+    .getByRole('button', { name: 'Approve', exact: true })
+    .click()
   const decision = page.getByRole('dialog', { name: 'Approve run' })
   await expect(decision.getByText(environment!, { exact: true })).toBeVisible()
   await expect(decision.getByText('Playwright', { exact: true })).toBeVisible()

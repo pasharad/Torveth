@@ -21,6 +21,7 @@ func (a *API) runs(m *http.ServeMux) {
 	m.HandleFunc("GET "+runPath+"/events", a.wrap("viewer", func(q *request) (any, error) {
 		return q.list(`SELECT seq,state,report,occurred_at FROM runs JOIN run_events ON run=id WHERE workspace=$1 AND project=$2 AND id=$3 ORDER BY seq`, q.workspace, q.project, q.PathValue("run"))
 	}))
+	m.HandleFunc("GET "+runPath+"/stream", a.streamRun)
 }
 
 func (q *request) lockRun() (string, string, error) {

@@ -73,7 +73,10 @@ test('runs a generated SDK example on the passing branch of a published workflow
   const start = page.getByRole('dialog', { name: 'Start run' })
   await start.getByLabel('Scenario').selectOption('healthy')
   await start.getByRole('button', { name: 'Start run' }).click()
-  await page.getByRole('button', { name: 'Approve', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Approvals' })
+    .getByRole('button', { name: 'Approve', exact: true })
+    .click()
   const approval = page.getByRole('dialog', { name: 'Approve run' })
   await approval.getByLabel('Reason').fill('Verify the example worker with the healthy fixture.')
   await approval.getByRole('button', { name: 'Approve', exact: true }).click()

@@ -1,8 +1,7 @@
-import { useContext, useEffect, useState } from 'react'
-import { API, useRead } from './control'
 import { descriptor, nodeLabel, type Step } from './graph'
-import { date, nodeStatus, terminal, type NodeStatus, type Run, type StepOutput } from './run-model'
+import { date, nodeStatus, type NodeStatus, type Run, type StepOutput } from './run-model'
 import { Badge, ErrorNotice, Resource } from './ui'
+import { stepOutputFiles, useFileDownloads, useStepOutputs } from './run-outputs'
 import './steps.css'
 
 const shortDigest = (digest: string) =>
@@ -36,42 +35,9 @@ function liveDetail(status?: NodeStatus) {
 }
 
 export function RunSteps({ path, run }: { path: string; run: Run }) {
-  const request = useContext(API)!
-  const complete = terminal(run.state)
-  const list = useRead<StepOutput[]>(`${path}/steps`, (q) => (complete ? false : q.state.error ? 5000 : 2000))
+  const list = useStepOutputs(path, run.state)
   const { refetch } = list
-  const [wasComplete, setWasComplete] = useState(complete)
-  useEffect(() => {
-    if (complete && !wasComplete) refetch()
-    setWasComplete(complete)
-  }, [complete, wasComplete, refetch])
-  const [busy, setBusy] = useState('')
-  const [notice, setNotice] = useState('')
-  const [error, setError] = useState<Error | null>(null)
-  async function download(key: string, target: string, filename: string) {
-    if (busy) return
-    setBusy(key)
-    setError(null)
-    setNotice('')
-    try {
-      const response = await request.file(target, new AbortController().signal)
-      const bytes = await response.arrayBuffer()
-      const type = response.headers.get('Content-Type') ?? 'application/octet-stream'
-      const url = URL.createObjectURL(new Blob([bytes], { type }))
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = filename
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setNotice(`Downloaded ${filename}.`)
-    } catch (failure) {
-      setError(failure instanceof Error ? failure : new Error('Download failed.'))
-    } finally {
-      setBusy('')
-    }
-  }
+  const { busy, notice, error, download } = useFileDownloads()
   const outputs = list.data ?? []
   const nodes = run.plan.Graph?.nodes ?? []
   const statuses = run.report?.Nodes ?? {}
@@ -202,14 +168,7 @@ function StepOutputView({
   download: (key: string, target: string, filename: string) => void
   busy: string
 }) {
-  const base = `${path}/steps/${encodeURIComponent(node)}`
-  const files = [
-    { key: `${node}:json`, label: 'JSON', target: `${base}/output.json`, filename: `${node}.json` },
-    { key: `${node}:md`, label: 'Markdown', target: `${base}/output.md`, filename: `${node}.md` },
-    ...(output.csv
-      ? [{ key: `${node}:csv`, label: 'CSV', target: `${base}/cases.csv`, filename: `${node}.csv` }]
-      : []),
-  ]
+  const files = stepOutputFiles(path, node, output)
   return (
     <section className="step-output stack" aria-label={`Step output for ${node}`}>
       <div className="actions between">

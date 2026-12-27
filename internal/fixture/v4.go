@@ -148,6 +148,9 @@ func RunDAGV4(ctx workflow.Context, in DAGInput) (DAGReport, error) {
 		if d.Action != "approve" && d.Action != "reject" {
 			return fmt.Errorf("expected approve or reject")
 		}
+		if a.OutputDigest == "" || d.Digest != a.OutputDigest {
+			return fmt.Errorf("approval output digest mismatch")
+		}
 		return nil
 	}
 	err = workflow.SetUpdateHandlerWithOptions(ctx, Update, func(_ workflow.Context, d Decision) error {
@@ -175,20 +178,24 @@ func RunDAGV4(ctx workflow.Context, in DAGInput) (DAGReport, error) {
 				break
 			}
 			if err := s.advanceV4(ctx, in, runID, p.Digest, gates, scenario); err != nil {
+				s.markFinish(ctx)
 				s.State = "FAILED"
 				if s.Summary == "" {
 					s.Summary = truncateRunes(failureMessage(err), 500)
 				}
 				report.State = "FAILED"
-				stopV4(ordered)
+				stopV4(ctx, ordered)
 				return report, err
+			}
+			if terminalV4(s.State) {
+				s.markFinish(ctx)
 			}
 			running = running || s.State == "RUNNING"
 			waiting = waiting || s.State == "WAITING_APPROVAL"
 		}
 		if ctx.Err() != nil {
 			report.State = "CANCELLED"
-			stopV4(ordered)
+			stopV4(ctx, ordered)
 			return report, ctx.Err()
 		}
 		switch {
@@ -210,7 +217,7 @@ func RunDAGV4(ctx workflow.Context, in DAGInput) (DAGReport, error) {
 		})
 		if err != nil {
 			report.State = "CANCELLED"
-			stopV4(ordered)
+			stopV4(ctx, ordered)
 			return report, err
 		}
 	}
@@ -240,14 +247,36 @@ func errorAs(err error, target **temporal.ApplicationError) bool {
 	return false
 }
 
-func stopV4(steps []*v4step) {
+func stopV4(ctx workflow.Context, steps []*v4step) {
 	for _, s := range steps {
 		switch s.State {
 		case "WAITING_APPROVAL", "RUNNING":
 			s.State = "CANCELLED"
+			s.markFinish(ctx)
 		case "PENDING":
 			s.State = "BLOCKED"
+			s.markFinish(ctx)
 		}
+	}
+}
+
+func terminalV4(state string) bool {
+	switch state {
+	case "SUCCEEDED", "FAILED", "SKIPPED", "BLOCKED", "CANCELLED":
+		return true
+	}
+	return false
+}
+
+func (s *v4step) markStart(ctx workflow.Context) {
+	if s.StartedAt == "" {
+		s.StartedAt = workflow.Now(ctx).UTC().Format(time.RFC3339Nano)
+	}
+}
+
+func (s *v4step) markFinish(ctx workflow.Context) {
+	if s.FinishedAt == "" {
+		s.FinishedAt = workflow.Now(ctx).UTC().Format(time.RFC3339Nano)
 	}
 }
 
@@ -255,6 +284,7 @@ func (s *v4step) advanceV4(ctx workflow.Context, in DAGInput, runID, digest stri
 	switch s.State {
 	case "PENDING":
 		if s.node.Component == "merge@1.0.0" {
+			s.markStart(ctx)
 			return s.startMergeV4(ctx, in, runID, digest)
 		}
 		for _, parent := range s.parents {
@@ -266,6 +296,7 @@ func (s *v4step) advanceV4(ctx workflow.Context, in DAGInput, runID, digest stri
 				return nil
 			}
 		}
+		s.markStart(ctx)
 		return s.startV4(ctx, in, runID, digest, gates, scenario)
 	case "RUNNING":
 		if s.future == nil || !s.future.IsReady() {
@@ -357,11 +388,16 @@ func (s *v4step) startV4(ctx workflow.Context, in DAGInput, runID, digest string
 		return s.persistV4(ctx, in, comp, out)
 	case "approval@1.0.0":
 		s.test = s.inputs["plan"].test
+		outputDigest := s.inputs["plan"].digest
+		if outputDigest == "" {
+			return temporal.NewNonRetryableApplicationError("missing plan output digest", "InvalidInput", nil)
+		}
 		key := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%d", runID, digest, s.node.ID, s.test.Target, s.test.Method, s.test.Path, s.test.Expected)
 		if in.Binding != nil {
 			key += "|" + in.Binding.Plan
 		}
-		s.Approval = &Approval{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Test: s.test}
+		key += "|" + outputDigest
+		s.Approval = &Approval{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Test: s.test, OutputDigest: outputDigest}
 		gates[s.Approval.ID] = s.Approval
 		s.State = "WAITING_APPROVAL"
 		return nil

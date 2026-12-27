@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import { useMutation, useQuery, type Query } from '@tanstack/react-query'
+import { createSseParser, type SseFrame } from './run-live'
 
 export type Identified = { id: string }
 export type Workspace = Identified & { name: string; role: 'viewer' | 'editor' | 'owner' }
@@ -34,7 +35,17 @@ type JsonRequest = <T>(
   signal?: AbortSignal,
 ) => Promise<T>
 
-export type Request = JsonRequest & { file: (path: string, signal: AbortSignal) => Promise<Response> }
+export type StreamOptions = {
+  signal: AbortSignal
+  lastEventId?: string
+  onOpen?: () => void
+  onFrame: (frame: SseFrame) => void
+}
+
+export type Request = JsonRequest & {
+  file: (path: string, signal: AbortSignal) => Promise<Response>
+  stream: (path: string, options: StreamOptions) => Promise<void>
+}
 
 export function control(token: string, expired: () => void): Request {
   async function send(
@@ -82,8 +93,58 @@ export function control(token: string, expired: () => void): Request {
       )
     return result
   }
+  const stream: Request['stream'] = async (path, { signal, lastEventId, onOpen, onFrame }) => {
+    // The bearer token must travel in the Authorization header, so the stream
+    // uses fetch + ReadableStream rather than EventSource.
+    const response = await fetch('/v1' + path, {
+      method: 'GET',
+      redirect: 'error',
+      cache: 'no-store',
+      signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'text/event-stream',
+        ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}),
+      },
+    }).catch(() => {
+      throw new ControlError('Could not reach Control. Check the local server.', 0)
+    })
+    if (response.status === 401) expired()
+    if (!response.ok) {
+      const result = await response.json().catch(() => null)
+      throw new ControlError(
+        result?.error ?? 'Live updates are unavailable.',
+        response.status,
+        result?.request_id ?? response.headers.get('X-Request-ID') ?? undefined,
+        result?.node_id,
+      )
+    }
+    const type = response.headers.get('Content-Type') ?? ''
+    if (!response.body || !type.toLowerCase().includes('text/event-stream'))
+      throw new ControlError('Live updates are unavailable.', response.status)
+    onOpen?.()
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    const parser = createSseParser(onFrame)
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        parser.push(decoder.decode(value, { stream: true }))
+      }
+      parser.push(decoder.decode())
+      parser.flush()
+    } finally {
+      try {
+        reader.releaseLock()
+      } catch {
+        // The reader is already released when the stream is aborted.
+      }
+    }
+  }
   return Object.assign(json, {
     file: (path: string, signal: AbortSignal) => send(path, undefined, undefined, undefined, signal),
+    stream,
   })
 }
 

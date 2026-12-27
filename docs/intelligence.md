@@ -80,8 +80,10 @@ gateway activity for retrieve/planner/generate/triage/report instead of
 the fixture-local shortcuts for nodes with a resolved profile; the HTTP
 test case itself still comes from the graph inputs; typed, schema-validated
 step outputs and the spec-driven test plan arrive with `RunDAGV4` (see
-[steps.md](steps.md)). The existing human approval gate is unchanged. Runs
-without any model profile produce deterministic schema-valid outputs.
+[steps.md](steps.md)). The human approval gate is bound to the digest of
+the plan output the reviewer saw; run status streams over SSE with polling
+fallback (see [live-run.md](live-run.md)). Runs without any model profile
+produce deterministic schema-valid outputs.
 
 The gateway activity revalidates the run binding (plan digest, component
 trust, profile pin, credential state), mirroring the triage dispatcher.

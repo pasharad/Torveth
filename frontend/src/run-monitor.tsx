@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { ControlError, type Scope, useRead, useWrite } from './control'
+import { type Scope, useRead, useWrite } from './control'
 import {
   approvals,
   canCancel,
@@ -19,8 +20,11 @@ import { ExecutionDetails } from './execution-selection'
 import { RunJobs } from './run-jobs'
 import { RunArtifacts } from './run-artifacts'
 import { RunSteps } from './run-steps'
+import { RunGraph } from './run-graph'
+import { DecisionDialog } from './run-decision'
+import { useRunStream, type LiveStatus } from './run-stream'
 import { StepCatalogGate } from './step-catalog'
-import { specBytes, type Execution } from './gateway'
+import { specBytes } from './gateway'
 
 const RunPath = lazy(() => import('./run-path'))
 const RunIntelligenceView = lazy(() =>
@@ -37,10 +41,28 @@ export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
 
 function Monitor({ scope, id }: { scope: Scope; id: string }) {
   const path = `${scope.base}/runs/${id}`
-  const run = useRead<Run>(path, (q) => (terminal(q.state.data?.state) ? false : q.state.error ? 5000 : 2000))
+  const queryClient = useQueryClient()
+  const [streamStatus, setStreamStatus] = useState<LiveStatus>('idle')
+  const run = useRead<Run>(path, (q) =>
+    terminal(q.state.data?.state) ? false : streamStatus === 'live' ? false : q.state.error ? 5000 : 2000,
+  )
+  useRunStream(path, run.data?.state, setStreamStatus)
+  const previousState = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const current = run.data?.state
+    if (terminal(current) && previousState.current && !terminal(previousState.current)) {
+      queryClient.invalidateQueries({ queryKey: [`${path}/steps`] })
+      queryClient.invalidateQueries({ queryKey: [`${path}/events`] })
+    }
+    previousState.current = current
+  }, [run.data?.state, path, queryClient])
   const [view, setView] = useState<'overview' | 'steps' | 'path' | 'report' | 'artifacts' | 'intelligence'>(
     'overview',
   )
+  const refresh = async () => {
+    const result = await run.refetch()
+    return result.isSuccess ? result.data : undefined
+  }
   return (
     <Resource query={run} name="run status">
       {(data) => (
@@ -58,6 +80,26 @@ function Monitor({ scope, id }: { scope: Scope; id: string }) {
             </div>
             <p>Version {data.version}</p>
             <div className="actions">
+              {!terminal(data.state) && streamStatus !== 'idle' && (
+                <span
+                  role="status"
+                  className={`pill ${streamStatus === 'reconnecting' ? 'warning' : ''}`}
+                >
+                  {streamStatus === 'reconnecting'
+                    ? 'Reconnecting…'
+                    : streamStatus === 'live'
+                      ? 'Live updates'
+                      : 'Connecting…'}
+                </span>
+              )}
+              <button onClick={() => run.refetch()} disabled={run.isFetching}>
+                Refresh status
+              </button>
+            </div>
+          </Header>
+          <div className="stack">
+            <RunGraph scope={scope} run={data} path={path} stale={run.isRefetchError} refresh={refresh} />
+            <div className="actions run-tabs" role="group" aria-label="Run views">
               <button
                 aria-pressed={view === 'overview'}
                 className={view === 'overview' ? 'primary' : ''}
@@ -104,22 +146,14 @@ function Monitor({ scope, id }: { scope: Scope; id: string }) {
                   Artifacts
                 </button>
               )}
-              <button onClick={() => run.refetch()} disabled={run.isFetching}>
-                Refresh status
-              </button>
             </div>
-          </Header>
-          <div className="stack">
             {view === 'overview' ? (
               <Overview
                 scope={scope}
                 run={data}
                 path={path}
                 stale={run.isRefetchError}
-                refresh={async () => {
-                  const result = await run.refetch()
-                  return result.isSuccess ? result.data : undefined
-                }}
+                refresh={refresh}
               />
             ) : view === 'steps' ? (
               <RunSteps path={path} run={data} />
@@ -165,6 +199,9 @@ function Overview({
   const [cancel, setCancel] = useState(false)
   const [message, setMessage] = useState('')
   const gates = approvals(run)
+  const selectedGate = selected
+    ? (gates.find((gate) => gate.approval.ID === selected.gate.ID)?.approval ?? selected.gate)
+    : undefined
   return (
     <>
       <section className="panel stack" aria-label="Run details">
@@ -310,11 +347,19 @@ function Overview({
                       (run.plan.Scenario === 'external' && !run.plan.Execution) ||
                       (!!run.plan.Execution && run.plan.Execution.target !== approval.Test.Target)
                     }
-                    onClick={() => setSelected({ gate: approval, action: 'approve', node: name })}
+                    onClick={(event) => {
+                      event.currentTarget.focus()
+                      setSelected({ gate: approval, action: 'approve', node: name })
+                    }}
                   >
                     Approve
                   </button>
-                  <button onClick={() => setSelected({ gate: approval, action: 'reject', node: name })}>
+                  <button
+                    onClick={(event) => {
+                      event.currentTarget.focus()
+                      setSelected({ gate: approval, action: 'reject', node: name })
+                    }}
+                  >
                     Reject
                   </button>
                 </div>
@@ -349,16 +394,18 @@ function Overview({
           }
         </Resource>
       </section>
-      {selected && (
-        <Decide
+      {selected && selectedGate && (
+        <DecisionDialog
           path={path}
-          execution={run.plan.Execution}
+          run={run}
+          node={selected.node}
+          gate={selectedGate}
+          action={selected.action}
           stale={
             stale ||
             !gates.some((g) => g.pending && g.approval.ID === selected.gate.ID) ||
             !['RUNNING', 'WAITING_APPROVAL'].includes(run.state)
           }
-          {...selected}
           close={() => setSelected(undefined)}
           refresh={refresh}
           done={(label) => {
@@ -389,145 +436,6 @@ function specPreview(text: string) {
   const head = lines.slice(0, 3).join('\n')
   if (head.length > 240) return `${head.slice(0, 240)}…`
   return lines.length > 3 ? `${head}…` : head
-}
-
-function Decide({
-  path,
-  execution,
-  stale,
-  gate,
-  action,
-  node,
-  close,
-  refresh,
-  done,
-}: {
-  path: string
-  execution?: Execution
-  stale: boolean
-  gate: Approval
-  action: DecisionAction
-  node: string
-  close: () => void
-  refresh: () => Promise<Run | undefined>
-  done: (note: string) => void
-}) {
-  const [reason, setReason] = useState('')
-  const [uncertainAttempt, setUncertainAttempt] = useState(false)
-  const [requiresReview, setRequiresReview] = useState(false)
-  const [checking, setChecking] = useState(false)
-  const [note, setNote] = useState('')
-  const submit = useWrite(
-    (api) =>
-      api<{ decision: DecisionAction }>(`${path}/decisions`, { id: gate.ID, action, reason: reason.trim() }),
-    () => {
-      done('Decision recorded. The run projection may take a moment to update.')
-      refresh()
-    },
-  )
-  async function verify() {
-    setChecking(true)
-    try {
-      const fresh = await refresh()
-      if (!fresh) {
-        setNote('Could not verify this gate. Refresh before retrying.')
-        return
-      }
-      const current = approvals(fresh).find((g) => g.approval.ID === gate.ID)
-      if (current?.approval.Decision) {
-        done(
-          `The refreshed projection records this gate as ${current.approval.Decision === 'approve' ? 'approved' : 'rejected'}.`,
-        )
-        return
-      }
-      if (current?.pending && ['WAITING_APPROVAL', 'RUNNING'].includes(fresh.state)) {
-        setRequiresReview(false)
-        setNote('This gate is still pending in the latest projection. You can retry the same decision.')
-        return
-      }
-      setNote('This gate no longer accepts decisions in the current projection.')
-    } finally {
-      setChecking(false)
-    }
-  }
-  const title = action === 'approve' ? 'Approve run' : 'Reject run'
-  const busy = checking || submit.isPending
-  return (
-    <Dialog title={title} close={close} busy={busy}>
-      <p>
-        <strong>{node}</strong>: {gate.Test.Method} {gate.Test.Path} on {gate.Test.Target}. Expected HTTP{' '}
-        {gate.Test.Expected}.{' '}
-        {action === 'approve'
-          ? 'The approved plan can continue.'
-          : 'Steps depending on this gate will be skipped.'}
-      </p>
-      {execution && (
-        <>
-          <ExecutionDetails execution={execution} />
-          <p className="notice">
-            This decision applies to the pinned environment. The run cannot switch to a fixture.
-          </p>
-        </>
-      )}
-      {stale && (
-        <p role="alert" className="notice warning">
-          The pending gate could not be confirmed. Check the latest run status.
-        </p>
-      )}
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (busy || stale || requiresReview || !reason.trim()) return
-          setNote('')
-          submit.mutate(undefined, {
-            onError: (error) => {
-              if (
-                !(error instanceof ControlError) ||
-                error.status === 0 ||
-                error.status === 200 ||
-                error.status === 409 ||
-                error.status >= 500
-              ) {
-                setUncertainAttempt(true)
-                setRequiresReview(true)
-              }
-            },
-          })
-        }}
-      >
-        <small>* Required</small>
-        <label>
-          Reason *
-          <textarea
-            required
-            maxLength={500}
-            value={reason}
-            readOnly={busy || uncertainAttempt}
-            onChange={(e) => setReason(e.target.value)}
-          />
-        </label>
-        <ErrorNotice error={submit.error}>
-          Could not confirm the decision.{' '}
-          {requiresReview ? 'Check the latest gate state before retrying.' : ''}
-        </ErrorNotice>
-        {note && <p role="status">{note}</p>}
-        {requiresReview && (
-          <button type="button" onClick={verify} disabled={busy}>
-            {checking ? 'Checking…' : 'Check gate status'}
-          </button>
-        )}
-        <div className="actions between">
-          <button type="button" onClick={close} disabled={busy}>
-            Close
-          </button>
-          <button className="primary" disabled={busy || stale || requiresReview || !reason.trim()}>
-            {submit.isPending ? 'Submitting decision…' : action === 'approve' ? 'Approve' : 'Reject'}
-          </button>
-        </div>
-      </form>
-    </Dialog>
-  )
 }
 
 function Cancel({ path, close, done }: { path: string; close: () => void; done: () => void }) {

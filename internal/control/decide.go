@@ -10,13 +10,13 @@ import (
 
 func (a *API) decide(q *request) (any, error) {
 	var input struct {
-		ID, Action string
-		Reason     *string
+		ID, Action, Digest string
+		Reason             *string
 	}
-	if q.decode(&input) != nil || len(input.ID) != 64 || (input.Action != "approve" && input.Action != "reject") {
+	if q.decode(&input) != nil || len(input.ID) != 64 || (input.Action != "approve" && input.Action != "reject") || (input.Digest != "" && !digestPattern.MatchString(input.Digest)) {
 		return nil, invalid
 	}
-	d := fixture.Decision{ID: input.ID, Action: input.Action, Actor: q.actor}
+	d := fixture.Decision{ID: input.ID, Action: input.Action, Actor: q.actor, Digest: input.Digest}
 	if input.Reason != nil {
 		d.Reason = strings.TrimSpace(*input.Reason)
 		if d.Reason == "" || utf8.RuneCountInString(d.Reason) > 500 {

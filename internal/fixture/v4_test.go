@@ -81,7 +81,7 @@ func v4Decide(t *testing.T, env *testsuite.TestWorkflowEnvironment, gate *fixtur
 	env.UpdateWorkflow(fixture.Update, gate.ID+"/"+action, &testsuite.TestUpdateCallback{
 		OnAccept: func() {}, OnReject: func(err error) { t.Errorf("rejected update: %v", err) },
 		OnComplete: func(_ any, err error) { require.NoError(t, err) },
-	}, fixture.Decision{ID: gate.ID, Action: action, Actor: "owner"})
+	}, fixture.Decision{ID: gate.ID, Action: action, Actor: "owner", Digest: gate.OutputDigest})
 }
 
 func v4Input(t *testing.T, spec *fixture.SpecInput) fixture.DAGInput {
@@ -102,7 +102,10 @@ func TestRunDAGV4TypedFlow(t *testing.T) {
 		require.Equal(t, "WAITING_APPROVAL", r.State)
 		require.Equal(t, "SUCCEEDED", r.Nodes["spec"].State)
 		require.Equal(t, "SUCCEEDED", r.Nodes["plan"].State)
-		v4Decide(t, env, r.Nodes["review"].Approval, "approve")
+		// The gate is bound to the exact plan output the reviewer saw.
+		gate := r.Nodes["review"].Approval
+		require.Equal(t, fmt.Sprintf("sha256:%x", sha256.Sum256(rec.get("plan").Output)), gate.OutputDigest)
+		v4Decide(t, env, gate, "approve")
 	}, time.Second)
 	spec := &fixture.SpecInput{Kind: "requirements", Text: "- users can list orders\n- POST /orders creates an order\n- GET /orders returns orders"}
 	env.ExecuteWorkflow(fixture.RunDAGV4, v4Input(t, spec))
@@ -111,6 +114,11 @@ func TestRunDAGV4TypedFlow(t *testing.T) {
 	require.Equal(t, "COMPLETED", r.State)
 	for _, id := range []string{"spec", "knowledge", "plan", "review", "generate", "execute", "triage", "report"} {
 		require.Equal(t, "SUCCEEDED", r.Nodes[id].State, id)
+		started, err := time.Parse(time.RFC3339Nano, r.Nodes[id].StartedAt)
+		require.NoError(t, err, id)
+		finished, err := time.Parse(time.RFC3339Nano, r.Nodes[id].FinishedAt)
+		require.NoError(t, err, id)
+		require.False(t, finished.Before(started), id)
 	}
 	// Every step produced schema-valid output.
 	for _, id := range []string{"spec", "knowledge", "plan", "review", "generate", "execute", "triage", "report"} {
@@ -139,6 +147,43 @@ func TestRunDAGV4TypedFlow(t *testing.T) {
 	require.Equal(t, fixture.VerdictPass, rep.Verdict)
 	require.Equal(t, execOut.Summary, rep.Counts)
 	require.NotEmpty(t, rep.Sources)
+}
+
+func TestRunDAGV4ApprovalRequiresOutputDigest(t *testing.T) {
+	rec := &persistRecorder{}
+	env := v4Env(t, rec)
+	registerTriage(env)
+	var gate *fixture.Approval
+	rejected := 0
+	env.RegisterDelayedCallback(func() {
+		r := status(t, env)
+		gate = r.Nodes["review"].Approval
+		require.NotNil(t, gate)
+		require.NotEmpty(t, gate.OutputDigest)
+		bad := []fixture.Decision{
+			{ID: gate.ID, Action: "approve", Actor: "owner"},
+			{ID: gate.ID, Action: "approve", Actor: "owner", Digest: "sha256:" + strings.Repeat("0", 64)},
+			{ID: gate.ID, Action: "reject", Actor: "owner", Digest: "sha256:" + strings.Repeat("0", 64)},
+		}
+		for i, d := range bad {
+			env.UpdateWorkflow(fixture.Update, fmt.Sprintf("%s/bad/%d", gate.ID, i), &testsuite.TestUpdateCallback{
+				OnAccept: func() { t.Errorf("decision %d without the matching digest was accepted", i) },
+				OnReject: func(error) { rejected++ },
+			}, d)
+		}
+	}, time.Second)
+	env.RegisterDelayedCallback(func() {
+		require.Equal(t, 3, rejected)
+		// The gate is still pending and accepts the decision with the digest.
+		require.Empty(t, status(t, env).Nodes["review"].Approval.Decision)
+		v4Decide(t, env, gate, "approve")
+	}, 2*time.Second)
+	env.ExecuteWorkflow(fixture.RunDAGV4, v4Input(t, nil))
+	var r fixture.DAGReport
+	require.NoError(t, env.GetWorkflowResult(&r))
+	require.Equal(t, "COMPLETED", r.State)
+	require.Equal(t, "SUCCEEDED", r.Nodes["review"].State)
+	require.Equal(t, "approve", r.Nodes["review"].Approval.Decision)
 }
 
 func TestRunDAGV4RejectSkipsDependents(t *testing.T) {
