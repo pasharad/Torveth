@@ -1,5 +1,5 @@
 openapi: 3.0.3
-info: {title: Torveth local Control Plane, version: 0.5.0}
+info: {title: Torveth local Control Plane, version: 0.6.0}
 servers: [{url: 'http://127.0.0.1:8080'}]
 security: [{bearer: []}]
 components:
@@ -111,6 +111,14 @@ components:
         Actor: *uuid
         Reason: {type: string, maxLength: 500}
         DecidedAt: &timestamp {type: string, format: date-time}
+    SpecInput: &specInput
+      type: object
+      nullable: true
+      required: [kind, text]
+      additionalProperties: false
+      properties:
+        kind: {type: string, enum: [requirements, openapi], description: 'Requirements text (bullets or METHOD /path lines) or an OpenAPI 3 / Swagger 2 document (JSON or YAML)'}
+        text: {type: string, minLength: 1, maxLength: 65536}
     Report: &report
       type: object
       nullable: true
@@ -167,6 +175,7 @@ components:
                 Target: {type: string}
                 Policy: {type: string}
                 Scenario: {type: string, enum: [healthy, unavailable, external]}
+                Spec: *specInput
                 Execution:
                   type: object
                   properties:
@@ -318,6 +327,44 @@ components:
         step_type: {type: string, enum: [knowledge-retrieval, test-plan-creator, test-case-creator, test-executor, failure-analyzer, report-writer]}
         builtin: {type: boolean}
         versions: {type: array, items: {$ref: '#/components/schemas/AgentVersion'}}
+    StepComponent:
+      type: object
+      required: [ref, name, description, step_type, inputs, outputs, output_schema, agent_capable, timeout]
+      properties:
+        ref: {type: string, example: 'spec@1.0.0'}
+        name: {type: string}
+        description: {type: string}
+        step_type: {type: string}
+        inputs: {type: object, additionalProperties: {type: string}}
+        outputs: {type: object, additionalProperties: {type: string}}
+        output_schema: {type: string, example: spec-v1}
+        agent_capable: {type: boolean}
+        timeout: {type: boolean}
+    StepCatalog:
+      type: object
+      required: [catalog_version, steps, schemas]
+      properties:
+        catalog_version: {type: string, enum: ['torveth.steps/v1']}
+        steps: {type: array, items: {$ref: '#/components/schemas/StepComponent'}}
+        schemas: {type: object, additionalProperties: {type: object}, description: JSON Schemas keyed by schema name}
+    StepOutput:
+      type: object
+      required: [node, step_type, schema, schema_version, digest, size_bytes, agent_version, provider, model, created_at, expires_at, available, csv, summary]
+      properties:
+        node: {type: string}
+        step_type: {type: string}
+        schema: {type: string, example: test-suite-v1}
+        schema_version: {type: integer, minimum: 1}
+        digest: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+        size_bytes: {type: integer, minimum: 1, maximum: 8388608}
+        agent_version: {type: string, description: 'Pinned agent version UUID; empty for deterministic steps'}
+        provider: {type: string, description: Empty for deterministic steps}
+        model: {type: string}
+        created_at: *timestamp
+        expires_at: *timestamp
+        available: {type: boolean, description: 'False after expiry; provenance is kept and content is removed'}
+        csv: {type: boolean, description: True when cases.csv is available (test-suite-v1)}
+        summary: {type: string}
   responses:
     Object: &object
       description: JSON result
@@ -471,8 +518,8 @@ paths:
           application/json:
             schema:
               oneOf:
-                - {type: object, additionalProperties: false, required: [version, scenario], properties: {version: *uuid, scenario: {type: string, enum: [healthy, unavailable]}, model_profile: *uuid}}
-                - {type: object, additionalProperties: false, required: [version, environment, adapter], properties: {version: *uuid, environment: *uuid, adapter: *adapter, model_profile: *uuid}}
+                - {type: object, additionalProperties: false, required: [version, scenario], properties: {version: *uuid, scenario: {type: string, enum: [healthy, unavailable]}, model_profile: *uuid, spec: *specInput}}
+                - {type: object, additionalProperties: false, required: [version, environment, adapter], properties: {version: *uuid, environment: *uuid, adapter: *adapter, model_profile: *uuid, spec: *specInput}}
       responses: *idResult
   /v1/workspaces/{workspace}/projects/{project}/runs/{run}:
     parameters: &runpath [*ws, *project, *run]
@@ -541,6 +588,61 @@ paths:
               schema:
                 type: array
                 items: {$ref: '#/components/schemas/AgentOutput'}
+        default: *error
+  /v1/workspaces/{workspace}/step-catalog:
+    parameters: [*ws]
+    get:
+      summary: Closed step catalog with ports, step types, and output JSON Schemas
+      responses:
+        '200':
+          description: Step catalog
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StepCatalog'}
+        default: *error
+  /v1/workspaces/{workspace}/projects/{project}/runs/{run}/steps:
+    parameters: *runpath
+    get:
+      summary: Typed step outputs with provenance and availability (viewer)
+      responses:
+        '200':
+          description: Step outputs including expired provenance
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/StepOutput'}}
+        default: *error
+  /v1/workspaces/{workspace}/projects/{project}/runs/{run}/steps/{node}/output.json:
+    parameters: &steppath [*ws, *project, *run, {name: node, in: path, required: true, schema: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}}]
+    get:
+      summary: Download the verified typed output JSON (viewer)
+      responses:
+        '200': {description: Attachment with X-Artifact-Digest, content: {application/json: {schema: {type: object}}}}
+        '410': *error
+        default: *error
+  /v1/workspaces/{workspace}/projects/{project}/runs/{run}/steps/{node}/output.md:
+    parameters: *steppath
+    get:
+      summary: Render the typed output as Markdown (viewer)
+      responses:
+        '200': {description: Attachment with X-Artifact-Digest, content: {text/markdown: {schema: {type: string}}}}
+        '410': *error
+        default: *error
+  /v1/workspaces/{workspace}/projects/{project}/runs/{run}/steps/{node}/cases.csv:
+    parameters: *steppath
+    get:
+      summary: Export test-suite outputs as formula-safe CSV (viewer)
+      responses:
+        '200': {description: Attachment with X-Artifact-Digest, content: {text/csv: {schema: {type: string}}}}
+        '400': *error
+        '410': *error
+        default: *error
+  /v1/workspaces/{workspace}/projects/{project}/runs/{run}/download.zip:
+    parameters: *runpath
+    get:
+      summary: Build a ZIP of stored step outputs on demand (viewer)
+      responses:
+        '200': {description: Attachment with X-Artifact-Digest and manifest.json, content: {application/zip: {schema: {type: string, format: binary}}}}
+        '413': *error
         default: *error
   /v1/workspaces/{workspace}/credentials:
     parameters: [*ws]
