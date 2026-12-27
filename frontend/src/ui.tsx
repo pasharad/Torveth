@@ -80,8 +80,12 @@ export function Dialog({
     dialog.showModal()
     return () => {
       dialog.close()
+      // The browser removes the dialog's top layer and resets focus in the
+      // rendering update after the first frame, so focus return waits a frame.
       requestAnimationFrame(() => {
-        if (!dialog.open && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
+        requestAnimationFrame(() => {
+          if (!dialog.open && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
+        })
       })
     }
   }, [])

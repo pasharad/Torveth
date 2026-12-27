@@ -8,17 +8,41 @@ export type Approval = {
   ID: string
   Test: TestCase
   Decision: string
+  OutputDigest?: string
   Actor?: string
   Reason?: string
   DecidedAt?: string
 }
 export type Evidence = { Actual: number; Verdict: string; BodyDigest: string }
+export type NodeIntelligence = {
+  agent: string
+  agent_version?: string
+  step_type?: string
+  provider: string
+  model: string
+  summary: string
+  input_tokens: number
+  output_tokens: number
+  digest: string
+}
 export type NodeStatus = {
   State: string
   Approval?: Approval
   Evidence?: Evidence
   Summary?: string
   ExecutionID?: string
+  StartedAt?: string
+  FinishedAt?: string
+  Intelligence?: NodeIntelligence
+}
+export type AgentPin = {
+  agent: string
+  agent_version: string
+  agent_digest: string
+  step_type: string
+  profile?: string
+  provider?: string
+  model?: string
 }
 export type Report = { GraphDigest: string; State: string; Nodes: Record<string, NodeStatus> }
 // Non-secret model profile reference pinned into the plan at run start
@@ -79,6 +103,8 @@ export type Run = RunListEntry & {
     Scenario: Scenario | 'external'
     Execution?: Execution
     Intelligence?: IntelligenceRef
+    AgentPins?: Record<string, AgentPin>
+    Interpreter?: string
     Target: string
     Policy: string
     Config?: unknown
