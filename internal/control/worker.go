@@ -17,10 +17,12 @@ type Dispatcher struct {
 
 func (d Dispatcher) Register(w worker.Worker) {
 	w.RegisterWorkflow(fixture.RunDAGV3)
+	w.RegisterWorkflow(fixture.RunDAGV4)
 	w.RegisterActivity(fixture.CheckV1)
 	w.RegisterActivityWithOptions(d.Check, activity.RegisterOptions{Name: fixture.JobActivity})
 	w.RegisterActivityWithOptions(d.Triage, activity.RegisterOptions{Name: fixture.RegistryActivity})
 	w.RegisterActivityWithOptions(d.Intelligence, activity.RegisterOptions{Name: fixture.IntelligenceActivity})
+	w.RegisterActivityWithOptions(d.StepOutput, activity.RegisterOptions{Name: fixture.StepPersistActivity})
 }
 
 func (d Dispatcher) Triage(ctx context.Context, in fixture.TriageInput) (string, error) {

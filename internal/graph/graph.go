@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"torveth/internal/steps"
 	"unicode/utf8"
 )
 
@@ -35,10 +36,17 @@ type Config struct {
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-var agentComponents = map[string]bool{
-	"retrieve@1.0.0": true, "planner@1.0.0": true, "generate@1.0.0": true,
-	"triage@1.0.0": true, "report@1.0.0": true, "http@1.0.0": true,
-}
+// Derived from the canonical step catalog: agent settings are accepted only
+// on agent-capable components.
+var agentComponents = func() map[string]bool {
+	out := map[string]bool{}
+	for _, c := range steps.All() {
+		if c.AgentCapable {
+			out[c.Ref] = true
+		}
+	}
+	return out
+}()
 
 func (n Node) validateSettings() error {
 	if pos := n.Position; pos != nil {
@@ -93,20 +101,15 @@ type Plan struct {
 type ports map[string]string
 type descriptor struct{ inputs, outputs ports }
 
-// Closed fixture catalog. The graph cannot supply its own port declarations.
-var catalog = map[string]descriptor{
-	"merge@1.0.0":     {ports{"left": "Analysis", "right": "Analysis"}, ports{"analysis": "Analysis"}},
-	"spec@1.0.0":      {nil, ports{"spec": "Spec"}},
-	"retrieve@1.0.0":  {ports{"spec": "Spec"}, ports{"context": "Context"}},
-	"filter@1.0.0":    {ports{"context": "Context"}, ports{"context": "Context"}},
-	"planner@1.0.0":   {ports{"spec": "Spec", "context": "Context"}, ports{"plan": "TestPlan"}},
-	"approval@1.0.0":  {ports{"plan": "TestPlan"}, ports{"approved": "ApprovedPlan"}},
-	"generate@1.0.0":  {ports{"plan": "ApprovedPlan"}, ports{"tests": "TestSuite"}},
-	"http@1.0.0":      {ports{"tests": "TestSuite"}, ports{"result": "TestResult"}},
-	"condition@1.0.0": {ports{"result": "TestResult"}, ports{"pass": "TestResult", "fail": "TestResult"}},
-	"triage@1.0.0":    {ports{"result": "TestResult"}, ports{"analysis": "Analysis"}},
-	"report@1.0.0":    {ports{"result": "TestResult", "analysis": "Analysis"}, nil},
-}
+// Closed fixture catalog, derived from internal/steps. The graph cannot
+// supply its own port declarations.
+var catalog = func() map[string]descriptor {
+	out := map[string]descriptor{}
+	for _, c := range steps.All() {
+		out[c.Ref] = descriptor{inputs: c.Inputs, outputs: c.Outputs}
+	}
+	return out
+}()
 
 var nodeID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 

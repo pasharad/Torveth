@@ -1,6 +1,14 @@
 import { expect, it } from 'vitest'
 import { allowedAdapters, jobStatus, type JobState } from './gateway'
-import { matchingRunners, resolveStart, type Environment, type Runner, type RunSelection } from './gateway'
+import {
+  matchingRunners,
+  resolveStart,
+  specBytes,
+  type Environment,
+  type Runner,
+  type RunSelection,
+  type SpecInput,
+} from './gateway'
 
 const env: Environment = {
   id: 'env-1',
@@ -34,6 +42,35 @@ it('keeps the fixture request shape and sends environment requests without a sce
     environment: env.id,
     adapter: 'pytest',
   })
+})
+it('sends a chosen spec with either start shape and omits it when unselected', () => {
+  const spec: SpecInput = { kind: 'requirements', text: '- GET /health' }
+  expect(resolveStart('v1', { mode: 'fixture', scenario: 'healthy' }, undefined, undefined, spec)).toEqual({
+    version: 'v1',
+    scenario: 'healthy',
+    spec,
+  })
+  expect(resolveStart('v1', selected, [env], undefined, spec)).toEqual({
+    version: 'v1',
+    environment: env.id,
+    adapter: 'pytest',
+    spec,
+  })
+  expect(resolveStart('v1', selected, [env], 'profile-1', spec)).toEqual({
+    version: 'v1',
+    environment: env.id,
+    adapter: 'pytest',
+    model_profile: 'profile-1',
+    spec,
+  })
+  expect(
+    resolveStart('v1', { mode: 'fixture', scenario: 'healthy' }, undefined, undefined, undefined),
+  ).toEqual({
+    version: 'v1',
+    scenario: 'healthy',
+  })
+  expect(specBytes('a')).toBe(1)
+  expect(specBytes('🧪')).toBe(4)
 })
 it('never substitutes a fixture for an unavailable or unsupported environment selection', () => {
   for (const environments of [

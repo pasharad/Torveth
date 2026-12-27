@@ -18,8 +18,17 @@ import { WorkflowCanvas } from './workflow-canvas'
 import { NodeInspector } from './node-inspector'
 import { Publish } from './publish'
 import { AgentConfigSummary } from './agent-config-summary'
+import { StepCatalogGate } from './step-catalog'
 
 export default function Workflows({ scope, draftId }: { scope: Scope; draftId?: string }) {
+  return (
+    <StepCatalogGate workspaceBase={`/workspaces/${scope.workspace.id}`}>
+      <WorkflowsContent scope={scope} draftId={draftId} />
+    </StepCatalogGate>
+  )
+}
+
+function WorkflowsContent({ scope, draftId }: { scope: Scope; draftId?: string }) {
   const path = `${scope.base}/workflows`
   const drafts = useRead<Draft[]>(path)
   const versions = useRead<Version[]>(`${scope.base}/versions`)

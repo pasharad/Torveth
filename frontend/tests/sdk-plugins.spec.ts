@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { starter, type Version } from '../src/graph'
+import { stepCatalogFixture } from '../src/step-catalog-fixture'
 import { type Component } from '../src/control'
 import type { Run } from '../src/run-model'
 
@@ -92,6 +93,7 @@ test('SDK registry viewers can inspect packages without import or trust actions'
       '/me': { id: 'viewer' },
       '/workspaces': [{ id: 'workspace-qa', name: 'QA', role: 'viewer' }],
       [`${workspace}/projects`]: [],
+      [`${workspace}/step-catalog`]: stepCatalogFixture,
       [components]: [tool, agent],
     }
     return route.fulfill({
@@ -148,6 +150,7 @@ test('validates and imports SDK metadata, changes trust, and exports a re-import
       '/me': { id: 'owner' },
       '/workspaces': [{ id: 'workspace-qa', name: 'QA', role: 'owner' }],
       [`${workspace}/projects`]: [],
+      [`${workspace}/step-catalog`]: stepCatalogFixture,
       [components]: current,
     }
     return route.fulfill({
@@ -265,6 +268,7 @@ test('publishes typed agent configuration and displays the saved version and run
       '/me': { id: 'editor' },
       '/workspaces': [{ id: 'workspace-qa', name: 'QA', role: 'editor' }],
       [`${workspace}/projects`]: [{ id: 'project-qa', name: 'Regression' }],
+      [`${workspace}/step-catalog`]: stepCatalogFixture,
       [components]: [legacy, agent, tool, awaiting],
       [workflows]: [{ id: 'draft-qa', name: 'QA regression', revision: 1, graph: starter }],
       [`${project}/versions`]: versions,

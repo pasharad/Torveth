@@ -18,7 +18,9 @@ import { AgentConfigSummary } from './agent-config-summary'
 import { ExecutionDetails } from './execution-selection'
 import { RunJobs } from './run-jobs'
 import { RunArtifacts } from './run-artifacts'
-import type { Execution } from './gateway'
+import { RunSteps } from './run-steps'
+import { StepCatalogGate } from './step-catalog'
+import { specBytes, type Execution } from './gateway'
 
 const RunPath = lazy(() => import('./run-path'))
 const RunIntelligenceView = lazy(() =>
@@ -26,9 +28,19 @@ const RunIntelligenceView = lazy(() =>
 )
 
 export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
+  return (
+    <StepCatalogGate workspaceBase={`/workspaces/${scope.workspace.id}`}>
+      <Monitor scope={scope} id={id} />
+    </StepCatalogGate>
+  )
+}
+
+function Monitor({ scope, id }: { scope: Scope; id: string }) {
   const path = `${scope.base}/runs/${id}`
   const run = useRead<Run>(path, (q) => (terminal(q.state.data?.state) ? false : q.state.error ? 5000 : 2000))
-  const [view, setView] = useState<'overview' | 'path' | 'report' | 'artifacts' | 'intelligence'>('overview')
+  const [view, setView] = useState<'overview' | 'steps' | 'path' | 'report' | 'artifacts' | 'intelligence'>(
+    'overview',
+  )
   return (
     <Resource query={run} name="run status">
       {(data) => (
@@ -52,6 +64,13 @@ export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
                 onClick={() => setView('overview')}
               >
                 Overview
+              </button>
+              <button
+                aria-pressed={view === 'steps'}
+                className={view === 'steps' ? 'primary' : ''}
+                onClick={() => setView('steps')}
+              >
+                Steps
               </button>
               <button
                 aria-pressed={view === 'path'}
@@ -102,6 +121,8 @@ export function RunMonitor({ scope, id }: { scope: Scope; id: string }) {
                   return result.isSuccess ? result.data : undefined
                 }}
               />
+            ) : view === 'steps' ? (
+              <RunSteps path={path} run={data} />
             ) : view === 'path' ? (
               <Suspense fallback={<p role="status">Loading execution path…</p>}>
                 <RunPath run={data} />
@@ -217,6 +238,28 @@ function Overview({
         <div role="status" className="notice">
           {message}
         </div>
+      )}
+      {run.plan.Spec && (
+        <section className="panel stack" aria-label="Spec">
+          <h3>Spec</h3>
+          <dl className="facts">
+            <div>
+              <dt>Kind</dt>
+              <dd>{run.plan.Spec.kind}</dd>
+            </div>
+            <div>
+              <dt>Size</dt>
+              <dd>{specBytes(run.plan.Spec.text).toLocaleString()} bytes</dd>
+            </div>
+          </dl>
+          <p className="spec-preview">{specPreview(run.plan.Spec.text)}</p>
+          <details>
+            <summary>Show full spec text</summary>
+            <pre className="spec-text" tabIndex={0}>
+              {run.plan.Spec.text}
+            </pre>
+          </details>
+        </section>
       )}
       {run.plan.Config != null && (
         <section className="panel stack" aria-label="Saved agent configuration">
@@ -339,6 +382,13 @@ function Overview({
       )}
     </>
   )
+}
+
+function specPreview(text: string) {
+  const lines = text.split(/\r?\n/)
+  const head = lines.slice(0, 3).join('\n')
+  if (head.length > 240) return `${head.slice(0, 240)}…`
+  return lines.length > 3 ? `${head}…` : head
 }
 
 function Decide({

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://torveth.invalid/steps/report-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "title", "summary", "verdict", "counts", "findings", "sources"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+    "summary": {"type": "string", "maxLength": 4000},
+    "verdict": {"type": "string", "enum": ["PASS", "FAIL", "NOT_EXECUTED"]},
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "failed", "not_executed"],
+      "properties": {
+        "passed": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "not_executed": {"type": "integer", "minimum": 0}
+      }
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "status", "detail"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 200},
+          "status": {"type": "string", "enum": ["passed", "failed", "not_executed"]},
+          "detail": {"type": "string", "maxLength": 1000}
+        }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["node", "digest"],
+        "properties": {
+          "node": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+          "digest": {"type": "string", "maxLength": 100}
+        }
+      }
+    }
+  }
+}

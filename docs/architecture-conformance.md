@@ -30,7 +30,7 @@ first, fixture implementation behind it.
 | --- | --- | --- | --- |
 | ADR-001 Go control plane | Go modular backend; Python remains runtime-only | `cmd/control` (serve/worker/gateway/enroll/provision/migrate), `internal/control`, migrations 001–009, workspace roles owner/editor/viewer | Met |
 | ADR-002 Eino native Go agents | Eino ADK behind the runtime protocol; never the workflow engine | Boundary honored: framework objects never cross gRPC, only validated JSON (`internal/runtime/eino.go`). But the Eino runtime is a compose chain over an offline stub chat model — no ADK agent loop, tools, or provider calls | Contract met; real agent not yet present |
-| ADR-003 Temporal orchestration | Generic Graph Workflow interpreter, immutable plan snapshots, idempotent activities | `RunDAGV3` is that interpreter (V1/V2 preserved for replay), deterministic canonical ordering, approval as a Temporal Update gate bound to the whole plan hash, restart/replay and lost-acknowledgement tests green in the full race suite | Met — strongest area |
+| ADR-003 Temporal orchestration | Generic Graph Workflow interpreter, immutable plan snapshots, idempotent activities | `RunDAGV4` is the current interpreter (V1–V3 preserved for replay), deterministic canonical ordering, approval as a Temporal Update gate bound to the whole plan hash, restart/replay and lost-acknowledgement tests green in the full race suite | Met — strongest area |
 | ADR-004 Polyglot runtime | Go/Eino + Python/LangGraph first-class; Rust/Rig protocol-compatible later | Both workers journaled with conformance and lost-ack suites passing; LangGraph side is a `StateGraph` over `FakeListChatModel` (`contracts/langgraph_triage.py`). No Rust code — matches the deferral | Met within stated scope |
 | ADR-005 SDK-first plugins | Go + Python SDKs v1; manifest, trust, permissions, events; no Temporal leakage | Both SDKs (`sdk/go`, `sdk/python/torveth_sdk`), manifest import/trust/export in Studio, config schemas, `StreamEvents` with sequence cursors, `Resume` RPC beyond the spec table. Event taxonomy is a free-form string (`STARTED`, `PROGRESS`, `COMPLETED`, …) rather than the baseline's specified enum | Mostly met; fix the event enum |
 
@@ -67,7 +67,7 @@ Torveth implements a closed catalog of eleven fixture components
 - Merge — met (named ports, active inputs only, blocked when required
   input is missing).
 - Report — met.
-- Parallel — implicit through DAG dependencies; `RunDAGV3` schedules
+- Parallel — implicit through DAG dependencies; `RunDAGV4` schedules
   concurrently with canonical ordering.
 - Loop — absent; the baseline calls bounded loops an extension point, so
   acceptable for alpha.

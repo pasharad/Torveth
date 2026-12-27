@@ -21,6 +21,7 @@ func (a *API) Handler() http.Handler {
 	a.intelligence(m)
 	a.agents(m)
 	a.artifacts(m)
+	a.stepOutputs(m)
 	m.HandleFunc("PUT "+root+"/components/{component}/trust", a.wrap("owner", changeTrust))
 	a.drafts(m)
 	a.runs(m)

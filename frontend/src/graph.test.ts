@@ -1,14 +1,23 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
+  agentCapable,
   conditionalStarter,
   connectionIssue,
   layout,
   moveNode,
+  nodeLabel,
   parseGraph,
+  publishIssue,
   reviseSettings,
+  setCatalog,
   starter,
+  stepType,
+  supportsTimeout,
   validate,
 } from './graph'
+import { stepCatalogFixture } from './step-catalog-fixture'
+
+beforeAll(() => setCatalog(stepCatalogFixture.steps))
 
 describe('graph editor contract', () => {
   it('loads and validates the original API QA graph', () => {
@@ -115,5 +124,28 @@ describe('graph editor contract', () => {
     expect(
       validate({ ...conditionalStarter, edges: conditionalStarter.edges.filter((e) => e.input !== 'right') }),
     ).toContainEqual({ node: 'merge', message: 'merge: connect the required right input.' })
+  })
+  it('derives timeout support, step types and agent support from the loaded catalog', () => {
+    expect(supportsTimeout('http@1.0.0')).toBe(true)
+    expect(supportsTimeout('spec@1.0.0')).toBe(false)
+    expect(stepType('http@1.0.0')).toBe('test-executor')
+    expect(agentCapable('planner@1.0.0')).toBe(true)
+    expect(agentCapable('approval@1.0.0')).toBe(false)
+    expect(nodeLabel({ id: 'spec', component: 'spec@1.0.0' })).toBe('API spec')
+    setCatalog([{ ...stepCatalogFixture.steps[0], name: 'Control spec' }])
+    expect(nodeLabel({ id: 'spec', component: 'spec@1.0.0' })).toBe('Control spec')
+    expect(validate(starter)).toContainEqual(
+      expect.objectContaining({ message: expect.stringContaining('unknown component') }),
+    )
+    setCatalog(stepCatalogFixture.steps)
+  })
+  it('requires a spec node and a report node to publish', () => {
+    expect(publishIssue(starter)).toBeUndefined()
+    expect(
+      publishIssue({ ...starter, nodes: starter.nodes.filter((n) => n.component !== 'report@1.0.0') }),
+    ).toMatch(/spec node and one report node/)
+    expect(
+      publishIssue({ ...starter, nodes: starter.nodes.filter((n) => n.component !== 'spec@1.0.0') }),
+    ).toMatch(/spec node and one report node/)
   })
 })

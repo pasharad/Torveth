@@ -64,8 +64,8 @@ func recordEvidence(q *request, in receipt, state string, result *fixture.Eviden
 }
 
 type download struct {
-	media, digest string
-	data          []byte
+	media, digest, filename string
+	data                    []byte
 }
 
 func (a *API) artifacts(m *http.ServeMux) {

@@ -1,5 +1,7 @@
 package fixture
 
+import "encoding/json"
+
 // IntelligenceRef is an immutable, non-secret pointer to a model profile
 // resolved by the Control Plane at run start. No credential values cross
 // the workflow boundary.
@@ -68,17 +70,36 @@ type IntelligenceInput struct {
 	Actual       int
 	Verdict      string
 	Analysis     string
+	// Typed step mode (RunDAGV4): Schema names the output JSON Schema and
+	// the optional typed fields carry upstream structured outputs from the
+	// graph so the next step receives them instead of prose.
+	Schema          string           `json:",omitempty"`
+	Spec            *SpecOutput      `json:",omitempty"`
+	Context         *ContextOutput   `json:",omitempty"`
+	Plan            *TestPlanOutput  `json:",omitempty"`
+	PlanDigest      string           `json:",omitempty"`
+	ApprovalID      string           `json:",omitempty"`
+	Decision        string           `json:",omitempty"`
+	ApprovedTest    *TestCase        `json:",omitempty"`
+	Suite           *TestSuiteOutput `json:",omitempty"`
+	Execution       *ExecutionOutput `json:",omitempty"`
+	ExecutionDigest string           `json:",omitempty"`
+	ExecutionNode   string           `json:",omitempty"`
+	AnalysisNode    string           `json:",omitempty"`
+	AnalysisResult  *AnalysisOutput  `json:"analysis_result,omitempty"`
+	AnalysisDigest  string           `json:",omitempty"`
 }
 
 type IntelligenceResult struct {
-	Agent        string     `json:"agent"`
-	AgentVersion string     `json:"agent_version,omitempty"`
-	StepType     string     `json:"step_type,omitempty"`
-	Provider     string     `json:"provider"`
-	Model        string     `json:"model"`
-	Summary      string     `json:"summary"`
-	Citations    []Citation `json:"citations"`
-	InputTokens  int        `json:"input_tokens"`
-	OutputTokens int        `json:"output_tokens"`
-	Digest       string     `json:"digest"`
+	Agent        string          `json:"agent"`
+	AgentVersion string          `json:"agent_version,omitempty"`
+	StepType     string          `json:"step_type,omitempty"`
+	Provider     string          `json:"provider"`
+	Model        string          `json:"model"`
+	Summary      string          `json:"summary"`
+	Citations    []Citation      `json:"citations"`
+	InputTokens  int             `json:"input_tokens"`
+	OutputTokens int             `json:"output_tokens"`
+	Digest       string          `json:"digest"`
+	Output       json.RawMessage `json:"output,omitempty"`
 }

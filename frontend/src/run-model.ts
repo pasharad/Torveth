@@ -1,5 +1,5 @@
 import type { Graph, Wire } from './graph'
-import type { Execution } from './gateway'
+import type { Execution, SpecInput } from './gateway'
 
 export type Scenario = 'healthy' | 'unavailable'
 export type DecisionAction = 'approve' | 'reject'
@@ -54,6 +54,22 @@ export type RunIntelligence = {
   created_at: string
 }
 export type RunListEntry = { id: string; version: string; state: string; created_at: string }
+export type StepOutput = {
+  node: string
+  step_type: string
+  schema: string
+  schema_version: number
+  digest: string
+  size_bytes: number
+  agent_version: string
+  provider: string
+  model: string
+  created_at: string
+  expires_at: string
+  available: boolean
+  csv: boolean
+  summary: string
+}
 export type Run = RunListEntry & {
   plan: {
     Graph: Graph
@@ -66,6 +82,7 @@ export type Run = RunListEntry & {
     Target: string
     Policy: string
     Config?: unknown
+    Spec?: SpecInput | null
   }
   digest: string
   temporal_run: string | null

@@ -18,6 +18,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"torveth/internal/fixture"
+	"torveth/internal/steps"
 )
 
 var allowedAgents = map[string]bool{
@@ -595,9 +596,18 @@ func startModelHeartbeat(ctx context.Context) (stop func()) {
 // case is never invented here.
 func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInput) (fixture.IntelligenceResult, error) {
 	denied := temporal.NewNonRetryableApplicationError("unapproved intelligence binding", "PermissionDenied", nil)
+	typed := in.Schema != ""
 	b := in.Binding
 	if b == nil || !validID(b.Run) || !validID(b.Component) || !(allowedAgents[in.Agent] || in.AgentVersion != "" || agentStepTypes[in.StepType]) {
 		return fixture.IntelligenceResult{}, denied
+	}
+	if typed {
+		if !steps.Known(in.Schema) || in.StepType == "" || steps.SchemaForStepType(in.StepType) != in.Schema {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("step output schema does not match the step type", "InvalidConfig", nil)
+		}
+		if in.Agent == "" {
+			in.Agent = builtinKeyForStep(in.StepType)
+		}
 	}
 	tx, err := d.Store.Begin(ctx)
 	if err != nil {
@@ -621,6 +631,13 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 	pin, hasPin := p.AgentPins[in.Node]
 	if pin.AgentVersion == "" && p.Intelligence == nil {
 		return fixture.IntelligenceResult{}, denied
+	}
+	stepType := pin.StepType
+	if stepType == "" {
+		stepType = in.StepType
+	}
+	if typed && steps.SchemaForStepType(stepType) != in.Schema {
+		return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("step output schema does not match the pinned step type", "InvalidConfig", nil)
 	}
 	// Load the pinned agent version (instructions and tool grants are data
 	// read at call time; the digest pins which version was approved).
@@ -647,21 +664,55 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 		return fixture.IntelligenceResult{}, denied
 	}
 	_ = descriptor
-	// Idempotent replay: return the persisted output without re-charging.
-	var outRaw, citRaw json.RawMessage
-	var provider, model, storedVersion, storedStep string
-	err = tx.QueryRow(ctx, `SELECT provider,model,output,citations,coalesce(agent_version::text,''),step_type FROM agent_outputs WHERE workspace=$1 AND run=$2 AND node=$3 AND agent=$4`, p.Workspace, b.Run, in.Node, in.Agent).Scan(&provider, &model, &outRaw, &citRaw, &storedVersion, &storedStep)
-	if err == nil {
-		var out struct {
-			Summary string `json:"summary"`
+	if typed {
+		// Idempotent replay: return the persisted typed output without re-charging.
+		var storedDigest, storedProvider, storedModel, storedAgentVersion, storedStep string
+		rerr := tx.QueryRow(ctx, `SELECT digest,provider,model,coalesce(agent_version::text,''),step_type FROM step_outputs WHERE workspace=$1 AND run=$2 AND node=$3`, p.Workspace, b.Run, in.Node).Scan(&storedDigest, &storedProvider, &storedModel, &storedAgentVersion, &storedStep)
+		if rerr == nil {
+			raw, perr := readStepParts(ctx, tx, p.Workspace, b.Run, in.Node)
+			if perr != nil || len(raw) == 0 || digestOf(raw) != storedDigest {
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("step output expired or unavailable", "InvalidOutput", nil)
+			}
+			var outRaw, citRaw json.RawMessage
+			var cits []fixture.Citation
+			_ = tx.QueryRow(ctx, `SELECT output,citations FROM agent_outputs WHERE workspace=$1 AND run=$2 AND node=$3 AND agent=$4`, p.Workspace, b.Run, in.Node, in.Agent).Scan(&outRaw, &citRaw)
+			_ = json.Unmarshal(citRaw, &cits)
+			if cits == nil {
+				cits = []fixture.Citation{}
+			}
+			summary := summaryFromTypedOutput(raw)
+			var agentOut struct {
+				Summary string `json:"summary"`
+			}
+			_ = json.Unmarshal(outRaw, &agentOut)
+			if agentOut.Summary != "" {
+				summary = agentOut.Summary
+			}
+			if summary == "" {
+				summary = steps.StepTitle(in.StepType) + " output"
+			}
+			return fixture.IntelligenceResult{Agent: in.Agent, AgentVersion: storedAgentVersion, StepType: storedStep, Provider: storedProvider, Model: storedModel, Summary: summary, Citations: cits, Digest: storedDigest, Output: raw}, nil
 		}
-		var cits []fixture.Citation
-		_ = json.Unmarshal(outRaw, &out)
-		_ = json.Unmarshal(citRaw, &cits)
-		if cits == nil {
-			cits = []fixture.Citation{}
+		if !errors.Is(rerr, pgx.ErrNoRows) {
+			return fixture.IntelligenceResult{}, rerr
 		}
-		return fixture.IntelligenceResult{Agent: in.Agent, AgentVersion: storedVersion, StepType: storedStep, Provider: provider, Model: model, Summary: out.Summary, Citations: cits, Digest: digestOf(append(append([]byte{}, outRaw...), citRaw...))}, nil
+	} else {
+		// Idempotent replay: return the persisted output without re-charging.
+		var outRaw, citRaw json.RawMessage
+		var provider, model, storedVersion, storedStep string
+		err = tx.QueryRow(ctx, `SELECT provider,model,output,citations,coalesce(agent_version::text,''),step_type FROM agent_outputs WHERE workspace=$1 AND run=$2 AND node=$3 AND agent=$4`, p.Workspace, b.Run, in.Node, in.Agent).Scan(&provider, &model, &outRaw, &citRaw, &storedVersion, &storedStep)
+		if err == nil {
+			var out struct {
+				Summary string `json:"summary"`
+			}
+			var cits []fixture.Citation
+			_ = json.Unmarshal(outRaw, &out)
+			_ = json.Unmarshal(citRaw, &cits)
+			if cits == nil {
+				cits = []fixture.Citation{}
+			}
+			return fixture.IntelligenceResult{Agent: in.Agent, AgentVersion: storedVersion, StepType: storedStep, Provider: provider, Model: model, Summary: out.Summary, Citations: cits, Digest: digestOf(append(append([]byte{}, outRaw...), citRaw...))}, nil
+		}
 	}
 	// Profile must still be enabled, credential unrevoked, pin consistent.
 	var profileID, profProvider, profModel, profKind, profBaseURL, credKind, credID string
@@ -682,8 +733,8 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 		return e == nil && enabled
 	}
 	required := requiredTools[in.Agent]
-	if hasVersion {
-		required = requiredToolsForStep(pin.StepType)
+	if hasVersion || typed {
+		required = requiredToolsForStep(stepType)
 	}
 	for _, tool := range required {
 		if !grant(tool) {
@@ -701,11 +752,115 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 			return fixture.IntelligenceResult{}, err
 		}
 	}
-	isRetriever := in.Agent == fixture.AgentKnowledgeRetriever || pin.StepType == fixture.StepKnowledgeRetrieval
+	isRetriever := in.Agent == fixture.AgentKnowledgeRetriever || stepType == fixture.StepKnowledgeRetrieval
 	prompt := strings.Join([]string{in.Agent, in.Query, in.Target, in.Method, in.Path, in.Analysis}, " ")
+	remote := profKind != "offline" && !isRetriever
 	var summary string
+	var outBytes []byte
 	inTokens, outTokens := 0, 0
-	if profKind != "offline" && !isRetriever {
+	if typed && remote {
+		// Typed remote completion: ask for one JSON object matching the
+		// step's schema, validate it, and re-ask at most twice with the
+		// validation error. Every attempt reserves its allowance against the
+		// budget; usage is recorded once on success.
+		key, kerr := d.Store.credentialKey()
+		if kerr != nil {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(errCredentialKey.Error(), "CredentialKey", nil)
+		}
+		plain, derr := decryptSecret(key, p.Workspace, credID, ciphertext)
+		if derr != nil {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(errCredentialKey.Error(), "CredentialKey", nil)
+		}
+		schemaRaw, _ := steps.SchemaRaw(in.Schema)
+		instructions := agentInstructions[in.Agent]
+		if hasVersion && strings.TrimSpace(versionInstructions) != "" {
+			instructions = versionInstructions
+		}
+		instructions = strings.TrimSpace(instructions) + "\nReturn only one JSON object that validates against this JSON Schema. No markdown fences, no commentary.\n" + string(schemaRaw)
+		var citeText strings.Builder
+		for i, c := range citations {
+			fmt.Fprintf(&citeText, "\n[%d] %s / %s v%s chunk %d: %s", i+1, c.Source, c.Title, c.Version, c.Chunk, truncateRunes(c.Excerpt, 300))
+		}
+		base := "Produce the " + in.Schema + " step output for the graph inputs below.\n" + truncateRunes(typedPayload(in)+citeText.String(), 12000)
+		lastErr := ""
+		for attempt := 0; attempt < 3 && outBytes == nil; attempt++ {
+			modelPrompt := base
+			if lastErr != "" {
+				modelPrompt += "\nYour previous output was rejected: " + lastErr + "\nReturn a corrected JSON object."
+			}
+			estIn := tokenEstimate(instructions) + tokenEstimate(modelPrompt)
+			var used int64
+			if err := tx.QueryRow(ctx, `SELECT coalesce(sum(input_tokens+output_tokens),0) FROM model_usage WHERE workspace=$1 AND profile=$2`, p.Workspace, profileID).Scan(&used); err != nil {
+				return fixture.IntelligenceResult{}, err
+			}
+			if used+int64(inTokens+outTokens+estIn+1024) > budget {
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model token budget exceeded", "BudgetExceeded", nil)
+			}
+			stopHeartbeat := startModelHeartbeat(ctx)
+			text, upIn, upOut, callErr := callModelTokens(ctx, profKind, profBaseURL, profModel, string(plain), credKind, instructions, modelPrompt, 1024)
+			stopHeartbeat()
+			if callErr != nil {
+				switch {
+				case errors.Is(callErr, errProviderAuth):
+					return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model provider authentication failed (401/403); check the profile credential", "PermissionDenied", nil)
+				case errors.Is(callErr, errProviderBlocked):
+					return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model provider address blocked by the server SSRF guard", "PermissionDenied", nil)
+				case errors.Is(callErr, errProviderRejected):
+					return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(callErr.Error(), "InvalidOutput", nil)
+				default:
+					return fixture.IntelligenceResult{}, callErr
+				}
+			}
+			if upIn == 0 && upOut == 0 {
+				upIn, upOut = estIn, tokenEstimate(text)
+			}
+			inTokens += upIn
+			outTokens += upOut
+			raw, perr := extractJSONObject(text)
+			if perr == nil {
+				raw, perr = canonicalJSON(raw)
+			}
+			if perr == nil {
+				perr = steps.Validate(in.Schema, raw)
+			}
+			if perr == nil {
+				outBytes = raw
+				summary = summaryFromTypedOutput(raw)
+				if summary == "" {
+					summary = steps.StepTitle(in.StepType) + " output"
+				}
+				break
+			}
+			lastErr = truncateRunes(perr.Error(), 300)
+		}
+		if outBytes == nil {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model output did not match "+in.Schema+": "+lastErr, "InvalidOutput", nil)
+		}
+	} else if typed {
+		out, sum, terr := typedOffline(in, citations)
+		if terr != nil {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(terr.Error(), "InvalidOutput", nil)
+		}
+		raw, cerr := canonicalJSON(out)
+		if cerr != nil {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("invalid deterministic output", "InvalidOutput", nil)
+		}
+		if verr := steps.Validate(in.Schema, raw); verr != nil {
+			return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError(verr.Error(), "InvalidOutput", nil)
+		}
+		outBytes = raw
+		summary = sum
+		if !isRetriever {
+			inTokens, outTokens = tokenEstimate(prompt), tokenEstimate(summary)
+			var used int64
+			if err := tx.QueryRow(ctx, `SELECT coalesce(sum(input_tokens+output_tokens),0) FROM model_usage WHERE workspace=$1 AND profile=$2`, p.Workspace, profileID).Scan(&used); err != nil {
+				return fixture.IntelligenceResult{}, err
+			}
+			if used+int64(inTokens+outTokens) > budget {
+				return fixture.IntelligenceResult{}, temporal.NewNonRetryableApplicationError("model token budget exceeded", "BudgetExceeded", nil)
+			}
+		}
+	} else if remote {
 		// Remote completion: reserve the full output allowance against the
 		// budget before spending anything upstream, then record the
 		// provider-reported usage when it returns. The call runs inside
@@ -804,6 +959,9 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 	outJSON, _ := json.Marshal(outputObj)
 	citJSON, _ := json.Marshal(citations)
 	digestOut := digestOf(append(append([]byte{}, outJSON...), citJSON...))
+	if typed {
+		digestOut = digestOf(outBytes)
+	}
 	if !isRetriever {
 		if _, err := tx.Exec(ctx, `INSERT INTO model_usage(workspace,profile,run,node,agent,provider,model,input_tokens,output_tokens) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(workspace,run,node,agent) DO NOTHING`, p.Workspace, profileID, b.Run, in.Node, in.Agent, profProvider, profModel, inTokens, outTokens); err != nil {
 			return fixture.IntelligenceResult{}, err
@@ -813,11 +971,21 @@ func (d Dispatcher) Intelligence(ctx context.Context, in fixture.IntelligenceInp
 	if pin.AgentVersion != "" {
 		versionArg = pin.AgentVersion
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO agent_outputs(workspace,run,node,agent,provider,model,output,citations,digest,agent_version,step_type) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(workspace,run,node,agent) DO NOTHING`, p.Workspace, b.Run, in.Node, in.Agent, profProvider, profModel, outJSON, citJSON, digestOut, versionArg, pin.StepType); err != nil {
+	if typed {
+		if _, err := saveStepOutput(ctx, tx, p.Workspace, b.Run, in.Node, stepType, in.Schema, profProvider, profModel, versionArg, outBytes); err != nil {
+			return fixture.IntelligenceResult{}, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO agent_outputs(workspace,run,node,agent,provider,model,output,citations,digest,agent_version,step_type) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(workspace,run,node,agent) DO NOTHING`, p.Workspace, b.Run, in.Node, in.Agent, profProvider, profModel, outJSON, citJSON, digestOut, versionArg, stepType); err != nil {
 		return fixture.IntelligenceResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fixture.IntelligenceResult{}, err
 	}
-	return fixture.IntelligenceResult{Agent: in.Agent, AgentVersion: pin.AgentVersion, StepType: pin.StepType, Provider: profProvider, Model: profModel, Summary: summary, Citations: citations, InputTokens: inTokens, OutputTokens: outTokens, Digest: digestOut}, nil
+	result := fixture.IntelligenceResult{Agent: in.Agent, AgentVersion: pin.AgentVersion, StepType: pin.StepType, Provider: profProvider, Model: profModel, Summary: summary, Citations: citations, InputTokens: inTokens, OutputTokens: outTokens, Digest: digestOut}
+	if typed {
+		result.StepType = stepType
+		result.Output = outBytes
+	}
+	return result, nil
 }

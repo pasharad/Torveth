@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://torveth.invalid/steps/approved-plan-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "approval_id", "decision", "test", "plan", "plan_digest"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "approval_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "decision": {"type": "string", "enum": ["pending", "approve", "reject"]},
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["Target", "Method", "Path", "Expected"],
+      "properties": {
+        "Target": {"type": "string", "minLength": 1, "maxLength": 500},
+        "Method": {"type": "string", "enum": ["GET"]},
+        "Path": {"type": "string", "pattern": "^/[^\\s]*$", "maxLength": 500},
+        "Expected": {"type": "integer", "minimum": 100, "maximum": 599}
+      }
+    },
+    "plan": {"type": "object"},
+    "plan_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  }
+}

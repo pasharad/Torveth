@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { starter } from '../src/graph'
+import { stepCatalogFixture } from '../src/step-catalog-fixture'
 import { type Artifact } from '../src/artifact'
 import type { Run } from '../src/run-model'
 
@@ -44,6 +45,7 @@ async function setup(page: Page, url: string, role: string, detail: Run = run) {
     '/me': { id: 'viewer-id' },
     '/workspaces': [{ id: 'qa', name: 'QA', role }],
     [`${base}/projects`]: [{ id: 'shop', name: 'Store' }],
+    [`${base}/step-catalog`]: stepCatalogFixture,
     [`${base}/environments`]: [local, cloud],
     [`${base}/runners`]: [
       { ...local, id: 'runner-1', name: 'Local machine', last_seen: time, online: true },

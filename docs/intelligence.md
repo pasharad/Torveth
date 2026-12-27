@@ -78,10 +78,10 @@ per-node models in the plan instead, so a run-level profile is optional —
 it only fills nodes whose pin resolved no profile. The DAG then calls the
 gateway activity for retrieve/planner/generate/triage/report instead of
 the fixture-local shortcuts for nodes with a resolved profile; the HTTP
-test case itself still comes from the graph inputs and deterministic
-execution (typed model-generated cases arrive with the next interpreter
-version). The existing human approval gate is unchanged. Runs without any
-model profile behave exactly as before.
+test case itself still comes from the graph inputs; typed, schema-validated
+step outputs and the spec-driven test plan arrive with `RunDAGV4` (see
+[steps.md](steps.md)). The existing human approval gate is unchanged. Runs
+without any model profile produce deterministic schema-valid outputs.
 
 The gateway activity revalidates the run binding (plan digest, component
 trust, profile pin, credential state), mirroring the triage dispatcher.
@@ -102,9 +102,11 @@ projection whose binding digests match.
   SSRF-blocked, and malformed/other-4xx responses fail the run without
   retry; persistent 429, transport, and 5xx errors retry the activity
   (usage is only persisted on success, so retries never double-record).
-  Note: remote calls are still bounded by the current interpreter's
-  activity timeouts (`RunDAGV3`); dedicated model-activity limits land
-  with the next interpreter version so replay of V1–V3 is unchanged.
+  In `RunDAGV4` (new runs) model activities have dedicated limits: 90s
+  start-to-close, 5m schedule-to-close, 10s heartbeat, 3 attempts, and up
+  to 1024 output tokens for typed JSON with at most two validation
+  re-asks. `RunDAGV3` keeps its original scheduling so replay of V1–V3 is
+  unchanged.
 - Offline provider remains fully deterministic; keyword retrieval over
   local chunks; no embeddings yet. Token estimates for the offline
   provider are runes/4, suitable for budgeting, not billing.

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { stepCatalogFixture } from '../src/step-catalog-fixture'
 
 const ownerId = '11111111-1111-1111-1111-111111111111'
 const plannerVersionId = '33333333-3333-3333-3333-333333333333'
@@ -35,6 +36,7 @@ async function mockApi(page: Page, role: string) {
     if (p === '/me') return json({ id: ownerId })
     if (p === '/workspaces') return json([{ id: 'ws-1', name: 'QA Workspace', role }])
     if (p === '/workspaces/ws-1/projects') return json([{ id: 'pr-1', name: 'API regression' }])
+    if (p === '/workspaces/ws-1/step-catalog') return json(stepCatalogFixture)
     if (p === '/workspaces/ws-1/model-profiles')
       return json([
         {

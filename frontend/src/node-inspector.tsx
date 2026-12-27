@@ -7,7 +7,6 @@ import {
   readConfig,
   readPosition,
   reviseSettings,
-  stepTypeByComponent,
   supportsTimeout,
   validId,
   validLabel,
@@ -63,13 +62,23 @@ export function NodeInspector({
   const y = draftPosition?.y ?? (position ? String(position.y) : '')
   const heading = useRef<HTMLHeadingElement>(null)
   const step = descriptor(component)
-  const stepType = stepTypeByComponent[component]
-  const showsAgent = !!stepType && component !== 'http@1.0.0'
+  const stepType = step?.step_type
+  // The HTTP executor is not pinnable to a model agent in this release, even
+  // though the catalog lists it as agent-capable.
+  const showsAgent = !!step?.agent_capable && component !== 'http@1.0.0'
   const agentsEnabled = !!agentsBase && showsAgent
   const agentList = useRead<Agent[]>(agentsBase ? `${agentsBase}/agents` : '', undefined, agentsEnabled)
-  const profileList = useRead<ModelProfile[]>(agentsBase ? `${agentsBase}/model-profiles` : '', undefined, agentsEnabled)
-  const [agentVersion, setAgentVersion] = useState(validUuid(config?.agent_version) ? config.agent_version : '')
-  const [modelOverride, setModelOverride] = useState(validUuid(config?.model_profile) ? config.model_profile : '')
+  const profileList = useRead<ModelProfile[]>(
+    agentsBase ? `${agentsBase}/model-profiles` : '',
+    undefined,
+    agentsEnabled,
+  )
+  const [agentVersion, setAgentVersion] = useState(
+    validUuid(config?.agent_version) ? config.agent_version : '',
+  )
+  const [modelOverride, setModelOverride] = useState(
+    validUuid(config?.model_profile) ? config.model_profile : '',
+  )
   const agentOptions = (agentList.data ?? [])
     .filter((a) => a.step_type === stepType)
     .flatMap((a) => a.versions.map((v) => ({ agent: a, version: v })))
@@ -174,7 +183,7 @@ export function NodeInspector({
           )}
           {!allowsTimeout && config?.timeout_seconds !== undefined && (
             <p className="notice warning">
-              Applying these settings clears the timeout, which is available for HTTP and triage only.
+              Applying these settings clears the timeout, which this step does not accept.
             </p>
           )}
           {showsAgent && (
@@ -218,7 +227,9 @@ export function NodeInspector({
                 override first, then the agent version's default model.
               </small>
               {(agentList.isError || profileList.isError) && (
-                <p className="notice warning">Agents or model profiles unavailable — defaults will be used.</p>
+                <p className="notice warning">
+                  Agents or model profiles unavailable — defaults will be used.
+                </p>
               )}
             </>
           )}
@@ -241,6 +252,18 @@ export function NodeInspector({
           ))}
         </select>
       </label>
+      {step && (
+        <section className="stack">
+          <h3>Step contract</h3>
+          <p>
+            Step type: <strong>{step.step_type}</strong>
+          </p>
+          <p>
+            Output schema: <strong>{step.output_schema}</strong>
+          </p>
+          {step.description && <small>{step.description}</small>}
+        </section>
+      )}
       <section>
         <h3>Required inputs</h3>
         {portList('inputs').length ? <ul>{portList('inputs')}</ul> : <p>None</p>}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://torveth.invalid/steps/context-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "query", "citations"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "query": {"type": "string", "maxLength": 2000},
+    "citations": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"$ref": "#/$defs/citation"}
+    }
+  },
+  "$defs": {
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "document", "title", "version", "chunk", "digest", "excerpt"],
+      "properties": {
+        "source": {"type": "string", "maxLength": 128},
+        "document": {"type": "string", "maxLength": 64},
+        "title": {"type": "string", "maxLength": 256},
+        "version": {"type": "string", "maxLength": 64},
+        "chunk": {"type": "integer", "minimum": 0},
+        "digest": {"type": "string", "maxLength": 100},
+        "excerpt": {"type": "string", "maxLength": 1000}
+      }
+    }
+  }
+}
