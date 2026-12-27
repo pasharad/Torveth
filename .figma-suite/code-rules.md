@@ -71,8 +71,18 @@ the `76:*` frame set. Legacy `6:*` and wireframe `62:*` values are not implement
 - Announce loading and completion for async actions; keep the loading copy/state matrix behavior.
 - Touch targets: measured mobile actions include 41px-high buttons; normalize to at least 44×44px
   (`layout.touch-target-min`). Labels at 11–12px are eyebrows only, never body copy.
-- Respect reduced motion; the legacy run header shows a "Reduce motion" control and wireframes show
-  no mandatory animation. No animation is specified for canonical frames.
+- Respect reduced motion: provide the static equivalent described in the Motion section below.
+
+## Motion
+
+Motion is approved for Studio (full table in `DESIGN.md` "Motion").
+
+- Every animation reflects a real state change; never fake progress or delay information or controls for effect.
+- Use the `--motion-*` tokens in `docs/handoff/tokens.css` and keyframes in `frontend/src/motion.css`; do not hardcode durations or easings.
+- Animate only `transform` and `opacity`. SVG handover envelopes move along a static edge path with `offset-distance`; nothing else animates layout, size, color or stroke.
+- Card assembly staggers the first 12 nodes at 35ms and the rest together; at most 6 envelopes run at once; only RUNNING and WAITING_APPROVAL cards animate continuously.
+- Wrap all motion in `@media (prefers-reduced-motion: reduce)` static equivalents: instant assembly, no envelopes, static rings for running/waiting, no success/failure moments, instant dialogs/drawers/tabs. There is no in-app toggle.
+- Motion never carries state on its own: keep the text label and semantic color pair on every pill and card.
 
 ## Do not
 

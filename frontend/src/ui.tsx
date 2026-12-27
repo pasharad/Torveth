@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ControlError, useWrite, validName, type Identified } from './control'
+import { motionEnabled } from './motion'
 
 export function Badge({ value }: { value: { label: string; tone?: string } }) {
   return <span className={`pill ${value.tone ?? ''}`}>{value.label}</span>
@@ -60,6 +61,55 @@ export function Header({ path, title, children }: { path: ReactNode; title: stri
   )
 }
 
+// The dialog unmounts as soon as its action commits. A short-lived inert clone
+// plays the reverse transition (140ms) over the page while the real dialog is
+// already gone, so pointer events, focus return and announcements are immediate.
+function exitDialog(dialog: HTMLDialogElement, rect: DOMRect) {
+  if (!motionEnabled() || rect.width === 0 || rect.height === 0) return
+  const clone = dialog.cloneNode(true) as HTMLDialogElement
+  clone.removeAttribute('open')
+  clone.removeAttribute('aria-label')
+  clone.setAttribute('aria-hidden', 'true')
+  clone.setAttribute('inert', '')
+  clone.tabIndex = -1
+  clone.querySelectorAll('[id]').forEach((element) => element.removeAttribute('id'))
+  clone.querySelectorAll('button, a, input, textarea, select').forEach((element) => {
+    if (element instanceof HTMLElement) element.tabIndex = -1
+  })
+  clone.classList.add('dialog-ghost')
+  clone.style.position = 'fixed'
+  clone.style.left = `${rect.left}px`
+  clone.style.top = `${rect.top}px`
+  clone.style.width = `${rect.width}px`
+  clone.style.height = `${rect.height}px`
+  clone.style.margin = '0'
+  clone.style.maxHeight = 'none'
+  clone.style.pointerEvents = 'none'
+  const scrim = document.createElement('div')
+  scrim.className = 'dialog-ghost-scrim'
+  scrim.setAttribute('aria-hidden', 'true')
+  const host = document.createElement('div')
+  host.className = 'dialog-ghost-host'
+  host.setAttribute('aria-hidden', 'true')
+  host.setAttribute('inert', '')
+  host.append(scrim, clone)
+  document.body.append(host)
+  let removed = false
+  const cleanup = () => {
+    if (removed) return
+    removed = true
+    host.remove()
+  }
+  clone.addEventListener('animationend', cleanup, { once: true })
+  const computed = window.getComputedStyle(clone)
+  const duration = Number.parseFloat(computed.animationDuration)
+  const delay = Number.parseFloat(computed.animationDelay)
+  window.setTimeout(
+    cleanup,
+    ((Number.isFinite(duration) ? duration : 0) + (Number.isFinite(delay) ? delay : 0)) * 1000 + 50,
+  )
+}
+
 export function Dialog({
   title,
   close,
@@ -74,12 +124,22 @@ export function Dialog({
   variant?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!
     const trigger = document.activeElement
     dialog.showModal()
     return () => {
+      const rect = dialog.getBoundingClientRect()
+      const wasOpen = dialog.open
       dialog.close()
+      if (wasOpen) {
+        queueMicrotask(() => {
+          // StrictMode remounts effects on the same dialog element; skip the
+          // exit animation when the new setup has already reopened it.
+          if (dialog.isConnected && dialog.open) return
+          exitDialog(dialog, rect)
+        })
+      }
       // The browser removes the dialog's top layer and resets focus in the
       // rendering update after the first frame, so focus return waits a frame.
       requestAnimationFrame(() => {

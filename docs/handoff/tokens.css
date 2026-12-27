@@ -135,6 +135,22 @@
   --layout-button-height: 43px;
   --layout-touch-target-min: 44px;
 
+  /* Motion — approved M5 rules (see DESIGN.md "Motion"); not from Figma frames. */
+  --motion-duration-press: 90ms;
+  --motion-duration-fast: 160ms;
+  --motion-duration-dialog: 180ms;
+  --motion-duration-exit: 140ms;
+  --motion-duration-base: 200ms;
+  --motion-duration-assemble: 220ms;
+  --motion-duration-failure: 320ms;
+  --motion-duration-moment: 360ms;
+  --motion-duration-envelope: 600ms;
+  --motion-duration-live: 1.8s;
+  --motion-duration-attention: 2.6s;
+  --motion-ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --motion-ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+  --motion-stagger: 35ms;
+
   /* No shadows exist in the canonical frames. */
   --shadow-flat: none;
 }

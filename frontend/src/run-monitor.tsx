@@ -46,7 +46,7 @@ function Monitor({ scope, id }: { scope: Scope; id: string }) {
   const run = useRead<Run>(path, (q) =>
     terminal(q.state.data?.state) ? false : streamStatus === 'live' ? false : q.state.error ? 5000 : 2000,
   )
-  useRunStream(path, run.data?.state, setStreamStatus)
+  const reconnects = useRunStream(path, run.data?.state, setStreamStatus)
   const previousState = useRef<string | undefined>(undefined)
   useEffect(() => {
     const current = run.data?.state
@@ -81,10 +81,7 @@ function Monitor({ scope, id }: { scope: Scope; id: string }) {
             <p>Version {data.version}</p>
             <div className="actions">
               {!terminal(data.state) && streamStatus !== 'idle' && (
-                <span
-                  role="status"
-                  className={`pill ${streamStatus === 'reconnecting' ? 'warning' : ''}`}
-                >
+                <span role="status" className={`pill ${streamStatus === 'reconnecting' ? 'warning' : ''}`}>
                   {streamStatus === 'reconnecting'
                     ? 'Reconnecting…'
                     : streamStatus === 'live'
@@ -98,7 +95,15 @@ function Monitor({ scope, id }: { scope: Scope; id: string }) {
             </div>
           </Header>
           <div className="stack">
-            <RunGraph scope={scope} run={data} path={path} stale={run.isRefetchError} refresh={refresh} />
+            <RunGraph
+              scope={scope}
+              run={data}
+              path={path}
+              stale={run.isRefetchError}
+              refresh={refresh}
+              stream={streamStatus}
+              reconnects={reconnects}
+            />
             <div className="actions run-tabs" role="group" aria-label="Run views">
               <button
                 aria-pressed={view === 'overview'}
@@ -147,29 +152,25 @@ function Monitor({ scope, id }: { scope: Scope; id: string }) {
                 </button>
               )}
             </div>
-            {view === 'overview' ? (
-              <Overview
-                scope={scope}
-                run={data}
-                path={path}
-                stale={run.isRefetchError}
-                refresh={refresh}
-              />
-            ) : view === 'steps' ? (
-              <RunSteps path={path} run={data} />
-            ) : view === 'path' ? (
-              <Suspense fallback={<p role="status">Loading execution path…</p>}>
-                <RunPath run={data} />
-              </Suspense>
-            ) : view === 'intelligence' && data.plan.Intelligence ? (
-              <Suspense fallback={<p role="status">Loading agent intelligence…</p>}>
-                <RunIntelligenceView path={path} runState={data.state} />
-              </Suspense>
-            ) : view === 'artifacts' && data.plan.Execution ? (
-              <RunArtifacts path={path} runState={data.state} />
-            ) : (
-              <RunReport run={data} stale={run.isRefetchError} />
-            )}
+            <div key={view} className="stack view-panel">
+              {view === 'overview' ? (
+                <Overview scope={scope} run={data} path={path} stale={run.isRefetchError} refresh={refresh} />
+              ) : view === 'steps' ? (
+                <RunSteps path={path} run={data} />
+              ) : view === 'path' ? (
+                <Suspense fallback={<p role="status">Loading execution path…</p>}>
+                  <RunPath run={data} />
+                </Suspense>
+              ) : view === 'intelligence' && data.plan.Intelligence ? (
+                <Suspense fallback={<p role="status">Loading agent intelligence…</p>}>
+                  <RunIntelligenceView path={path} runState={data.state} />
+                </Suspense>
+              ) : view === 'artifacts' && data.plan.Execution ? (
+                <RunArtifacts path={path} runState={data.state} />
+              ) : (
+                <RunReport run={data} stale={run.isRefetchError} />
+              )}
+            </div>
           </div>
         </>
       )}
