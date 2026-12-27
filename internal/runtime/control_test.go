@@ -168,6 +168,26 @@ func TestControlPlane(t *testing.T) {
 	check(owner, "POST", project+"/workflows/validate", examples.APIQA, "", 200)
 	draftBody := `{"name":"test","graph":` + examples.APIQA + `}`
 	draft := project + "/workflows/" + post(project+"/workflows", draftBody)
+	// Workflow templates: built-in seeds are read-only; editors manage custom ones.
+	templates := ws + "/workflow-templates"
+	_, seededRaw := call(owner, "GET", templates, "", "")
+	var seeded []map[string]any
+	require.NoError(t, json.Unmarshal(seededRaw, &seeded))
+	require.Len(t, seeded, 2)
+	require.Equal(t, true, seeded[0]["builtin"])
+	builtinTemplate := seeded[0]["id"].(string)
+	templateBody := `{"name":"Snapp checkout flow","description":"Smoke the checkout path","graph":` + examples.APIQA + `}`
+	check(viewer, "POST", templates, templateBody, "", 403)
+	customTemplate := check(teammateToken, "POST", templates, templateBody, "", 200)["id"].(string)
+	check(teammateToken, "POST", templates, templateBody, "", 409)
+	check(owner, "POST", templates, `{"name":"Bad graph","graph":{"version":"torveth.graph/v0.1","nodes":[{"id":"x","component":"unknown@1.0.0"}],"edges":[]}}`, "", 400)
+	check(owner, "PUT", templates+"/"+customTemplate, `{"name":"Snapp checkout flow v2","description":"Updated"}`, "", 200)
+	check(viewer, "PUT", templates+"/"+customTemplate, `{"name":"Denied"}`, "", 403)
+	check(owner, "PUT", templates+"/"+builtinTemplate, `{"name":"Renamed"}`, "", 409)
+	check(owner, "DELETE", templates+"/"+builtinTemplate, "", "", 409)
+	check(owner, "PUT", other+"/workflow-templates/"+customTemplate, `{"name":"Cross-workspace"}`, "", 404)
+	check(owner, "DELETE", templates+"/"+customTemplate, "", "", 200)
+	check(owner, "DELETE", templates+"/"+customTemplate, "", "", 404)
 	for index, framework := range builds {
 		var component string
 		if pkg := packages[framework]; pkg != "" {

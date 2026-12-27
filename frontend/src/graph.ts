@@ -9,6 +9,13 @@ export type Step = { id: string; component: string; config?: unknown; position?:
 export type Wire = { from: string; output: string; to: string; input: string } & Extensions
 export type Graph = { version: string; nodes: Step[]; edges: Wire[] } & Extensions
 export type Draft = { id: string; name: string; revision: number; graph: unknown }
+export type WorkflowTemplate = {
+  id: string
+  name: string
+  description: string
+  graph: unknown
+  builtin: boolean
+}
 export type Version = {
   id: string
   draft: string
@@ -50,6 +57,7 @@ export const conditionalStarter: Graph = {
     { from: 'merge', output: 'analysis', to: 'report', input: 'analysis' },
   ],
 }
+export const blankGraph: Graph = { version: starter.version, nodes: [], edges: [] }
 export const validId = (id: string) => /^[a-z][a-z0-9_-]{0,63}$/.test(id)
 export const positionLimit = 100_000
 export const supportsTimeout = (component: string) => descriptor(component)?.timeout ?? false
