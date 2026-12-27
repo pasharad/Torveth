@@ -189,7 +189,12 @@ func (a *API) agents(m *http.ServeMux) {
 			StepType string `json:"step_type"`
 			agentVersionInput
 		}
-		if q.decode(&in) != nil || !validName(in.Name) || !agentStepTypes[in.StepType] || !validInstructions(in.Instructions) {
+		if q.decode(&in) != nil || !validName(in.Name) || !validInstructions(in.Instructions) {
+			return nil, invalid
+		}
+		if ok, err := validAgentStepType(q, in.StepType); err != nil {
+			return nil, err
+		} else if !ok {
 			return nil, invalid
 		}
 		tools, schema, ok := in.normalized()
@@ -310,16 +315,26 @@ func resolveAgentPins(q *request, nodes []graph.Node) (map[string]fixture.AgentP
 	if err := ensureBuiltinAgents(q); err != nil {
 		return nil, err
 	}
+	if err := ensureBuiltinStepTypes(q); err != nil {
+		return nil, err
+	}
 	pins := map[string]fixture.AgentPin{}
 	for _, node := range nodes {
 		stepType, pinnable := componentStepType[node.Component]
+		custom := false
 		if !pinnable {
-			continue
+			if err := q.tx.QueryRow(q, `SELECT step_type FROM step_types WHERE workspace=$1 AND ref=$2 AND builtin=false`, q.workspace, node.Component).Scan(&stepType); err != nil {
+				continue
+			}
+			custom = true
 		}
 		var versionID, override string
 		if node.Config != nil {
 			versionID = node.Config.AgentVersion
 			override = node.Config.ModelProfile
+		}
+		if custom && versionID == "" {
+			return nil, problem{400, fmt.Sprintf("node %q is a custom step type and must select an agent version", node.ID)}
 		}
 		pin := fixture.AgentPin{StepType: stepType}
 		var agentName, defaultProfile string
@@ -347,6 +362,7 @@ func resolveAgentPins(q *request, nodes []graph.Node) (map[string]fixture.AgentP
 		if profileID == "" {
 			profileID = defaultProfile
 		}
+		resolvedKind := ""
 		if profileID != "" {
 			var providerName, model, kind string
 			var hasCred, credRevoked bool
@@ -361,6 +377,15 @@ func resolveAgentPins(q *request, nodes []graph.Node) (map[string]fixture.AgentP
 				return nil, problem{400, fmt.Sprintf("node %q model profile needs an active credential for its remote provider", node.ID)}
 			}
 			pin.Profile, pin.Provider, pin.Model = profileID, providerName, model
+			resolvedKind = kind
+		}
+		if custom {
+			if profileID == "" {
+				return nil, problem{400, fmt.Sprintf("node %q is a custom step type and needs a model profile", node.ID)}
+			}
+			if resolvedKind == "offline" {
+				return nil, problem{400, fmt.Sprintf("node %q is a custom step type and needs a remote model provider", node.ID)}
+			}
 		}
 		pins[node.ID] = pin
 	}

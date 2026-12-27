@@ -188,6 +188,63 @@ func TestControlPlane(t *testing.T) {
 	check(owner, "PUT", other+"/workflow-templates/"+customTemplate, `{"name":"Cross-workspace"}`, "", 404)
 	check(owner, "DELETE", templates+"/"+customTemplate, "", "", 200)
 	check(owner, "DELETE", templates+"/"+customTemplate, "", "", 404)
+	// Roles: admin > owner > editor > viewer. The workspace creator is admin;
+	// owners cannot grant admin/owner or change admin members.
+	me := check(owner, "GET", "/v1/me", "", "", 200)
+	ownerID := me["id"].(string)
+	workspaceOwner := check(owner, "POST", ws+"/principals", `{"name":"workspace-owner","role":"owner"}`, "", 200)
+	workspaceOwnerID, workspaceOwnerToken := workspaceOwner["id"].(string), workspaceOwner["token"].(string)
+	check(workspaceOwnerToken, "POST", ws+"/principals", `{"name":"owner-cannot-admin","role":"admin"}`, "", 403)
+	check(workspaceOwnerToken, "PUT", ws+"/members/"+ownerID, `{"role":"editor"}`, "", 403)
+	check(workspaceOwnerToken, "POST", ws+"/principals", `{"name":"owner-onboards","role":"editor"}`, "", 200)
+	check(owner, "PUT", ws+"/members/"+workspaceOwnerID, `{"role":"viewer"}`, "", 200)
+	check(owner, "PUT", ws+"/members/"+workspaceOwnerID, `{"role":"owner"}`, "", 200)
+	// Step types: admin-managed. Built-ins seed on first read and can be
+	// disabled (hidden from the palette, rejected in new edits); custom step
+	// types carry an admin-supplied output JSON Schema.
+	stepTypes := ws + "/step-types"
+	_, stRaw := call(owner, "GET", stepTypes, "", "")
+	var stRows []map[string]any
+	require.NoError(t, json.Unmarshal(stRaw, &stRows))
+	require.Len(t, stRows, 11)
+	check(viewer, "GET", stepTypes, "", "", 403)
+	check(teammateToken, "GET", stepTypes, "", "", 403)
+	check(workspaceOwnerToken, "GET", stepTypes, "", "", 403)
+	check(owner, "PUT", stepTypes+"/spec@1.0.0/enabled", `{"enabled":false}`, "", 200)
+	check(owner, "POST", project+"/workflows/validate", examples.APIQA, "", 400)
+	_, catalogRaw := call(owner, "GET", ws+"/step-catalog", "", "")
+	require.NotContains(t, string(catalogRaw), `"ref":"spec@1.0.0"`)
+	check(owner, "PUT", stepTypes+"/spec@1.0.0/enabled", `{"enabled":true}`, "", 200)
+	check(owner, "POST", project+"/workflows/validate", examples.APIQA, "", 200)
+	customStep := `{"key":"contract-check","name":"Contract check","description":"Checks contracts","inputs":{"spec":"Spec"},"outputs":{"spec":"Spec"},"output_schema":{"type":"object","required":["summary"],"properties":{"summary":{"type":"string"}}}}`
+	check(viewer, "POST", stepTypes, customStep, "", 403)
+	check(teammateToken, "POST", stepTypes, customStep, "", 403)
+	check(owner, "POST", stepTypes, customStep, "", 200)
+	check(owner, "POST", stepTypes, customStep, "", 409)
+	check(owner, "POST", stepTypes, `{"key":"planner","name":"Clash","inputs":{"spec":"Spec"},"outputs":{"spec":"Spec"},"output_schema":{"type":"object"}}`, "", 400)
+	check(owner, "POST", stepTypes, `{"key":"bad-schema","name":"Bad","inputs":{"spec":"Spec"},"outputs":{"spec":"Spec"},"output_schema":[]}`, "", 400)
+	check(owner, "PUT", stepTypes+"/spec@1.0.0", `{"name":"Edited","inputs":{"spec":"Spec"},"outputs":{"spec":"Spec"},"output_schema":{"type":"object"}}`, "", 409)
+	check(owner, "DELETE", stepTypes+"/spec@1.0.0", "", "", 409)
+	check(owner, "PUT", stepTypes+"/contract-check@1.0.0", `{"name":"Contract check v2","description":"Updated","inputs":{"spec":"Spec"},"outputs":{"spec":"Spec"},"output_schema":{"type":"object","required":["summary"],"properties":{"summary":{"type":"string"}}}}`, "", 200)
+	withCustomNode := func(ref string) string {
+		var g map[string]any
+		require.NoError(t, json.Unmarshal([]byte(examples.APIQA), &g))
+		g["nodes"] = append(g["nodes"].([]any), map[string]any{"id": "contract", "component": ref})
+		g["edges"] = append(g["edges"].([]any), map[string]any{"from": "spec", "output": "spec", "to": "contract", "input": "spec"})
+		raw, err := json.Marshal(g)
+		require.NoError(t, err)
+		return string(raw)
+	}
+	customGraph := withCustomNode("contract-check@1.0.0")
+	check(owner, "POST", project+"/workflows/validate", customGraph, "", 200)
+	check(owner, "POST", ws+"/agents", `{"name":"contract-agent","step_type":"contract-check","instructions":"Check contracts.","tools":["model.complete"]}`, "", 200)
+	check(owner, "PUT", stepTypes+"/contract-check@1.0.0/enabled", `{"enabled":false}`, "", 200)
+	check(owner, "POST", project+"/workflows/validate", customGraph, "", 400)
+	_, catalogRaw = call(owner, "GET", ws+"/step-catalog", "", "")
+	require.NotContains(t, string(catalogRaw), "contract-check@1.0.0")
+	check(owner, "PUT", stepTypes+"/contract-check@1.0.0/enabled", `{"enabled":true}`, "", 200)
+	check(owner, "DELETE", stepTypes+"/contract-check@1.0.0", "", "", 200)
+	check(owner, "DELETE", stepTypes+"/contract-check@1.0.0", "", "", 404)
 	for index, framework := range builds {
 		var component string
 		if pkg := packages[framework]; pkg != "" {

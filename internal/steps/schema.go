@@ -103,6 +103,53 @@ func Validate(name string, raw []byte) error {
 	if !ok {
 		return &SchemaError{Schema: name, Message: "unknown output schema"}
 	}
+	return validateWith(schema, name, raw)
+}
+
+// MaxCustomSchemaBytes bounds an admin-supplied output JSON Schema.
+const MaxCustomSchemaBytes = 16384
+
+// ValidSchema reports whether raw is a JSON Schema object that compiles.
+func ValidSchema(raw []byte) error {
+	if len(raw) == 0 || len(raw) > MaxCustomSchemaBytes {
+		return fmt.Errorf("schema must be a JSON object of at most %d bytes", MaxCustomSchemaBytes)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return fmt.Errorf("schema must be a JSON object")
+	}
+	if _, err := compileCustom(raw); err != nil {
+		return fmt.Errorf("schema is not a valid JSON Schema")
+	}
+	return nil
+}
+
+func compileCustom(raw []byte) (*jsonschema.Schema, error) {
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	c := jsonschema.NewCompiler()
+	const base = "https://torveth.invalid/custom/output.json"
+	if err := c.AddResource(base, doc); err != nil {
+		return nil, err
+	}
+	return c.Compile(base)
+}
+
+// ValidateRaw checks raw JSON against an admin-supplied JSON Schema.
+func ValidateRaw(schemaRaw, raw []byte) error {
+	if err := ValidSchema(schemaRaw); err != nil {
+		return &SchemaError{Schema: "custom", Message: err.Error()}
+	}
+	schema, err := compileCustom(schemaRaw)
+	if err != nil {
+		return &SchemaError{Schema: "custom", Message: "invalid output schema"}
+	}
+	return validateWith(schema, "custom", raw)
+}
+
+func validateWith(schema *jsonschema.Schema, name string, raw []byte) error {
 	if len(raw) == 0 || len(raw) > 262144 {
 		return &SchemaError{Schema: name, Message: "output must be a JSON value of at most 262144 bytes"}
 	}

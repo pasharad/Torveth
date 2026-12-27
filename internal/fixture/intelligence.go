@@ -1,6 +1,9 @@
 package fixture
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"torveth/internal/steps"
+)
 
 // IntelligenceRef is an immutable, non-secret pointer to a model profile
 // resolved by the Control Plane at run start. No credential values cross
@@ -88,6 +91,24 @@ type IntelligenceInput struct {
 	AnalysisNode    string           `json:",omitempty"`
 	AnalysisResult  *AnalysisOutput  `json:"analysis_result,omitempty"`
 	AnalysisDigest  string           `json:",omitempty"`
+	// Custom step types (RunDAGV4) carry their snapshot schema and the
+	// upstream outputs bound to their declared input ports.
+	SchemaRaw json.RawMessage            `json:",omitempty"`
+	StepTitle string                     `json:",omitempty"`
+	Inputs    map[string]json.RawMessage `json:",omitempty"`
+}
+
+// StepTypeDef is the publish-time snapshot of a custom step type referenced
+// by a version. It carries the admin-supplied output schema so published
+// versions keep running after the type is edited, disabled or deleted.
+type StepTypeDef struct {
+	Ref        string            `json:"ref"`
+	StepType   string            `json:"step_type"`
+	Name       string            `json:"name"`
+	SchemaName string            `json:"schema_name"`
+	Schema     json.RawMessage   `json:"schema"`
+	Inputs     map[string]string `json:"inputs,omitempty"`
+	Outputs    map[string]string `json:"outputs,omitempty"`
 }
 
 type IntelligenceResult struct {
@@ -102,4 +123,11 @@ type IntelligenceResult struct {
 	OutputTokens int             `json:"output_tokens"`
 	Digest       string          `json:"digest"`
 	Output       json.RawMessage `json:"output,omitempty"`
+}
+
+func (d StepTypeDef) component() steps.Component {
+	return steps.Component{
+		Ref: d.Ref, Name: d.Name, StepType: d.StepType, Inputs: d.Inputs, Outputs: d.Outputs,
+		OutputSchema: d.SchemaName, AgentCapable: true,
+	}
 }

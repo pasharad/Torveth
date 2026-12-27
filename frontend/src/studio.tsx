@@ -10,6 +10,7 @@ const GatewayRegistry = lazy(() => import('./gateway-registry'))
 const IntelligenceView = lazy(() => import('./intelligence'))
 const AgentsView = lazy(() => import('./agents'))
 const MembersView = lazy(() => import('./members'))
+const StepTypesView = lazy(() => import('./step-types'))
 
 export function Studio({ actor, logout }: { actor: string; logout: () => void }) {
   const spaces = useRead<Workspace[]>('/workspaces')
@@ -46,7 +47,8 @@ export function Studio({ actor, logout }: { actor: string; logout: () => void })
             <NavLink to={`${base}/runners`}>Runners</NavLink>
             <NavLink to={`${base}/intelligence`}>Intelligence</NavLink>
             <NavLink to={`${base}/agents`}>Agents</NavLink>
-            {workspace.role === 'owner' && <NavLink to={`${base}/members`}>Members</NavLink>}
+            {['owner', 'admin'].includes(workspace.role) && <NavLink to={`${base}/members`}>Members</NavLink>}
+            {workspace.role === 'admin' && <NavLink to={`${base}/step-types`}>Step types</NavLink>}
             <NavLink to={`${projectBase}/runs`}>Runs</NavLink>
           </nav>
         </>
@@ -150,6 +152,12 @@ function WorkspaceView({
         <AgentsView key={workspace.id} workspace={workspace} base={base} />
       </Suspense>
     )
+  if (pathname === `${base}/step-types`)
+    return (
+      <Suspense fallback={<p role="status">Loading step types…</p>}>
+        <StepTypesView key={workspace.id} workspace={workspace} base={base} />
+      </Suspense>
+    )
   if (pathname === `${base}/members`)
     return (
       <Suspense fallback={<p role="status">Loading members…</p>}>
@@ -177,7 +185,7 @@ function Projects({ workspace, base }: { workspace: Workspace; base: string }) {
   const projects = useRead<Project[]>(`${base}/projects`)
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState(false)
-  const editable = ['owner', 'editor'].includes(workspace.role)
+  const editable = ['owner', 'editor', 'admin'].includes(workspace.role)
   const { pathname } = useLocation()
   const target = pathname === `${base}/runs` ? 'runs' : 'workflows'
   const selecting = pathname === `${base}/${target}`

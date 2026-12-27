@@ -77,7 +77,7 @@ export function Components({ workspace, base }: { workspace: Workspace; base: st
                       <dd>{c.digest}</dd>
                     </dl>
                     <div className="actions">
-                      {workspace.role === 'owner' && (
+                      {['owner', 'admin'].includes(workspace.role) && (
                         <button onClick={() => setSelected(c)}>
                           {c.approved ? 'Revoke trust' : 'Approve component'}
                         </button>

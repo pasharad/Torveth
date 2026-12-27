@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { type Request, type Workspace, useRead, useWrite, validName } from './control'
 import type { ModelProfile } from './gateway'
 import { Badge, Dialog, ErrorNotice, Header, Resource } from './ui'
+import { useStepCatalog } from './step-catalog'
 import './intelligence.css'
 
 export type AgentVersion = {
@@ -33,11 +34,22 @@ export const AGENT_STEP_TYPES: { value: string; label: string }[] = [
   { value: 'report-writer', label: 'Report Writer' },
 ]
 export const AGENT_TOOLS = ['knowledge.query', 'model.complete', 'evidence.read']
-const stepLabel = (value: string) => AGENT_STEP_TYPES.find((s) => s.value === value)?.label ?? value
+type StepTypeOption = { value: string; label: string }
+const builtinStepValues = new Set(AGENT_STEP_TYPES.map((s) => s.value))
+const labelOf = (options: StepTypeOption[], value: string) =>
+  options.find((s) => s.value === value)?.label ?? value
 
 export default function AgentsView({ base, workspace }: { base: string; workspace: Workspace }) {
-  const editor = workspace.role === 'owner' || workspace.role === 'editor'
+  const editor = ['owner', 'editor', 'admin'].includes(workspace.role)
   const agents = useRead<Agent[]>(`${base}/agents`)
+  const catalog = useStepCatalog(base)
+  const customTypes: StepTypeOption[] = []
+  for (const step of catalog.data?.steps ?? []) {
+    if (!step.agent_capable || builtinStepValues.has(step.step_type)) continue
+    if (!customTypes.some((t) => t.value === step.step_type))
+      customTypes.push({ value: step.step_type, label: `${step.name} (custom)` })
+  }
+  const stepTypes: StepTypeOption[] = [...AGENT_STEP_TYPES, ...customTypes]
   const profiles = useRead<ModelProfile[]>(`${base}/model-profiles`)
   const [notice, setNotice] = useState('')
   const [creating, setCreating] = useState(false)
@@ -85,7 +97,7 @@ export default function AgentsView({ base, workspace }: { base: string; workspac
                     <div className="actions between">
                       <strong>{agent.name}</strong>
                       <div className="actions">
-                        <Badge value={{ label: stepLabel(agent.step_type) }} />
+                        <Badge value={{ label: labelOf(stepTypes, agent.step_type) }} />
                         {agent.builtin && <Badge value={{ label: 'Built-in', tone: 'success' }} />}
                       </div>
                     </div>
@@ -130,6 +142,7 @@ export default function AgentsView({ base, workspace }: { base: string; workspac
         <AgentFormDialog
           title="New agent"
           profiles={profiles.data ?? []}
+          stepTypes={stepTypes}
           close={() => setCreating(false)}
           submit={(api, body) => api(`${base}/agents`, body)}
           done={() => done('Agent created at version 1.')}
@@ -141,6 +154,7 @@ export default function AgentsView({ base, workspace }: { base: string; workspac
           profiles={profiles.data ?? []}
           initial={latestOf(editing)}
           stepType={editing.step_type}
+          stepTypes={stepTypes}
           close={() => setEditing(undefined)}
           submit={(api, body) => api(`${base}/agents/${editing.id}/versions`, body)}
           done={() => done(`New version created for ${editing.name}. Published workflows keep their pinned version.`)}
@@ -150,6 +164,7 @@ export default function AgentsView({ base, workspace }: { base: string; workspac
         <DuplicateDialog
           base={base}
           agent={duplicating}
+          label={labelOf(stepTypes, duplicating.step_type)}
           close={() => setDuplicating(undefined)}
           done={() => done(`Duplicated ${duplicating.name}.`)}
         />
@@ -168,6 +183,7 @@ function AgentFormDialog({
   profiles,
   initial,
   stepType,
+  stepTypes,
   close,
   submit,
   done,
@@ -176,6 +192,7 @@ function AgentFormDialog({
   profiles: ProfileOption[]
   initial?: AgentVersion
   stepType?: string
+  stepTypes: StepTypeOption[]
   close: () => void
   submit: (api: Request, body: Record<string, unknown>) => Promise<unknown>
   done: () => void
@@ -232,7 +249,7 @@ function AgentFormDialog({
             <label>
               Step type *
               <select value={step} disabled={save.isPending} onChange={(e) => setStep(e.target.value)}>
-                {AGENT_STEP_TYPES.map((s) => (
+                {stepTypes.map((s) => (
                   <option key={s.value} value={s.value}>
                     {s.label}
                   </option>
@@ -301,11 +318,13 @@ function AgentFormDialog({
 function DuplicateDialog({
   base,
   agent,
+  label,
   close,
   done,
 }: {
   base: string
   agent: Agent
+  label: string
   close: () => void
   done: () => void
 }) {
@@ -317,7 +336,7 @@ function DuplicateDialog({
   )
   return (
     <Dialog title={`Duplicate ${agent.name}`} close={close} busy={duplicate.isPending}>
-      <p>Copies the latest version ({stepLabel(agent.step_type)}) into a new agent at version 1.</p>
+      <p>Copies the latest version ({label}) into a new agent at version 1.</p>
       <form
         className="stack"
         noValidate

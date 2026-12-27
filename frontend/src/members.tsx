@@ -34,9 +34,9 @@ export default function MembersView({
     <>
       <Header path={workspace.name} title="Members">
         <p>
-          Workspace owners manage who can sign in and what they can do here. Provisioning creates a principal
-          and shows its bearer token once — hand it to the person through a secure channel; Studio never
-          stores or re-displays it.
+          Workspace owners and admins manage who can sign in and what they can do here. Provisioning creates a
+          principal and shows its bearer token once — hand it to the person through a secure channel; Studio
+          never stores or re-displays it.
         </p>
         <div className="actions">
           <button className="primary" onClick={() => setProvisionOpen(true)}>
@@ -86,6 +86,7 @@ export default function MembersView({
                   base={base}
                   member={m}
                   self={m.actor === actor}
+                  callerRole={workspace.role}
                   done={done}
                 />
               ))
@@ -123,6 +124,7 @@ export default function MembersView({
       {provisionOpen && (
         <ProvisionDialog
           base={base}
+          callerRole={workspace.role}
           close={() => setProvisionOpen(false)}
           done={(p) => {
             setProvisioned(p)
@@ -131,7 +133,12 @@ export default function MembersView({
         />
       )}
       {addOpen && (
-        <AddPrincipalDialog base={base} close={() => setAddOpen(false)} done={() => done('Principal added.')} />
+        <AddPrincipalDialog
+          base={base}
+          callerRole={workspace.role}
+          close={() => setAddOpen(false)}
+          done={() => done('Principal added.')}
+        />
       )}
     </>
   )
@@ -141,14 +148,18 @@ function MemberRow({
   base,
   member,
   self,
+  callerRole,
   done,
 }: {
   base: string
   member: Member
   self: boolean
+  callerRole: Workspace['role']
   done: (message: string) => void
 }) {
-  const isOwner = member.role === 'owner'
+  const privileged = member.role === 'admin' || member.role === 'owner'
+  const canEdit = callerRole === 'admin' || !privileged
+  const highlighted = privileged
   const chosenRole = useRef(member.role)
   const setRole = useWrite(
     (api) => api(`${base}/members/${member.actor}`, { role: chosenRole.current }, 'PUT'),
@@ -168,7 +179,7 @@ function MemberRow({
         </strong>
         <div className="actions">
           {member.disabled && <Badge value={{ label: 'Disabled', tone: 'warning' }} />}
-          <Badge value={{ label: member.role, tone: isOwner ? 'success' : undefined }} />
+          <Badge value={{ label: member.role, tone: highlighted ? 'success' : undefined }} />
         </div>
       </div>
       <dl className="member-facts">
@@ -181,7 +192,7 @@ function MemberRow({
           <dd>{member.disabled ? 'Disabled — token rejected at sign-in' : 'Enabled'}</dd>
         </div>
       </dl>
-      {!isOwner && (
+      {!self && canEdit && (
         <div className="actions between">
           <label>
             Role
@@ -197,21 +208,27 @@ function MemberRow({
             >
               <option value="viewer">Viewer — read only</option>
               <option value="editor">Editor — create, run, approve</option>
+              {callerRole === 'admin' && <option value="owner">Owner — manage members, trust and credentials</option>}
+              {callerRole === 'admin' && <option value="admin">Admin — manage step types and everything below</option>}
               <option value="removed">Removed — no access</option>
             </select>
           </label>
-          {!self && (
-            <button
-              disabled={setDisabled.isPending}
-              onClick={() => setDisabled.mutate()}
-              aria-label={`${member.disabled ? 'Enable' : 'Disable'} ${member.name}`}
-            >
-              {member.disabled ? 'Enable principal' : 'Disable principal'}
-            </button>
-          )}
+          <button
+            disabled={setDisabled.isPending}
+            onClick={() => setDisabled.mutate()}
+            aria-label={`${member.disabled ? 'Enable' : 'Disable'} ${member.name}`}
+          >
+            {member.disabled ? 'Enable principal' : 'Disable principal'}
+          </button>
         </div>
       )}
-      {isOwner && <small>Workspace owners manage members, trust, and credentials.</small>}
+      {privileged && (
+        <small>
+          {member.role === 'admin'
+            ? 'Workspace admins manage step types, members, trust, and credentials.'
+            : 'Workspace owners manage members, trust, and credentials.'}
+        </small>
+      )}
       <ErrorNotice error={setRole.error ?? setDisabled.error}>Could not save the change.</ErrorNotice>
     </div>
   )
@@ -219,10 +236,12 @@ function MemberRow({
 
 function ProvisionDialog({
   base,
+  callerRole,
   close,
   done,
 }: {
   base: string
+  callerRole: Workspace['role']
   close: () => void
   done: (p: Provisioned) => void
 }) {
@@ -279,7 +298,12 @@ function ProvisionDialog({
           <select value={role} disabled={create.isPending} onChange={(e) => setRole(e.target.value)}>
             <option value="viewer">Viewer — read only</option>
             <option value="editor">Editor — create, run, approve</option>
-            <option value="owner">Owner — full control, including members and trust</option>
+            {callerRole === 'admin' && (
+              <option value="owner">Owner — full control, including members and trust</option>
+            )}
+            {callerRole === 'admin' && (
+              <option value="admin">Admin — full control, including step types</option>
+            )}
           </select>
         </label>
         <ErrorNotice error={create.error}>Could not provision. A principal with that name may already exist.</ErrorNotice>
@@ -298,10 +322,12 @@ function ProvisionDialog({
 
 function AddPrincipalDialog({
   base,
+  callerRole,
   close,
   done,
 }: {
   base: string
+  callerRole: Workspace['role']
   close: () => void
   done: () => void
 }) {
@@ -355,6 +381,12 @@ function AddPrincipalDialog({
           <select value={role} disabled={add.isPending} onChange={(e) => setRole(e.target.value)}>
             <option value="viewer">Viewer — read only</option>
             <option value="editor">Editor — create, run, approve</option>
+            {callerRole === 'admin' && (
+              <option value="owner">Owner — full control, including members and trust</option>
+            )}
+            {callerRole === 'admin' && (
+              <option value="admin">Admin — full control, including step types</option>
+            )}
           </select>
         </label>
         <ErrorNotice error={add.error}>Could not add this principal.</ErrorNotice>

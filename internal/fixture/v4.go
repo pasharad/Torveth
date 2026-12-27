@@ -67,6 +67,7 @@ type v4step struct {
 	schema   string
 	stepType string
 	digest   string
+	def      *StepTypeDef
 	kind     string // "intel", "exec", "triage", "persist"
 	future   workflow.Future
 	rejected bool
@@ -108,17 +109,26 @@ func RunDAGV4(ctx workflow.Context, in DAGInput) (DAGReport, error) {
 		// Reuse graph validation without admitting external work on the fixture commands.
 		scenario = "healthy"
 	}
-	p, err := compileDAG(strings.NewReader(string(b)), scenario)
+	components := graph.BuiltinComponents()
+	for ref, def := range in.StepTypes {
+		components[ref] = def.component()
+	}
+	p, err := compileDAGWith(strings.NewReader(string(b)), scenario, components)
 	if err != nil {
 		return DAGReport{}, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidGraph", nil)
 	}
 	report := DAGReport{GraphDigest: p.Digest, State: "RUNNING", Nodes: make(map[string]*NodeStatus)}
 	byID := make(map[string]*v4step)
 	for _, n := range p.Workflow.Nodes {
+		var def *StepTypeDef
 		if _, ok := steps.Find(n.Component); !ok {
-			return DAGReport{}, temporal.NewNonRetryableApplicationError("unknown fixture component", "InvalidGraph", nil)
+			d, ok := in.StepTypes[n.Component]
+			if !ok || d.Ref != n.Component || d.StepType == "" || d.SchemaName == "" || len(d.Schema) == 0 || len(d.Outputs) != 1 {
+				return DAGReport{}, temporal.NewNonRetryableApplicationError("unknown fixture component", "InvalidGraph", nil)
+			}
+			def = &d
 		}
-		s := &v4step{node: n, NodeStatus: &NodeStatus{State: "PENDING"}, inputs: make(map[string]*v4step)}
+		s := &v4step{node: n, def: def, NodeStatus: &NodeStatus{State: "PENDING"}, inputs: make(map[string]*v4step)}
 		byID[n.ID] = s
 		report.Nodes[n.ID] = s.NodeStatus
 	}
@@ -325,6 +335,9 @@ func decodeV4[T any](raw json.RawMessage) (T, error) {
 }
 
 func (s *v4step) catalogStep() (steps.Component, error) {
+	if s.def != nil {
+		return s.def.component(), nil
+	}
 	c, ok := steps.Find(s.node.Component)
 	if !ok {
 		return c, temporal.NewNonRetryableApplicationError("unknown fixture component", "InvalidGraph", nil)
@@ -501,7 +514,18 @@ func (s *v4step) startV4(ctx workflow.Context, in DAGInput, runID, digest string
 		s.Summary = out.Summary
 		return s.persistV4(ctx, in, comp, out)
 	default:
-		return temporal.NewNonRetryableApplicationError("unknown fixture component", "InvalidGraph", nil)
+		if s.def == nil {
+			return temporal.NewNonRetryableApplicationError("unknown fixture component", "InvalidGraph", nil)
+		}
+		inputs := map[string]json.RawMessage{}
+		for port := range s.def.Inputs {
+			parent := s.inputs[port]
+			if parent == nil || len(parent.output) == 0 {
+				return temporal.NewNonRetryableApplicationError("missing custom step input: "+port, "InvalidInput", nil)
+			}
+			inputs[port] = parent.output
+		}
+		return s.launchIntelV4(ctx, in, comp, IntelligenceInput{Query: s.def.Name, Inputs: inputs, StepTitle: s.def.Name})
 	}
 }
 
@@ -521,6 +545,10 @@ func (s *v4step) launchIntelV4(ctx workflow.Context, in DAGInput, comp steps.Com
 	input.Node = s.node.ID
 	input.Schema = comp.OutputSchema
 	input.StepType = comp.StepType
+	if s.def != nil {
+		input.SchemaRaw = s.def.Schema
+		input.StepTitle = s.def.Name
+	}
 	if pin, ok := in.Agents[s.node.ID]; ok {
 		input.AgentVersion = pin.AgentVersion
 		input.StepType = pin.StepType
@@ -645,7 +673,11 @@ func (s *v4step) finishV4(ctx workflow.Context, in DAGInput, runID, digest, scen
 		if r.Agent == "" || r.Digest == "" || r.Provider == "" || r.Model == "" || len(r.Summary) == 0 || len(r.Summary) > 4096 || len(r.Output) == 0 {
 			return temporal.NewNonRetryableApplicationError("invalid intelligence output", "InvalidOutput", nil)
 		}
-		if err := steps.Validate(comp.OutputSchema, r.Output); err != nil {
+		if s.def != nil {
+			if err := steps.ValidateRaw(s.def.Schema, r.Output); err != nil {
+				return temporal.NewNonRetryableApplicationError(err.Error(), "InvalidOutput", nil)
+			}
+		} else if err := steps.Validate(comp.OutputSchema, r.Output); err != nil {
 			return temporal.NewNonRetryableApplicationError(err.Error(), "InvalidOutput", nil)
 		}
 		// Keep the raw typed output in workflow state only; the status report

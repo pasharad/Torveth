@@ -3,7 +3,7 @@ import { useMutation, useQuery, type Query } from '@tanstack/react-query'
 import { createSseParser, type SseFrame } from './run-live'
 
 export type Identified = { id: string }
-export type Workspace = Identified & { name: string; role: 'viewer' | 'editor' | 'owner' }
+export type Workspace = Identified & { name: string; role: 'viewer' | 'editor' | 'owner' | 'admin' }
 export type Project = Identified & { name: string; description?: string }
 export type Component = Identified & {
   component: string

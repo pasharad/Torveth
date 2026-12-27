@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"torveth/internal/graph"
+	"torveth/internal/steps"
 )
 
 func example(t *testing.T) graph.Workflow {
@@ -145,5 +146,47 @@ func TestAgentNodeSettings(t *testing.T) {
 	}
 	if _, err := compile(t, w); err == nil {
 		t.Fatal("accepted malformed agent_version")
+	}
+}
+
+func TestCompileWithCustomComponents(t *testing.T) {
+	components := graph.BuiltinComponents()
+	components["contract-check@1.0.0"] = steps.Component{
+		Ref: "contract-check@1.0.0", Name: "Contract check", Description: "Custom",
+		StepType: "contract-check", Inputs: map[string]string{"spec": "Spec"},
+		Outputs: map[string]string{"spec": "Spec"}, OutputSchema: "custom-contract-check-v1", AgentCapable: true,
+	}
+	w := example(t)
+	w.Nodes = append(w.Nodes, graph.Node{ID: "contract", Component: "contract-check@1.0.0"})
+	w.Edges = append(w.Edges, graph.Edge{From: "spec", Output: "spec", To: "contract", Input: "spec"})
+	raw, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := graph.CompileWith(bytes.NewReader(raw), components); err != nil {
+		t.Fatalf("custom component rejected: %v", err)
+	}
+	if _, err := graph.Compile(bytes.NewReader(raw)); err == nil {
+		t.Fatal("custom component must be rejected without a workspace catalog")
+	}
+	// A custom component is agent-capable but has no timeout support.
+	timeout := 5
+	w.Nodes[len(w.Nodes)-1].Config = &graph.Config{Version: 1, Timeout: &timeout}
+	raw, _ = json.Marshal(w)
+	if _, err := graph.CompileWith(bytes.NewReader(raw), components); err == nil {
+		t.Fatal("custom component must reject timeouts")
+	}
+	label := "Contract"
+	w.Nodes[len(w.Nodes)-1].Config = &graph.Config{Version: 1, Label: &label, AgentVersion: "00000000-0000-0000-0000-000000000000"}
+	raw, _ = json.Marshal(w)
+	if _, err := graph.CompileWith(bytes.NewReader(raw), components); err != nil {
+		t.Fatalf("custom component must accept agent settings: %v", err)
+	}
+	// A disabled component is absent from the catalog.
+	delete(components, "contract-check@1.0.0")
+	w.Nodes[len(w.Nodes)-1].Config = nil
+	raw, _ = json.Marshal(w)
+	if _, err := graph.CompileWith(bytes.NewReader(raw), components); err == nil {
+		t.Fatal("disabled custom component must be rejected")
 	}
 }

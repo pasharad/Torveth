@@ -22,7 +22,7 @@ func (a *API) workspaces(m *http.ServeMux) {
 			return nil, invalid
 		}
 		q.workspace = uuid.NewString()
-		_, err := q.tx.Exec(q, `WITH w AS (INSERT INTO workspaces VALUES ($1,$2) RETURNING id) INSERT INTO members SELECT id,$3,'owner' FROM w`, q.workspace, in.Name, q.actor)
+		_, err := q.tx.Exec(q, `WITH w AS (INSERT INTO workspaces VALUES ($1,$2) RETURNING id) INSERT INTO members SELECT id,$3,'admin' FROM w`, q.workspace, in.Name, q.actor)
 		if err != nil {
 			return nil, err
 		}

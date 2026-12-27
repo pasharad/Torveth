@@ -15,7 +15,7 @@ export default function GatewayRegistry({ base, workspace, kind }: RegistryProps
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<Environment>()
   const [notice, setNotice] = useState('')
-  const owner = workspace.role === 'owner'
+  const owner = ['owner', 'admin'].includes(workspace.role)
   const noun = runnerView ? 'runner' : 'environment'
   function done(message: string) {
     setNotice(message)
