@@ -1,0 +1,12 @@
+{
+  "name": "torveth-figma-product-screens",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Local Figma plugin that adds Project Workbench, Workflow Builder and Run Workspace screens to the existing Torveth design file.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/verify.mjs",
+    "preview": "node test/preview.mjs"
+  }
+}
