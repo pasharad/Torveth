@@ -61,8 +61,8 @@ function buildRun(root) {
   ];
   let ox = 260;
   outcomes.forEach(function (o) {
-    const ob = badge(root, ox, 142, o.label, o.tone, { h: 28, fs: 12, lh: 16, padX: 10 });
-    ox += ob.__badgeWidth + 6;
+    badge(root, ox, 142, o.label, o.tone, { h: 28, fs: 12, lh: 16, padX: 10 });
+    ox += badgeWidth(o.label, { fs: 12, padX: 10 }) + 6;
   });
   makeText(root, 'Progress label', 'Progress', 760, 147, 60, 18, {
     size: 12,

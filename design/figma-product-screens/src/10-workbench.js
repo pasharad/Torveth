@@ -1,11 +1,16 @@
 // ---------------------------------------------------------------------------
 // 13.1 · Project workbench
 // ---------------------------------------------------------------------------
+function chipWidth(label, opt) {
+  opt = opt || {};
+  return measure(label, opt.fs || 11, '600') + 18;
+}
+
 function chip(parent, x, y, label, opt) {
   opt = opt || {};
   const h = opt.h || 24;
   const fs = opt.fs || 11;
-  const w = measure(label, fs, '600') + 18;
+  const w = chipWidth(label, opt);
   const f = makeFrame(parent, 'Chip · ' + label, x, y, w, h, {
     fill: opt.fill || C.surfaceMuted,
     stroke: opt.stroke || null,
@@ -17,7 +22,6 @@ function chip(parent, x, y, label, opt) {
     weight: '600',
     color: opt.color || C.textPrimary,
   }, { valign: 'CENTER' });
-  f.__chipWidth = w;
   return f;
 }
 
@@ -36,7 +40,8 @@ function miniControl(parent, x, y, w, h, label, value, trailing) {
   const pad = 9;
   let tw = w - pad * 2;
   if (trailing) {
-    const trW = measure(trailing, 11, '600');
+    // Extra slack so real Figma Inter rendering never wraps the affix.
+    const trW = Math.max(measure(trailing, 11, '600') + 12, 34);
     tw = w - pad * 2 - trW - 6;
     makeText(box, 'Affix', trailing, w - pad - trW, 0, trW + 2, h, {
       size: 11,
@@ -119,8 +124,11 @@ function buildWorkbench(root) {
   let sx = 14;
   steps.forEach(function (step, i) {
     const active = i === 0;
-    const circle = makeEllipse(journey, 'Step ' + (i + 1), sx, 34, 18, active ? C.navigation : C.surfaceMuted, {
+    // Frames (not ellipses) can contain the step number text layer.
+    const circle = makeFrame(journey, 'Step ' + (i + 1), sx, 34, 18, 18, {
+      fill: active ? C.navigation : C.surfaceMuted,
       stroke: active ? null : C.border,
+      radius: 9,
     });
     makeText(circle, 'Number', String(i + 1), 0, 0, 18, 18, {
       size: 11,
@@ -364,8 +372,8 @@ function buildWorkbench(root) {
   cy += 18;
   let chx = X;
   ['cart-checkout.har', 'spec-v2.md', 'cart.png'].forEach(function (name) {
-    const c = chip(panel, chx, cy, name, { h: 24 });
-    chx += c.__chipWidth + 6;
+    chip(panel, chx, cy, name, { h: 24 });
+    chx += chipWidth(name) + 6;
   });
   cy += 24 + 6;
   makeText(panel, 'Related tests label', 'Related test cases & suites', X, cy, 240, 16, {
@@ -377,8 +385,8 @@ function buildWorkbench(root) {
   cy += 18;
   chx = X;
   ['Suite · Checkout smoke', 'Case · Apply promo code'].forEach(function (name) {
-    const c = chip(panel, chx, cy, name, { h: 24 });
-    chx += c.__chipWidth + 6;
+    chip(panel, chx, cy, name, { h: 24 });
+    chx += chipWidth(name) + 6;
   });
   cy += 24 + 10;
 

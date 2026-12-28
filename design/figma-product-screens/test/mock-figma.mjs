@@ -28,6 +28,10 @@ class Node {
     this._pluginData = new Map();
   }
   appendChild(child) {
+    const containers = new Set(['DOCUMENT', 'PAGE', 'FRAME', 'GROUP', 'COMPONENT', 'COMPONENT_SET', 'INSTANCE', 'SECTION']);
+    if (!containers.has(this.type)) {
+      throw new Error(`${this.type} cannot contain children (tried to append ${child.type})`);
+    }
     if (child.parent) {
       child.parent.children = child.parent.children.filter((c) => c !== child);
     }
@@ -85,6 +89,7 @@ export class MockFigma {
     root.appendChild(page);
     this.root = root;
     this.currentPage = page;
+    this.dynamicPage = true;
 
     const self = this;
     this.api = {
@@ -93,6 +98,12 @@ export class MockFigma {
         return self.currentPage;
       },
       set currentPage(page) {
+        if (self.dynamicPage) {
+          throw new Error('in set_currentPage: Cannot call with documentAccess: dynamic-page. Use figma.setCurrentPageAsync instead.');
+        }
+        self.currentPage = page;
+      },
+      async setCurrentPageAsync(page) {
         self.currentPage = page;
       },
       viewport: this.viewport,

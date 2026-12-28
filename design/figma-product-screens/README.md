@@ -9,9 +9,9 @@ Adds three implementation-aware screens and three interaction-state strips to th
 
 ## Why a local plugin instead of a direct write
 
-A Figma personal access token can **read** the file through `GET /v1/files/...`, but the public Figma REST API has no endpoint that writes canvas nodes. Figma's remote MCP endpoint requires OAuth, and Figma Desktop is not installed in the environment where these files were generated. The officially supported non-destructive write path is therefore a local Figma plugin using the Plugin API, run by a designer inside the existing file.
+A Figma personal access token can **read** the file through `GET /v1/files/...`, but the public Figma REST API has no endpoint that writes canvas nodes. Figma's remote MCP endpoint requires OAuth. The officially supported non-destructive write path is therefore a local Figma plugin using the Plugin API, run inside the existing file.
 
-**The Figma file is not modified until this plugin is run in Figma.** The generator and mock harness in this folder verify the code, layout geometry, text fit, tokens, and idempotency outside Figma, but cannot execute Figma's Plugin API.
+The plugin has been executed in Figma Desktop against the target file. Page `13 · Product screens` (node `111:2`) now contains the six generated frames, and the existing `Page 1` top-level frames are unchanged. The generator and mock harness in this folder also verify layout geometry, text fit, tokens, and idempotency outside Figma; re-running the plugin in Figma replaces only its six tagged frames.
 
 ## Run it in Figma
 
@@ -63,6 +63,8 @@ npm run preview  # optional: HTML/Inter render + overflow check + PNGs (needs lo
 `npm test` asserts: only one new page is created, existing page frames are untouched, six tagged frames exist with the expected names/sizes/positions, all text is Inter with loaded font styles and allowed sizes, only canonical token colors are used, no node leaves its frame bounds, no token appears in the bundle, re-runs replace only tagged frames while preserving user frames, and output is deterministic.
 
 `npm run preview` renders the same node tree through a local HTML renderer using real Inter webfont metrics and checks every text box for horizontal/vertical clipping. These previews are approximations for review, not captures from Figma. Sample previews are in `previews/`.
+
+In Figma Desktop 126.13.7 the plugin completed with `Torveth product screens ready on “13 · Product screens” (6 frames). Existing pages were not changed.` Figma REST `GET /v1/files/ZRZjQ5WgESaUtThQsqRWCl/nodes?ids=111:2` then returned the six frames at the expected positions and sizes, while `0:1` (`Page 1`) still held its 40 existing top-level frames.
 
 ## Files
 

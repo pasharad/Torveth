@@ -24,7 +24,12 @@ async function main() {
     page = figma.createPage();
     page.name = PAGE_NAME;
   }
-  figma.currentPage = page;
+  // With documentAccess: "dynamic-page", Figma requires the async setter.
+  if (typeof figma.setCurrentPageAsync === 'function') {
+    await figma.setCurrentPageAsync(page);
+  } else {
+    figma.currentPage = page;
+  }
 
   // Idempotent re-runs: replace only frames created by this plugin.
   const previous = page.children.filter(function (n) {

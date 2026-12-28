@@ -180,13 +180,19 @@ function measure(str, size, weight) {
   return Math.ceil(str.length * size * factor);
 }
 
+function badgeWidth(label, opt) {
+  opt = opt || {};
+  const fs = opt.fs || 12;
+  const padX = opt.padX || 8;
+  return opt.w || Math.min(opt.maxW || 999, measure(label, fs, '700') + padX * 2 + 2);
+}
+
 function badge(parent, x, y, label, tone, opt) {
   opt = opt || {};
   const tn = TONE[tone || 'neutral'] || TONE.neutral;
   const h = opt.h || 24;
   const fs = opt.fs || 12;
-  const padX = opt.padX || 8;
-  const w = opt.w || Math.min(opt.maxW || 999, measure(label, fs, '700') + padX * 2 + 2);
+  const w = badgeWidth(label, opt);
   const f = makeFrame(parent, 'Status · ' + label, x, y, w, h, {
     fill: tn.bg,
     stroke: tn.border,
@@ -198,7 +204,6 @@ function badge(parent, x, y, label, tone, opt) {
     weight: '700',
     color: tn.fg,
   }, { align: 'CENTER', valign: 'CENTER' });
-  f.__badgeWidth = w;
   return f;
 }
 
@@ -430,11 +435,16 @@ function stateStrip(root, title, items) {
 // ---------------------------------------------------------------------------
 // 13.1 · Project workbench
 // ---------------------------------------------------------------------------
+function chipWidth(label, opt) {
+  opt = opt || {};
+  return measure(label, opt.fs || 11, '600') + 18;
+}
+
 function chip(parent, x, y, label, opt) {
   opt = opt || {};
   const h = opt.h || 24;
   const fs = opt.fs || 11;
-  const w = measure(label, fs, '600') + 18;
+  const w = chipWidth(label, opt);
   const f = makeFrame(parent, 'Chip · ' + label, x, y, w, h, {
     fill: opt.fill || C.surfaceMuted,
     stroke: opt.stroke || null,
@@ -446,7 +456,6 @@ function chip(parent, x, y, label, opt) {
     weight: '600',
     color: opt.color || C.textPrimary,
   }, { valign: 'CENTER' });
-  f.__chipWidth = w;
   return f;
 }
 
@@ -465,7 +474,8 @@ function miniControl(parent, x, y, w, h, label, value, trailing) {
   const pad = 9;
   let tw = w - pad * 2;
   if (trailing) {
-    const trW = measure(trailing, 11, '600');
+    // Extra slack so real Figma Inter rendering never wraps the affix.
+    const trW = Math.max(measure(trailing, 11, '600') + 12, 34);
     tw = w - pad * 2 - trW - 6;
     makeText(box, 'Affix', trailing, w - pad - trW, 0, trW + 2, h, {
       size: 11,
@@ -548,8 +558,11 @@ function buildWorkbench(root) {
   let sx = 14;
   steps.forEach(function (step, i) {
     const active = i === 0;
-    const circle = makeEllipse(journey, 'Step ' + (i + 1), sx, 34, 18, active ? C.navigation : C.surfaceMuted, {
+    // Frames (not ellipses) can contain the step number text layer.
+    const circle = makeFrame(journey, 'Step ' + (i + 1), sx, 34, 18, 18, {
+      fill: active ? C.navigation : C.surfaceMuted,
       stroke: active ? null : C.border,
+      radius: 9,
     });
     makeText(circle, 'Number', String(i + 1), 0, 0, 18, 18, {
       size: 11,
@@ -793,8 +806,8 @@ function buildWorkbench(root) {
   cy += 18;
   let chx = X;
   ['cart-checkout.har', 'spec-v2.md', 'cart.png'].forEach(function (name) {
-    const c = chip(panel, chx, cy, name, { h: 24 });
-    chx += c.__chipWidth + 6;
+    chip(panel, chx, cy, name, { h: 24 });
+    chx += chipWidth(name) + 6;
   });
   cy += 24 + 6;
   makeText(panel, 'Related tests label', 'Related test cases & suites', X, cy, 240, 16, {
@@ -806,8 +819,8 @@ function buildWorkbench(root) {
   cy += 18;
   chx = X;
   ['Suite · Checkout smoke', 'Case · Apply promo code'].forEach(function (name) {
-    const c = chip(panel, chx, cy, name, { h: 24 });
-    chx += c.__chipWidth + 6;
+    chip(panel, chx, cy, name, { h: 24 });
+    chx += chipWidth(name) + 6;
   });
   cy += 24 + 10;
 
@@ -951,9 +964,11 @@ function buildBuilder(root) {
     weight: '700',
     color: C.textHeading,
   });
+  const draftW = badgeWidth('Draft v3', { fs: 11, padX: 8 });
+  const pinnedW = badgeWidth('Published v2 pinned', { fs: 11, padX: 8 });
   badge(top, 176, 32, 'Draft v3', 'neutral', { h: 22, fs: 11, lh: 15 });
-  const pubB = badge(top, 176 + measure('Draft v3', 11, '700') + 18 + 8, 32, 'Published v2 pinned', 'subtle', { h: 22, fs: 11, lh: 15 });
-  makeText(top, 'Save meta', 'Saved 4 min ago · owner pasha', 176 + measure('Draft v3', 11, '700') + 18 + 8 + pubB.__badgeWidth + 14, 36, 250, 15, {
+  badge(top, 176 + draftW + 8, 32, 'Published v2 pinned', 'subtle', { h: 22, fs: 11, lh: 15 });
+  makeText(top, 'Save meta', 'Saved 4 min ago · owner pasha', 176 + draftW + 8 + pinnedW + 14, 36, 250, 15, {
     size: 11,
     line: 15,
     weight: '500',
@@ -1427,8 +1442,8 @@ function buildRun(root) {
   ];
   let ox = 260;
   outcomes.forEach(function (o) {
-    const ob = badge(root, ox, 142, o.label, o.tone, { h: 28, fs: 12, lh: 16, padX: 10 });
-    ox += ob.__badgeWidth + 6;
+    badge(root, ox, 142, o.label, o.tone, { h: 28, fs: 12, lh: 16, padX: 10 });
+    ox += badgeWidth(o.label, { fs: 12, padX: 10 }) + 6;
   });
   makeText(root, 'Progress label', 'Progress', 760, 147, 60, 18, {
     size: 12,
@@ -1918,7 +1933,12 @@ async function main() {
     page = figma.createPage();
     page.name = PAGE_NAME;
   }
-  figma.currentPage = page;
+  // With documentAccess: "dynamic-page", Figma requires the async setter.
+  if (typeof figma.setCurrentPageAsync === 'function') {
+    await figma.setCurrentPageAsync(page);
+  } else {
+    figma.currentPage = page;
+  }
 
   // Idempotent re-runs: replace only frames created by this plugin.
   const previous = page.children.filter(function (n) {

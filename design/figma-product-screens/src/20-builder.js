@@ -70,9 +70,11 @@ function buildBuilder(root) {
     weight: '700',
     color: C.textHeading,
   });
+  const draftW = badgeWidth('Draft v3', { fs: 11, padX: 8 });
+  const pinnedW = badgeWidth('Published v2 pinned', { fs: 11, padX: 8 });
   badge(top, 176, 32, 'Draft v3', 'neutral', { h: 22, fs: 11, lh: 15 });
-  const pubB = badge(top, 176 + measure('Draft v3', 11, '700') + 18 + 8, 32, 'Published v2 pinned', 'subtle', { h: 22, fs: 11, lh: 15 });
-  makeText(top, 'Save meta', 'Saved 4 min ago · owner pasha', 176 + measure('Draft v3', 11, '700') + 18 + 8 + pubB.__badgeWidth + 14, 36, 250, 15, {
+  badge(top, 176 + draftW + 8, 32, 'Published v2 pinned', 'subtle', { h: 22, fs: 11, lh: 15 });
+  makeText(top, 'Save meta', 'Saved 4 min ago · owner pasha', 176 + draftW + 8 + pinnedW + 14, 36, 250, 15, {
     size: 11,
     line: 15,
     weight: '500',

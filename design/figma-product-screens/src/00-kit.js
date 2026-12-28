@@ -174,13 +174,19 @@ function measure(str, size, weight) {
   return Math.ceil(str.length * size * factor);
 }
 
+function badgeWidth(label, opt) {
+  opt = opt || {};
+  const fs = opt.fs || 12;
+  const padX = opt.padX || 8;
+  return opt.w || Math.min(opt.maxW || 999, measure(label, fs, '700') + padX * 2 + 2);
+}
+
 function badge(parent, x, y, label, tone, opt) {
   opt = opt || {};
   const tn = TONE[tone || 'neutral'] || TONE.neutral;
   const h = opt.h || 24;
   const fs = opt.fs || 12;
-  const padX = opt.padX || 8;
-  const w = opt.w || Math.min(opt.maxW || 999, measure(label, fs, '700') + padX * 2 + 2);
+  const w = badgeWidth(label, opt);
   const f = makeFrame(parent, 'Status · ' + label, x, y, w, h, {
     fill: tn.bg,
     stroke: tn.border,
@@ -192,7 +198,6 @@ function badge(parent, x, y, label, tone, opt) {
     weight: '700',
     color: tn.fg,
   }, { align: 'CENTER', valign: 'CENTER' });
-  f.__badgeWidth = w;
   return f;
 }
 
