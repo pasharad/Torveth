@@ -1,0 +1,27 @@
+# Torveth UX Design Package — v1.0
+
+**Author:** UX & Product Design agent
+**Inputs (authority):** `00-Domain-Model-Specification.md`, `01-Product-Requirements-Document.md`, `02-UX-Design-Agent-Brief.md` (all v1.0, 2026-12-29)
+**Extends:** existing Torveth product and Figma file *Torveth - Frontend design* (`ZRZjQ5WgESaUtThQsqRWCl`), page `111:2 "13 · Product screens"` (frames 13.1/13.1S, 13.2/13.2S, 13.3/13.3S) and Page 1 canonical set `76:*`.
+**Prior audit:** `docs/handoff/design-audit-report.md` — this package incorporates its P0 corrections (F-01…F-27).
+
+## Deliverables in this package
+
+| # | Document | Brief §5 deliverable |
+|---|---|---|
+| 1 | `01-ia-navigation.md` | Information Architecture and navigation map |
+| 2 | `02-user-flows.md` | Persona-based core user flows (Journeys A–F) |
+| 3 | `03-screen-inventory.md` | Screen inventory: purpose, primary/secondary actions, states, data dependencies, acceptance criteria |
+| 4 | `04-states-and-interactions.md` | Component/state inventory, interaction notes, P1 supporting states, accessibility |
+| 5 | `05-design-handoff.md` | Handoff annotations for Backend and Frontend, data requirements per screen |
+| 6 | `06-audit-checklist-open-questions.md` | Updated design audit checklist, explicit assumptions, open product questions |
+
+## Scope statement
+
+- Covers **P0 core journeys/screens** (Project Workbench, Workflow Builder, Run Workspace, Test Management, Quality Management, Reporting) and **P1 supporting states** at specification level.
+- High-fidelity Figma frames for P0 exist for Workbench/Builder/Run Workspace (13.x). **New Figma frames required** for Test Management, Quality Management, Reporting, Cycle view, and the corrected state strips — specified here as mid-fidelity interaction specs first (per Brief §5.4: low/mid-fidelity before polish).
+- Domain semantics are never weakened to simplify a screen. Where a conflict or feasibility issue exists, it is raised in `06-audit-checklist-open-questions.md` with impact and a recommended alternative (per Brief §9).
+
+## Non-negotiable rules embedded throughout
+
+All designs obey Brief §6 (Task before Run; Run = 1 Task + 1 published Workflow Version; Run in ≤1 Cycle; retry history never collapsed; Completed ≠ QA Pass; Manual Activity ≠ Approval; agent recommendation ≠ QA Decision; waiver never hides failure/defect; missing Required evidence = incomplete result, not blocked result; Failure ≠ Defect; no unapproved confidence scores; confirmation for destructive actions).
