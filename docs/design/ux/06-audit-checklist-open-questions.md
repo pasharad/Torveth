@@ -1,6 +1,8 @@
-# 06 — Design Audit Checklist, Assumptions & Open Questions (v1.1)
+# 06 — Design Audit Checklist, Assumptions & Open Questions (v1.2)
 
-## 1. Self-review checklist (Brief §10) — status after v1.1
+## 1. Self-review checklist (Brief §10) — status after v1.2
+
+v1.2 final consistency pass (Final Corrections §4) verified across all documents: Test Execution Outcome vs Failure Classification separate; Failed ≠ automatic Product Failure; classification only on Failure records; Cycle membership mutable+audited while Task/Workflow Version fixed Run context; Evidence Completeness historical vs Availability current; Run state vs Execution outcome independent; Defect/QA Decision confirmation via actual backend capabilities; no resolved Product decision reintroduced as an Open Question.
 
 - [x] Every required entity has a clear home and discoverable path (01-IA §2).
 - [x] Task, Cycle, Run, Test Execution, Attempt never conflated (S1–S5; two pill families per Review §2.9).
@@ -48,16 +50,18 @@
 - Evidence storage backend and retention defaults (PRD open decision 7) — UX renders whatever policy is configured; no default expiry assumed.
 - Integration (palette category) is P1/deferred; it must not appear as an implemented step type (Review §3/Journey B).
 
-## 5. Open product questions remaining after v1.1
+## 5. Open product questions remaining after v1.2
 
 | ID | Question | Impact | Recommended direction |
 |---|---|---|---|
 | R-1 | Final capability identifiers and permission matrix (Review §5) — UI consumes API; exact names pending Backend contract revision. | High — blocks permission-gated UI implementation | Backend publishes the matrix; UI binds labels mechanically. |
-| R-2 | Final-outcome policy for a Test Execution (which Attempt is final, how Inconclusive/Error combine) — needed to render final markers correctly (Review §2.9 assumes a documented policy exists). | Medium — S5 final-Attempt marker | Documented policy in the domain milestone; UI renders the policy's result. |
+| R-2 | Final-outcome/finality policy for a Test Execution — **the Backend's documented policy and exact API field names are the authority** (v1.2 §3); the UI renders them and invents no frontend-only finality rule. Remaining dependency: the revised Backend contract must publish the field names. | Medium — S5 finality rendering | Backend publishes fields (active/latest-completed/finalized) in the revised contract; UI binds mechanically (H-4). |
 | R-3 | Whether automatic Failure creation is on by default or configurable per Workflow/Project (Review §3/Journey E defines *which* outcomes may auto-create, not the default). | Low — S5 empty-state copy | Default on for Failed + diagnosable Error; configurable later. |
 | R-4 | Exact audit event taxonomy for cycle membership changes and cancellation of pending actions (UI must render these timelines). | Low | Backend defines event names; UI renders actor-type chips generically. |
 | R-5 | Whether Suite resolution preview (dry-run at Run start) is a blocking confirmation or advisory panel in S1 intake. | Low | Advisory panel in v1; blocking only if resolution fails (edge case 15). |
-| R-6 | Duplicate-execution semantics when one Test Case appears in multiple Suites within one Run (Review §4/S6–S7 requires explicit semantics). | Medium — S5 case counts, S10 metrics | Deduplicate logical executions; show Suite-occurrence note; metrics count unique executions. Requires Product confirmation. |
+
+**Resolved in v1.2 (Final Product Corrections):**
+- **R-6 → resolved:** one logical Test Execution per Test Case Version per Run; multi-Suite membership never duplicates Executions; Suite views reference the same Execution; retry = new Attempt; another Run = new Execution. Implemented in 02 Journeys A/C, 03 S5/S6/S7/S10, 04 §4, 05 H-3/H-4 + edge case 16. No longer an Open Question.
 
 ## 6. Feasibility flags (documented, with alternatives)
 

@@ -1,4 +1,4 @@
-# Torveth UX Design Package — v1.1
+# Torveth UX Design Package — v1.2
 
 **Author:** UX & Product Design agent
 **Inputs (authority):** `00-Domain-Model-Specification.md`, `01-Product-Requirements-Document.md`, `02-UX-Design-Agent-Brief.md` (all v1.0, 2026-12-29)
@@ -16,6 +16,10 @@
 | 5 | `05-design-handoff.md` | Handoff annotations for Backend and Frontend, data requirements per screen |
 | 6 | `06-audit-checklist-open-questions.md` | Updated design audit checklist, explicit assumptions, open product questions |
 | 7 | `design-product-review-resolution.md` | v1.1 review resolution: decisions→implementation map, resolved questions, contradictions corrected, Specified/Designed/Verified status, dependencies, Figma backlog, readiness assessment |
+
+## v1.2 revision (Final Product Corrections)
+
+The package has been revised per the Final Product Corrections review: (1) immutable Test Case/Suite review lifecycle — version-specific approval/rejection records, rejected versions never modified or silently returned to Draft, four distinct UI lifecycle concepts (version content state, review history, current Draft, latest approved); (2) duplicate Test Execution resolved — one logical Execution per Test Case Version per Run, Suite references never counted twice (R-6 removed); (3) explicit four-way Attempt finality in the Run Workspace rendered from revised-contract API field names (no frontend-only rule); (4) final consistency pass verified. See `design-product-review-resolution.md` §1 (FC-1…FC-4) for the traceability map. **No Figma edits; no frames claimed.**
 
 ## v1.1 revision (Product review)
 

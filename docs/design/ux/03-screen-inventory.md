@@ -1,4 +1,4 @@
-# 03 — Screen Inventory & Specifications (v1.1)
+# 03 — Screen Inventory & Specifications (v1.2)
 
 Per-screen: primary user & job-to-be-done · entry/exit · content hierarchy · actions & capabilities · required states · data dependencies · acceptance criteria.
 
@@ -68,7 +68,8 @@ State codes: see `04-states-and-interactions.md` (§ State Matrix, Specified/Des
 - **Primary user / JTBD:** QA Practitioner — "Understand what this Run did, attempt by attempt, with evidence, and act on failures."
 - **v1.1 corrections carried into the spec:**
   - **Run context (Product §4/S5):** Task and Workflow Version are **immutable pinned Run context**; **Cycle membership is a mutable, audited association** rendered as a link + assignment control ("Add to Cycle / Move" with confirmation and audit), never as a pinned immutable field.
-  - **Attempt vs Execution outcome (Product §4/S5):** the UI distinguishes **active Attempt** (in progress), **latest completed Attempt**, and **finalized Execution outcome**. While a later Attempt is running, the earlier failed Attempt is never labeled "final" — the final marker appears only when the Execution is finalized (per the documented final-outcome policy). Attempt list is always expandable full history ("Preserved for audit"); retry reason recorded.
+  - **Attempt vs Execution outcome (Product §4/S5, Final Corrections §3):** the UI explicitly distinguishes **Active Attempt** (currently running), **Latest completed Attempt** (most recent finished result), **Historical completed outcomes** (all prior attempts, preserved), and the **finalized Test Execution outcome**. While a retry is running, the previous completed result **must not be presented as the final Execution outcome** — the Execution shows "Retry in progress · latest completed attempt: <outcome>" and the finalized-outcome slot renders a "not finalized — attempt in progress" state. The final marker appears only when the Execution is finalized per the **Backend's documented finality policy and exact API field names** — the frontend renders the backend-provided finality state; it does not invent a frontend-only finality rule.
+  - **One logical Execution per Test Case Version per Run (v1.2 §2):** grouping cases by Suite in the Run Workspace references the same Execution from multiple Suite views without counting it twice; the case list shows a deduplicated logical-execution count with an inspectable "appears in N suites" note.
   - **Outcome/state separation (Product §2.9):** Test Execution outcome pills (`Passed/Failed/Blocked/Skipped/Inconclusive/Error`) are a different component family from Run state pills (`Queued/Running/Waiting for Human/Completed/Failed/Cancelled`); never conflated. `Error` is visually labeled as tooling/infrastructure and excluded from product-fail numerators.
   - **Waiting kind (Product §2.10):** `Waiting for Human` renders with a **pending-action type**: `Waiting for Human: Manual Activity` vs `Waiting for Human: Approval`, each linking to its action surface.
   - **Cancellation (Product §2.10):** cancelled Runs show pending Manual Activities **marked Cancelled** (visible in the activity timeline, with actor, timestamp, reason where available); pending Approvals show as **cancelled/not actionable** — nothing silently disappears.
@@ -78,17 +79,24 @@ State codes: see `04-states-and-interactions.md` (§ State Matrix, Specified/Des
   - **No automatic Run-level retry (Product §2.6):** Test Attempt retry creates a new Attempt under the same Execution and Run; re-running a Workflow is a separate explicit user action creating a separate Run; Temporal/orchestration retries are never displayed as product Test Attempts. No configurable Run retry policy is exposed.
 - **Sections:** header (Run state pill, pending-action kind, cancel (`run.cancel`) when non-terminal, actions) → outcome pills + progress → Test Executions grouped by Suite → selected Execution detail (attempts: active/completed/final; evidence viewer with completeness + availability; Failure records with classification) → activity timeline (actor attribution: Human/Agent/System; cancellation events) → Run context (pinned Task/Version/Environment; Cycle membership association).
 - **States:** running, waiting-for-human (two kinds), retrying (new attempt in progress), completed, failed, cancelled (with pending-action cancellations), evidence-error, evidence-expired, empty-cycle, no-cases, runner/agent-unavailable, load-error, permission-restricted.
-- **Acceptance:** attempt history never collapsed; no early "final" label while an Attempt is running; Completed Run never renders as Pass without a QA Decision; Failure/classification/Defect distinguishable in ≤1 click; Evidence Completeness ≠ Evidence Availability; cancelled pending actions visible.
+- **Acceptance:** attempt history never collapsed; no early "final" label while an Attempt is running; finality rendered from the backend's API fields, never a frontend-only rule; Completed Run never renders as Pass without a QA Decision; Failure/classification/Defect distinguishable in ≤1 click; Evidence Completeness ≠ Evidence Availability; cancelled pending actions visible; execution counts deduplicated across Suite references.
 
 ## S6 · Test Case Library (no Figma frame yet — Specified)
 
 - **JTBD:** Practitioner — "Maintain reusable, versioned test cases with a version-specific review lifecycle."
-- **v1.1 rules (Product §4/S6/S7, §2.3):**
-  - **Review state is version-specific.** List views may show a *derived* current-version status (clearly derivable), but **version history exposes each version's actual review state** (e.g., v1 Approved, v2 In Review, v3 Draft).
-  - **Editing a previously approved Test Case creates a new Draft version** — the approved version stays approved and usable until the new version is itself approved.
+- **v1.1 rules (Product §4/S6/S7, §2.3) and v1.2 final lifecycle (Final Corrections §1):**
+  - **Versions are immutable once submitted.** Review acts on a specific version and produces **version-specific review records**: Approve → approval record; Reject/Request Changes → **rejection review record with a mandatory reason**. A rejected version is **never modified and never silently returned to Draft** — it remains available in history with its rejection record. Further editing creates a **new Draft version**.
+  - **Editing a previously approved Test Case creates a new Draft version** — the approved version stays approved and usable for execution (including historical execution) until a newer version is itself approved.
   - `latest_approved` resolves to the **latest approved version, not the latest edited version** (Suite member resolution).
-  - **Reject / Request Changes returns the submitted version to a revision/draft workflow with the reason recorded** — it is not Archive; Archive is a separate operation (Product §3/Journey C).
-  - Agent-proposed cases arrive in Draft with "Proposed by <agent>" attribution; never silently approved. Approve acts on a specific immutable version (`case.approve`).
+  - **Four distinct UI concepts on the case detail (never collapsed into a single parent-level "Approved" badge):**
+    1. **Version content state** per version (Draft / Submitted / …).
+    2. **Review state/history** per version — approval and rejection records with reviewer, reason, timestamp.
+    3. **Current editable Draft version** (the only editable object).
+    4. **Latest approved version** (what `latest_approved` resolves to).
+  - The list view may show a *derived* current-version status, clearly derived; **version history always exposes each version's actual review state**.
+  - **Reject / Request Changes is not Archive.** Archive is a separate operation (Product §3/Journey C).
+  - Agent-proposed cases arrive as a new Draft version with "Proposed by <agent>" attribution; never silently approved. Approve acts on a specific immutable version (`case.approve`).
+  - **One logical Test Execution per Test Case Version per Run (v1.2 §2):** membership in multiple Suites does not multiply executions; per-version execution counts and metrics count unique Executions, with Suite occurrences shown as references.
   - Case detail: objective, preconditions, data refs, steps, expected result, **Requirement Reference links (external/imported in v1)**, tags, evidence policy; version history with per-version review state and execution-count-per-version. **Requirement Coverage context note:** Test Case links alone do not prove a complete Requirement denominator — coverage is N/A unless a complete, reliable Requirement inventory exists for the scope (Product §2.3). This is explained inline where coverage is surfaced from case views.
 - **States:** standard; review-pending queue; "generated cases awaiting review" badge; version-conflict on concurrent case edits.
 - **Acceptance:** generated case cannot reach Approved without human action; every execution references an exact version; per-version review states visible; reject ≠ archive.
@@ -98,7 +106,7 @@ State codes: see `04-states-and-interactions.md` (§ State Matrix, Specified/Des
 - **v1.1 rules (ADR-007 final, Product §2.2, §4/S6/S7):**
   - **Immutable Test Suite versions.** Each member pins an explicit Test Case version or `latest_approved`.
   - **At Run start, all members resolve into concrete versions; the resolved membership snapshot is persisted in the Run plan.** Historical Runs continue to display their original snapshot even after the Suite changes (no snapshot-only alternative is proposed — OQ-2 resolved).
-  - **Duplicate execution semantics:** if a Test Case is shared by multiple Suites executed within the same Run, the UI must not count or display it as multiple logical executions without explicit product semantics — the Run Workspace shows deduplicated logical executions with an inspectable note listing the Suite occurrences (flagged as an explicit product semantic in the resolution doc; see R-06).
+  - **Duplicate execution semantics (v1.2 §2 — final Product rule, replaces former R-6):** a Test Case Version can have only **one logical Test Execution within a single Run**. Membership in multiple Test Suites does not create duplicate Test Executions; Suite views **reference the same Execution without counting it more than once**. A retry creates a new Test Attempt under the same Test Execution; executing the same Test Case in another Run creates a new Test Execution. The Run Workspace renders deduplicated logical executions with an inspectable "appears in N suites" note.
 - **States:** standard; version history with immutable versions; "resolved at Run start" preview (dry-run resolution showing concrete versions before Run start, in S1 intake confirmation).
 - **Acceptance:** suite snapshots reproducible; historical Runs show their original snapshot; `latest_approved` never resolves to a non-approved edit.
 
@@ -135,6 +143,7 @@ State codes: see `04-states-and-interactions.md` (§ State Matrix, Specified/Des
   - **Requirement Coverage (Product §2.3):** computed **only if a complete and reliable Requirement inventory exists for the selected scope** (external/imported references); otherwise **N/A** with explicit inline explanation ("Requirement inventory incomplete for this scope — coverage cannot be calculated from Test Case links alone").
   - **Evidence Completeness (Product §2.5):** reflects completeness **at the time the result was finalized**; later binary expiry never retroactively downgrades it; current Evidence availability/expiry is a separate display element.
   - **Defect Yield counts unique confirmed Defects only**; `Error` separated from product Fail in every series; N/A ≠ zero everywhere.
+  - **Execution counts are unique logical Test Executions (v1.2 §2):** a Test Case Version executed in a Run counts once regardless of how many Suites reference it; Suite-level views annotate references without inflating counts; Test Execution Rate and related metrics use the deduplicated denominator, with the exclusions panel listing the deduplication rule.
   - Every metric block: value + inspect panel (numerator, denominator, scope, window, exclusions, N/A flag).
 - **States:** standard; insufficient-data (N/A) section state; permission-denied. Export states are P1.
 - **Acceptance:** any number traceable to formula + scope in ≤1 click; snapshot timestamp visible; no N/A-as-zero; Requirement Coverage N/A rules explicit; Evidence Completeness vs Availability separated.

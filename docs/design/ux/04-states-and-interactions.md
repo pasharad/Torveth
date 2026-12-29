@@ -1,4 +1,4 @@
-# 04 — State & Interaction Inventory, Accessibility (v1.1)
+# 04 — State & Interaction Inventory, Accessibility (v1.2)
 
 Revision per Product Review §6: the state matrix now distinguishes **Specified / Designed / Verified**. Nothing is marked Designed or Verified merely because it appears in a text table.
 
@@ -43,7 +43,7 @@ Today's evidence: the only existing Figma frames are 13.1/13.1S, 13.2/13.2S, 13.
 
 ## 2. Distinctions that must remain visible (Product §6)
 
-1. Attempt in progress vs finalized Attempt (S5: active/latest-completed/final markers; no early "final" label).
+1. Attempt in progress vs finalized Attempt (S5: active / latest-completed / historical outcomes / finalized Execution outcome — four distinct states per v1.2 §3; no early "final" label; finality rendered from backend API fields, no frontend-only rule).
 2. Run state vs Test Execution outcome (two pill families; separate state machines).
 3. Failure vs Failure Classification vs Defect (record / field on record / separate entity).
 4. Evidence Completeness vs Evidence Availability (finalization-time value vs current binary state).
@@ -62,7 +62,7 @@ Today's evidence: the only existing Figma frames are 13.1/13.1S, 13.2/13.2S, 13.
 | Assign/Move Run to Cycle | `task.manage` | Confirmation + audit; disabled on completed/cancelled Cycles. |
 | Delete/Archive Task, Case, Suite, Defect | `task.manage` / `case.approve` / `defect.manage` | Archive preferred; confirm with consequence list. |
 | Approve Test Case/Suite version | `case.approve` | Inline confirm on a specific immutable version. |
-| Reject / Request Changes (version) | `case.approve` | Returns version to revision/draft with mandatory reason — explicitly not Archive. |
+| Reject / Request Changes (version) | `case.approve` | Creates a **version-specific rejection review record with a mandatory reason**; the immutable version stays in history unmodified (never silently returned to Draft) — explicitly not Archive. Further editing creates a new Draft version. |
 | Confirm QA Decision | `qa.decide` | Scope + rationale required; immutable on confirm. |
 | Supersede QA Decision | `qa.decide` | Explicit action, **mandatory reason**; history chain rendered; Cycle lifecycle untouched. |
 | Approve Waiver | `waiver.approve` | Human approval; validity/conditions recorded. |
@@ -80,7 +80,9 @@ Today's evidence: the only existing Figma frames are 13.1/13.1S, 13.2/13.2S, 13.
 6. **Supersession history list** — append-only decision chain with reasons.
 7. **Recommendation card** — agent recommendation, "Recommendation — not final", rationale, evidence links. No confidence scores.
 8. **Metric block + inspect popover** — numerator/denominator/scope/window/exclusions/N-A flag.
-9. **Attempt history list** — per-attempt rows with active/completed/final status distinction, retry reason, evidence counts; never collapsed.
+9. **Attempt history list** — per-attempt rows with **four-way status distinction: Active Attempt / Latest completed Attempt / historical completed outcomes / finalized Execution outcome** (v1.2 §3), retry reason, evidence counts; never collapsed; finality state rendered from backend API fields.
+9b. **Version review-state set (Test Case/Suite, v1.2 §1)** — per-version content state (Draft/Submitted), per-version review record chips (Approved / Rejected with reason), current-editable-Draft marker, and latest-approved marker — four separate visual elements; **no single parent-level "Approved" badge**.
+9c. **Suite-reference note (v1.2 §2)** — "appears in N suites" annotation on deduplicated logical Test Executions.
 10. **Waiver chip** — active (with expiry), expired, revoked; always beside failure/defect.
 11. **Severity banner set** — Error / Warning (per-warning acknowledge checkbox) / Info; identical wording everywhere.
 12. **Conflict modal** — draft revision conflict; case-version conflict; tracker-sync conflict (read-only external metadata, local-authoritative fields).

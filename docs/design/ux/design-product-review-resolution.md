@@ -1,9 +1,20 @@
-# Design Product Review Resolution — v1.1
+# Design Product Review Resolution — v1.2
 
-**Date:** 2026-12-29 · **Scope:** resolution of Product Management review of UX Design Package v1.0
-**Result:** v1.0 IA, navigation, core journeys and screen structure accepted; package revised to v1.1. This is a specification correction round only — **the live Figma file was not edited**. v1.1 undergoes a second Product review before the Figma implementation round.
+**Date:** 2026-12-29 · **Scope:** resolution of the v1.1 review — Final Product Corrections; supersedes the v1.1 resolution sections below where noted.
+**Result:** IA, navigation, journeys and screen structure accepted. All previously resolved Product decisions remain authoritative. This round applies only the two final corrections plus a consistency pass. **No Figma edits; no frames created or claimed.**
 
 ## 1. Product decisions and where they are implemented
+
+### v1.2 Final Corrections (this round)
+
+| # | Decision (final) | Implemented in |
+|---|---|---|
+| FC-1 (§1) | Immutable Test Case/Suite review lifecycle: versions immutable once submitted; Approve = version-specific approval record; Reject/Request Changes = version-specific rejection record with mandatory reason (rejected version never modified or silently returned to Draft; remains in history); further editing = new Draft version; previously approved versions remain approved and usable; `latest_approved` = latest approved, not latest edited; UI distinguishes version content state / review state-history / current editable Draft / latest approved — no single parent-level Approved badge | 02 Journey C · 03 S6/S7 · 04 §3/§4 (version review-state set) · 05 H-3 + edge case 17 |
+| FC-2 (§2) | Duplicate Test Execution resolved (removes R-6): one logical Test Execution per Test Case Version per Run; multi-Suite membership never duplicates; Suite views reference the same Execution; retry = new Attempt; another Run = new Execution | 02 Journeys A/C · 03 S5/S6/S7/S10 · 04 §4 (suite-reference note) · 05 H-3/H-4 + FE note + edge case 16 |
+| FC-3 (§3) | Attempt finality: UI explicitly distinguishes Active Attempt / Latest completed Attempt / Historical completed outcome / Finalized Execution outcome; a running retry never presents the previous completed result as the final outcome; finality rendered from exact revised-contract API field names — no frontend-only rule | 03 S5 + acceptance · 04 §2/§4 · 05 H-4 + FE note + edge case 18 · 06 R-2 (re-scoped as backend dependency) |
+| FC-4 (§4) | Final consistency pass verified: outcome vs classification separate; Failed ≠ automatic Product Failure; classification only on Failure records; Cycle membership mutable/audited vs Task+Version fixed context; Evidence Completeness historical vs Availability current; Run state vs outcome independent; defect/decision confirmation via actual backend capabilities; no resolved decision reintroduced as Open Question | 06 §1 · verified across all six documents |
+
+### v1.1 decisions (carried forward, unchanged)
 
 | # | Decision (final) | Implemented in |
 |---|---|---|
@@ -27,14 +38,14 @@
 | §4 S3 | Current membership vs membership history; post-completion assignment; read-only after completion; terminal-Run gate; unresolved Failures in summary | 03 S3 |
 | §4 S4 | Team composition pinned into published Version/Run context; unsupported categories removed/flagged; pending-save + conflict recovery; keyboard authoring = Production gate | 03 S4 · 04 §4/§5 · 06 §6 |
 | §4 S5 | Task/Version immutable context; Cycle = mutable audited association; active vs latest-completed vs finalized Attempt (no early final label); classification only on Failure; waiting kind; cancellation of pending actions; completeness vs availability | 03 S5 · 04 §2 |
-| §4 S6/S7 | Version-specific review state; derived current-status allowed with per-version history; edit→new Draft; `latest_approved` semantics; reject ≠ archive; snapshots reproducible; duplicate-execution semantics flagged (R-6) | 03 S6/S7 · 06 R-6 |
+| §4 S6/S7 | Version-specific review state; derived current-status allowed with per-version history; edit→new Draft; `latest_approved` semantics; reject ≠ archive; snapshots reproducible; duplicate-execution semantics flagged (R-6) *(superseded in v1.2: R-6 resolved by FC-2 — one logical Execution per Test Case Version per Run)* | 03 S6/S7 · 06 §5 (R-6 resolved) |
 | §4 S8/S9 | Local vs external status separated; write-back removed; explicit supersession with reason; reclassification notifications; waivers independent | 03 S8/S9 |
 | §4 S10 | Snapshot P0; exports P1; Requirement Coverage N/A rules; completeness at finalization; availability separate; unique confirmed Defects; Error separate | 02 Journey F · 03 S10 · 05 H-11/H-12 |
 | §5 | Capability-driven permissions (`task.manage`…`integration.manage`, illustrative); API-consumed effective permissions; no invented role hierarchy | 01 §4 · 04 §5 · 05 H-16 + FE notes · 06 A-10 |
 
 ## 2. Resolved open questions
 
-All ten v1.0 open questions (OQ-1…OQ-10) are resolved or deferred by the review — mapping in `06-audit-checklist-open-questions.md` §2. Highlights: OQ-1 supersession (2.1), OQ-2 Suite versioning (2.2/ADR-007), OQ-3 Requirement references (2.3), OQ-4 Defect sync (2.4), OQ-5 Evidence retention (2.5), OQ-6 retry/timeout (2.6), OQ-8 reclassification (2.8), OQ-9 outcomes (2.9), OQ-10 cancellation (2.10). OQ-7 (Model Profiles) is explicitly deferred (2.7).
+All ten v1.0 open questions (OQ-1…OQ-10) are resolved or deferred by the v1.1 review — mapping in `06-audit-checklist-open-questions.md` §2. **v1.2 additionally resolves R-6** (duplicate Test Execution across Suites): one logical Test Execution per Test Case Version per Run (FC-2 above); it is removed from Open Questions and appears nowhere as unresolved. Remaining open items are R-1…R-5 in `06 §5`, of which R-2 is now purely a Backend-contract dependency (finality field names).
 
 ## 3. Deferred decisions
 
@@ -70,14 +81,14 @@ Full per-screen matrix: `04-states-and-interactions.md` §1. Summary:
 
 | Category | Specified | Designed | Verified |
 |---|---|---|---|
-| Screens S1–S10 with v1.1 corrections | All ten | S1, S4, S5 (outdated v1.0 frames; corrections pending redraw) | none |
+| Screens S1–S10 with v1.2 corrections | All ten | S1, S4, S5 (outdated v1.0 frames; v1.1+v1.2 corrections pending redraw) | none |
 | State matrix cells (04 §1) | ~95% of required cells | 12 cells (13.xS strips, partial rows) | none |
-| User flows A–F (Mermaid) | All six | — | none (0 prototype reactions in Figma) |
-| Components (04 §4) | All deltas incl. v1.1 additions (supersession list, external-metadata panel, evidence-availability badge, waiting-kind pills, reclassification banner, keyboard-authoring set) | 0 components as Figma instances (file has 0 components) | none |
+| User flows A–F (Mermaid) | All six, incl. v1.2 Journey C lifecycle | — | none (0 prototype reactions in Figma) |
+| Components (04 §4) | All deltas incl. v1.1+v1.2 additions (supersession list, external-metadata panel, evidence-availability badge, waiting-kind pills, reclassification banner, keyboard-authoring set, version review-state set, suite-reference note, four-way attempt finality) | 0 components as Figma instances (file has 0 components) | none |
 | Responsive variants (768/390) | Specified | 0 exist | none |
 | Accessibility verification | Checklist specified | none | none |
 
-**No design item is marked complete without evidence.** Nothing is Verified; "Designed" applies only to the three pre-existing 13.x frames, whose content predates the v1.1 corrections and must be redrawn.
+**No design item is marked complete without evidence.** Nothing is Verified; "Designed" applies only to the three pre-existing 13.x frames, whose content predates the v1.1 and v1.2 corrections and must be redrawn.
 
 ## 6. Remaining dependencies on Backend
 
@@ -86,13 +97,14 @@ Full per-screen matrix: `04-states-and-interactions.md` §1. Summary:
 3. Final capability identifiers / permission matrix (R-1).
 4. Documented final-outcome policy for Test Executions (R-2).
 5. Audit event taxonomy for membership changes and pending-action cancellation (R-4).
-6. Confirmation of duplicate-execution semantics for shared Test Cases (R-6, Product).
+6. ~~Confirmation of duplicate-execution semantics for shared Test Cases~~ **Resolved in v1.2 (FC-2)** — removed as a dependency.
+7. Exact API field names for Attempt finality (active / latest-completed / finalized Execution outcome) and for version review records (approval/rejection with reason) — UI binds to these names; no frontend-only rules (FC-1/FC-3, 05 H-3/H-4).
 
-## 7. Remaining Figma deliverables (next round, after v1.1 Product approval)
+## 7. Remaining Figma deliverables (next round, after v1.2 Product approval)
 
-1. Corrected S1, S4, S5 frames incorporating v1.1 changes.
-2. New frames: S2 Task Detail, S3 Cycle Detail, S6 Test Case Library, S7 Test Suite Library, S8 Defect Detail, S9 Quality Decision Center, S10 Reporting.
-3. Full corrected 13.xS state strips covering each screen's complete matrix row (04 §1), including v1.1-specific states (pending-save, revision-conflict, waiting kinds, cancelled-pending-actions, evidence-expired, supersession history, reclassification notification).
+1. Corrected S1, S4, S5 frames incorporating v1.1 + v1.2 changes.
+2. New frames: S2 Task Detail, S3 Cycle Detail, S6 Test Case Library (incl. version review-state set, four-lifecycle-concepts layout), S7 Test Suite Library (incl. suite-reference note), S8 Defect Detail, S9 Quality Decision Center, S10 Reporting (deduplicated execution counts).
+3. Full corrected 13.xS state strips covering each screen's complete matrix row (04 §1), including v1.1/v1.2-specific states (pending-save, revision-conflict, waiting kinds, cancelled-pending-actions, evidence-expired, supersession history, reclassification notification, version rejection record, retry-in-progress with non-final outcome).
 4. 768 px and 390 px responsive variants for all primary screens (plus 1200/320 checks per `responsive.md`).
 5. Prototype reactions / linked navigation implementing the flows in 02 (fixes F-22).
 6. Keyboard-authoring interaction evidence for the Builder (Production-readiness gate).
@@ -100,6 +112,6 @@ Full per-screen matrix: `04-states-and-interactions.md` §1. Summary:
 
 ## 8. Final UX readiness assessment
 
-- **Specification readiness: ready for second Product review.** All six documents are internally consistent at v1.1; every final Product decision is implemented and traceable (§1); contradictions are corrected (§4); no product decision is re-opened; no entity/lifecycle/permission/interaction was invented to simplify a screen.
-- **Handoff readiness: not ready.** The package remains a UX specification, not a completed high-fidelity handoff: seven screens have no frames, the three existing frames predate the corrections, zero states/interactions are Verified, and responsive/keyboard/accessibility evidence does not exist.
-- **Recommended next step:** Product reviews v1.1; upon approval, execute the Figma round (§7) before any frontend implementation; in parallel, Backend resolves the dependencies in §6 (domain model and permission matrix first).
+- **Specification readiness: ready for final Product review.** All six documents are internally consistent at v1.2; the two final corrections (FC-1, FC-2) and the finality requirement (FC-3) are implemented and traceable; the §4 consistency pass is verified (FC-4); R-6 is resolved and removed; no product decision is re-opened; no entity/lifecycle/permission/interaction was invented to simplify a screen.
+- **Handoff readiness: not ready.** The package remains a UX specification, not a completed high-fidelity handoff: seven screens have no frames, the three existing frames predate the v1.1/v1.2 corrections, zero states/interactions are Verified, and responsive/keyboard/accessibility evidence does not exist.
+- **Recommended next step:** Product confirms v1.2; upon approval, execute the Figma round (§7) before any frontend implementation; in parallel, Backend resolves the dependencies in §6 (domain model, permission matrix, and finality/review-record field names first).

@@ -1,4 +1,4 @@
-# 02 — Persona-Based Core User Flows (v1.1)
+# 02 — Persona-Based Core User Flows (v1.2)
 
 Maps PRD §5 Journeys A–F to interaction flows, revised per Product Review v1.1 §3 (mandatory corrections). Each flow lists: actor, trigger, steps, decision points, error exits. These flows define required prototype wiring for the future Figma round (no Figma edits in this round).
 
@@ -34,6 +34,7 @@ flowchart TD
 - Task creation is independent from Run creation (A3 → A4 has no forced Run step; a Task with zero Runs is a complete, valid state).
 - QA Decision confirmation **never** transitions Task operational status. A19 is explicitly two separate operations: the Decision is recorded independently; any Task status change (e.g., In QA → QA Complete) is a separate, separately-authorized action with its own actor and audit entry.
 - No wording anywhere implies "decision passes/fails the Task".
+- **One logical Test Execution per Test Case Version per Run (v1.2 §2):** suite membership in multiple Test Suites within the same Run produces exactly one Test Execution per Test Case Version; Suite views reference — not duplicate — that Execution; counts never inflate.
 
 Error exits: E1 workflow version unpublished → Start disabled with reason; E2 environment unavailable → warning + alternative suggestion, no silent fallback; E3 run start fails → error state with retry, Run not created. **No automatic Run-level retry exists in v1** (Product §2.6) — a failed start is surfaced to the user, who may explicitly start again.
 
@@ -67,22 +68,30 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  C1[Create manually OR Agent/Workflow proposes] --> C2[Draft/In Review - never auto-Approved<br/>review state is VERSION-SPECIFIC]
-  C2 --> C3{Review outcome on this version}
-  C3 -- Approve --> C4[Approve this specific immutable<br/>Test Case / Suite version]
-  C3 -- Reject / Request changes --> C5[Return THIS version to<br/>revision/draft workflow<br/>reason recorded]
+  C1[Create manually OR Agent/Workflow proposes] --> C2[New Draft version<br/>review state is VERSION-SPECIFIC<br/>versions are IMMUTABLE once submitted]
+  C2 --> C3{Reviewer reviews this specific version}
+  C3 -- Approve --> C4[Version-specific APPROVAL record<br/>this version = Approved]
+  C3 -- Reject / Request changes --> C5[Version-specific REJECTION record<br/>mandatory reason<br/>version stays in history UNMODIFIED]
   C3 -- Archive --> C6[Archive - separate operation<br/>not the same as reject]
-  C4 --> C7[Approved version remains usable<br/>even after newer versions exist]
-  C5 --> C8[Revise → new version → resubmit]
+  C4 --> C7[Approved version remains approved<br/>and usable for execution forever]
+  C5 --> C8[Further editing creates a NEW Draft version<br/>rejected version never modified or<br/>silently returned to Draft]
+  C8 --> C3
+  C4 --> C10[Suite members: pinned version OR latest_approved<br/>latest_approved = LATEST APPROVED version<br/>never the latest edited version<br/>resolved at Run start - snapshot in Run plan]
   C6 --> C9[Archived - reversible per policy]
-  C7 --> C10[Suite members: pinned version OR latest_approved<br/>resolved to concrete versions at Run start<br/>snapshot persisted in Run plan]
-  C8 --> C2
 ```
 
 **v1.1 corrections applied (Product §3/Journey C):**
 - Approve acts on a **specific immutable version**; previously approved versions stay approved and usable after new versions are created.
-- Reject / Request Changes **returns the submitted version to a revision/draft workflow with the reason recorded** — it is not Archive. Archive is a separate operation.
+- Reject / Request Changes **records the reason on the submitted version** — it is not Archive. Archive is a separate operation.
 - Suite membership uses pinned versions or `latest_approved`, resolved into a concrete-version snapshot at Run start and persisted in the Run plan (ADR-007, final).
+
+**v1.2 corrections applied (Final Product Corrections §1 — immutable review lifecycle):**
+- Versions are immutable once submitted. **A rejected version is never modified and never silently returned to Draft.** Reject/Request Changes creates a **rejection review record with a mandatory reason** on that version; the rejected version remains available in history.
+- Approve creates a **version-specific approval record**. Editing after approval (or rejection) always creates a **new Draft version** — there is no in-place revision of any submitted version.
+- Previously approved versions remain approved and available for historical execution.
+- `latest_approved` refers to the **latest approved version, not the latest edited version**.
+- The UI distinguishes four things explicitly: **version content state** (Draft/Submitted/…) · **review state/history per version** (approval and rejection records with reasons) · **current editable Draft version** · **latest approved version**. A single parent-level "Approved" badge must never represent the review state of all versions.
+- **Duplicate execution (Final Product Corrections §2):** a Test Case Version can have only **one logical Test Execution within a single Run**. Membership in multiple Test Suites does not create duplicate Test Executions: Suite views may reference the same Execution without counting it more than once. A retry creates a new Test Attempt under the same Test Execution; executing the same Test Case in **another Run** creates a new Test Execution. (Also reflected in Journey A, S5/S6/S7/S10, H-3/H-4.)
 
 ## Journey D — Retest and Cycle management (QA Practitioner)
 
