@@ -1,5 +1,5 @@
 # Backend Domain Design — Torveth
-**Status:** Backend assignment — **v1.2.2** (Remediation & Cross-Document Consistency applied; awaiting Product implementation-readiness approval — **not approved for implementation**)
+**Status:** Backend assignment — **v1.2.3** (v1.2.3 targeted consistency remediation applied; awaiting Product implementation-readiness approval — **not approved for implementation**)
 **Date:** 2026-12-29
 **Inputs:** Domain Model Specification v1.0, PRD v1.0, Backend Agent Brief v1.0, UX Design v1.2, Backend Architecture Review v1.1, v1.2.2 remediation brief (P0-1…P0-11, P1-1…P1-13)
 **Repository evidence base:** `origin/main` @ `e7f7846` (verified in this review: migration `016_admin_step_types.sql` is the latest migration; `008_evidence.sql` / `artifacts.go` are the legacy Artifact subsystem; `members.role` is `admin|owner|editor|viewer|removed`; `audit.actor` is a nullable FK to `principals`)
@@ -145,7 +145,7 @@ Enforced by one table-driven Go validator, unit-tested (ADR-008); transitions lo
 Rules (normative, identical in API Contracts §1/§3, Execution Design §2, ADRs, Implementation Plan Phase 1, UX Impact):
 - **Run start is permitted iff** `archived = false` **and** `status IN ('open','in_progress','ready_for_qa','in_qa')`. Everything else is rejected server-side. `qa_complete` requires the explicit Reopen transition.
 - **Run–Cycle assignment** (assign/revoke/reassign of an existing Run) is permitted iff the Task is **not `cancelled`** and **not archived**; it never requires Reopen because it creates no Run and no Attempt. Cycle create/activate/complete/cancel are likewise permitted on any non-cancelled, non-archived Task.
-- **Race safety:** `POST P/runs` locks the Task row `SELECT ... FOR SHARE` before validating eligibility (a concurrent `UPDATE tasks SET status=...` takes `FOR NO KEY UPDATE` and conflicts with `FOR SHARE`); Task transitions/archive take `SELECT ... FOR UPDATE`. The eligibility check is therefore evaluated against the committed status at commit time.
+- **Race safety:** `POST P/runs` acquires the Task row `SELECT ... FOR SHARE` (lock order step 1, §3.2) before validating eligibility; a concurrent Task transition/archive takes `SELECT ... FOR UPDATE` (step 1 only) and therefore serializes with the start. The eligibility check is evaluated against the committed Task row at commit time. If a `cycle` is supplied, the Cycle row is then locked `FOR UPDATE` (step 3).
 - A final QA Decision never changes Task status; a Task transition never records a Decision.
 
 ## 3. Test Cycle (`017`) and Run–Cycle assignment events
@@ -228,14 +228,39 @@ WHERE a.event='assigned'
 - **Each revocation references the exact assignment event** (`revoked_assignment`); the composite self-FK includes `test_cycle`, so a revocation row can only revoke an assignment of the same Run and Cycle.
 - **Terminal Runs may be assigned** (PD-RC-2) — no run-state restriction on assignment.
 
-### 3.2 Transaction and locking protocol (P0-1 — resolves the Assign/Complete race)
+### 3.2 Transaction and locking protocol (P0-1; **v1.2.3 R1 — single authoritative lock order**)
 
-**Global lock acquisition order (normative):**
-1. **Run membership lock** — `pg_advisory_xact_lock(hashtextextended('torveth:run_cycle:' || run_id, 0))` (taken only by assign/reassign/revoke; serializes membership operations on one Run).
-2. **Cycle row locks** — `SELECT ... FROM test_cycles WHERE workspace=$1 AND project=$2 AND id = ANY($3) ORDER BY id FOR UPDATE`; for reassignment $3 = {source, destination} sorted ascending by `id` (uuid text order) — deterministic, no deadlock between two reassignments.
-3. **Task row lock** — only for Cycle create/complete/cancel and Run start (`FOR UPDATE` / `FOR SHARE` as specified), never held while acquiring a cycle lock.
+**Global lock acquisition order (normative; every operation below acquires locks in exactly this order):**
 
-Cycle completion takes **only** step 2 (one cycle row, `FOR UPDATE`), so it cannot deadlock with assignment (which takes step 1 then step 2). Two operations touching the same Cycle serialize on the Cycle row lock; closed-cycle membership is enforced **inside the database** by the insert trigger, which takes `FOR SHARE` on the Cycle row and therefore blocks behind a completion transaction's `FOR UPDATE` and re-reads the committed status (READ COMMITTED lock re-evaluation).
+| Step | Lock | Mode | Acquired by |
+|---|---|---|---|
+| 1 | Task row (`tasks(workspace, project, id)`) | `FOR SHARE` for Run start, Cycle create/activate/complete/cancel, Run–Cycle assign/reassign/revoke; `FOR UPDATE` for Task transition/archive | All Run/Cycle operations; Task transitions take **only** step 1 |
+| 2 | Run membership advisory lock `pg_advisory_xact_lock(hashtextextended('torveth:run_cycle:' \|\| run_id, 0))` | transaction-scoped advisory | assign / reassign / revoke only (Run start creates a new Run and takes no step 2) |
+| 3 | Cycle row(s) `test_cycles(workspace, project, id)` | `FOR UPDATE`; when two rows are needed (reassignment) `ORDER BY id` ascending (deterministic uuid order); the `enforce_open_cycle` trigger takes `FOR SHARE` on the row it validates | Run start (if `cycle` supplied), assign, reassign (source + destination), revoke (current cycle), activate, complete, cancel |
+
+**Order table per operation:**
+
+| Operation | Step 1 (Task) | Step 2 (Run advisory) | Step 3 (Cycle rows `FOR UPDATE`) |
+|---|---|---|---|
+| `POST P/runs` (start) | `FOR SHARE` (eligibility) | — | optional `cycle`: one row |
+| `POST P/runs/{run}/cycle` (assign) | `FOR SHARE` (task not cancelled/archived) | lock `run` | destination cycle (one row) |
+| `POST P/runs/{run}/cycle` with `replace:true` (reassign) | `FOR SHARE` | lock `run` | source + destination, ascending `id` |
+| `POST P/runs/{run}/cycle/revoke` | `FOR SHARE` | lock `run` | current cycle (one row) |
+| `POST P/cycles/{cycle}/complete` | `FOR SHARE` | — | one row |
+| `POST P/cycles/{cycle}/cancel` | `FOR SHARE` | — | one row |
+| `POST P/cycles/{cycle}/activate` | `FOR SHARE` | — | one row |
+| `POST P/tasks/{task}/cycles` (create) | `FOR SHARE` | — | — (no existing cycle row) |
+| Task transition / archive | `FOR UPDATE` | — | — |
+
+**Why this order (R1):**
+- **Task first** makes Run start, Cycle operations and Task transitions (including `→ qa_complete`, `→ cancelled`, archive) mutually serialized on the Task row: a Task transition takes only `FOR UPDATE` on the Task and never acquires a Cycle or Run lock, so no wait cycle can include a Task transition. A `FOR SHARE` holder re-reads the committed Task row after a concurrent `UPDATE` (READ COMMITTED lock re-evaluation) and rejects eligibility.
+- **Run advisory before Cycle rows** serializes membership operations on one Run (assign vs reassign vs revoke) before they touch Cycle rows.
+- **Cycle rows in ascending `id` order** prevents deadlock between two reassignments touching the same pair of Cycles in opposite directions.
+- **Completion takes Task `FOR SHARE` then its Cycle row `FOR UPDATE`** — the same order as Run start and assign — and checks membership **after** acquiring the Cycle lock; a concurrent assign either committed before (and is visible to completion's membership query) or is blocked on the Cycle row (and fails the `enforce_open_cycle` trigger once the Cycle is committed as completed).
+- **The `enforce_open_cycle` trigger** takes `FOR SHARE` on the Cycle row at step 3. When the transaction already holds `FOR UPDATE` on that row (the normal path), the same-transaction `FOR SHARE` is compatible; if a path inserts without a pre-lock, the trigger's `FOR SHARE` still conflicts with completion's `FOR UPDATE` and re-reads the committed status under READ COMMITTED. A trigger never acquires a Task or Run lock, so it cannot introduce a new lock order edge.
+- **Why a per-Run lock alone is insufficient (and is not claimed):** completion reads membership across Runs; a per-Run lock serializes membership changes for one Run but does not exclude a concurrent assignment of another (or the same) Run from committing between completion's membership check and its status update. The shared Task + Cycle row locks — plus the trigger — close that window.
+
+**Deadlock argument:** every transaction acquires locks in the non-decreasing order Task → Run advisory → Cycle rows (ascending id). Task transitions hold only the Task lock. No transaction holds a Cycle lock while requesting a Task or Run lock; no transaction holds a Run lock while requesting a Task lock. Therefore the wait-for graph cannot contain a cycle.
 
 ```sql
 CREATE FUNCTION enforce_open_cycle() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -278,47 +303,87 @@ CREATE TRIGGER immutable_rca BEFORE UPDATE OR DELETE ON run_cycle_assignments
   FOR EACH ROW EXECUTE FUNCTION reject_change();
 ```
 
+**Run Start (`POST P/runs`)** — one transaction (existing endpoint, extended):
+```
+BEGIN;  -- READ COMMITTED (pgx default)
+1. SELECT status, archived FROM tasks WHERE (workspace,project,id)=:task FOR SHARE      -- step 1
+   missing -> 404 task.not_found
+   not (archived=false AND status IN ('open','in_progress','ready_for_qa','in_qa'))
+     -> 422 task.run_ineligible (reason) / 409 task.terminal (cancelled)
+2. if cycle supplied:                                                                   -- step 3 (step 2 skipped)
+     SELECT status, task FROM test_cycles WHERE (workspace,project,id)=:cycle FOR UPDATE
+     missing -> 404 cycle.not_found
+     task <> :task -> 422 cycle.task_mismatch
+     status NOT IN ('planned','active') -> 409 cycle.closed
+3. validate version published/immutable (existing), timeout override permitted (422 run.override_denied)
+4. INSERT runs(task, timeout_seconds, ...) + projection PENDING_START
+5. if cycle supplied: INSERT run_cycle_assignments(event='assigned')  -- trigger FOR SHARE on same cycle row
+6. audit run.start; COMMIT; dispatch Temporal (existing REJECT_DUPLICATE)
+```
+
 **Assign (POST `P/runs/{run}/cycle`)** — one transaction:
 ```
 BEGIN;  -- READ COMMITTED (pgx default)
-1. advisory lock on run (step 1)
-2. SELECT status FROM test_cycles WHERE (workspace,project,id)=:cycle FOR UPDATE   -- step 2
-   if missing -> 404 cycle.not_found; if status NOT IN ('planned','active') -> 409 cycle.closed
-3. validate task: cycle.task = run.task (else 422 cycle.task_mismatch);
-   task not cancelled / not archived (else 409 task.terminal / task.archived)
-4. SELECT 1 FROM run_current_cycle WHERE run=:run
-   - if none: INSERT assigned -> 201
-   - if current = :cycle: idempotent 200 (no event)
-   - if current <> :cycle and replace is not true: 409 run.cycle_assigned
-   - if replace: INSERT revoked (revoked_assignment = current.assigned_seq, test_cycle = source cycle)
-                 [trigger locks source cycle FOR SHARE; rejects cycle_closed if source is closed]
-                 INSERT assigned (new cycle)
-                 -- both inserts in this one transaction; trigger on assigned re-checks open cycle
-5. audit run.cycle_assign / run.cycle_reassign
-COMMIT;
+1. SELECT status, archived FROM tasks t JOIN runs r ON r.workspace=t.workspace AND r.project=t.project AND r.task=t.id
+     WHERE r.workspace=$1 AND r.project=$2 AND r.id=:run FOR SHARE OF t          -- step 1 (Task lock)
+   missing -> 404 run.not_found; cancelled/archived -> 409 task.terminal / task.archived
+2. pg_advisory_xact_lock(hashtextextended('torveth:run_cycle:' || :run, 0))       -- step 2
+3. SELECT status, task FROM test_cycles WHERE (workspace,project,id)=:cycle FOR UPDATE  -- step 3
+   missing -> 404 cycle.not_found; status NOT IN ('planned','active') -> 409 cycle.closed
+4. cycle.task = run.task (else 422 cycle.task_mismatch)
+5. SELECT assigned_seq, test_cycle FROM run_current_cycle WHERE run=:run
+   - none: INSERT assigned -> 201
+   - current = :cycle: idempotent 200 (no event)
+   - current <> :cycle and replace is not true: 409 run.cycle_assigned
+   - replace: lock source cycle FOR UPDATE too (source+destination already sorted ascending id:
+              the statement in step 3 must select BOTH ids with ORDER BY id FOR UPDATE)
+              INSERT revoked (revoked_assignment = current.assigned_seq, test_cycle = source)
+              INSERT assigned (destination)
+              -- both inserts in this one transaction; trigger re-checks both cycles are open
+6. audit run.cycle_assign / run.cycle_reassign; COMMIT;
 ```
-**Revoke (POST `P/runs/{run}/cycle/revoke`)** — steps 1, 2 (lock the current cycle row), then `INSERT revoked` referencing the current assignment; `cycle_closed` → 409; no current → 409 `run.no_cycle`; already revoked → 409 `assignment.already_revoked`.
+For `replace:true` the single step-3 statement is `SELECT ... FROM test_cycles WHERE id = ANY($1) ORDER BY id FOR UPDATE` with `$1 = {source_id, destination_id}` so the ascending-id order is applied before either row is locked.
+
+**Revoke (POST `P/runs/{run}/cycle/revoke`)** — steps 1, 2, 3 (lock the current cycle row; read current assignment first, then lock that cycle), then `INSERT revoked` referencing the current assignment; `cycle_closed` → 409; no current → 409 `run.no_cycle`; already revoked → 409 `assignment.already_revoked`.
 
 **Complete Cycle (POST `P/cycles/{cycle}/complete`)** — one transaction:
 ```
 BEGIN;
-1. SELECT status FROM test_cycles WHERE (workspace,project,id)=:cycle FOR UPDATE
-   if missing -> 404; if status <> 'active' -> 409 cycle.not_active (or idempotent 200 if already completed)
-2. SELECT r.id FROM run_current_cycle c JOIN runs r USING (workspace,project,id)
+1. SELECT task FROM test_cycles WHERE (workspace,project,id)=:cycle            -- plain read (no lock)
+   missing -> 404 cycle.not_found
+   SELECT 1 FROM tasks WHERE (workspace,project,id)=:task FOR SHARE           -- step 1 (Task lock)
+2. SELECT status FROM test_cycles WHERE (workspace,project,id)=:cycle FOR UPDATE  -- step 3 (Cycle lock)
+   if status = 'completed' -> idempotent 200; if status <> 'active' -> 409 cycle.not_active
+3. SELECT r.id FROM run_current_cycle c JOIN runs r USING (workspace,project,id)
    JOIN projections p ON p.run = r.id
    WHERE c.test_cycle=:cycle AND p.state NOT IN ('COMPLETED','FAILED','CANCELLED')
    -- every member Run is checked AFTER the cycle lock is held; an assign that committed
    -- before this statement is visible; an assign blocked on the lock waits and then fails
    -- the trigger check because status becomes 'completed'
    if any -> 409 cycle.runs_active (body lists blocking run ids)
-3. if unresolved failures exist and acknowledge_unresolved is not true -> 409 cycle.acknowledgement_required
-4. UPDATE test_cycles SET status='completed', completed_at=now(), completed_by=:actor,
-     completion_summary=:summary WHERE ... AND status='active'   -- the status update itself is the gate
-5. audit cycle.complete; COMMIT;
+4. if unresolved failures exist and acknowledge_unresolved is not true -> 409 cycle.acknowledgement_required
+5. UPDATE test_cycles SET status='completed', completed_at=now(), completed_by=:actor,
+     completion_summary=:summary WHERE ... AND status='active'
+6. audit cycle.complete; COMMIT;
 ```
-**Cancel Cycle** — same lock; `UPDATE ... SET status='cancelled'`; trigger then rejects any subsequent assign/revoke on that cycle (`cycle_closed`).
+**Cancel / activate Cycle** — same Task `FOR SHARE` → Cycle row `FOR UPDATE` order; `UPDATE ... SET status=...`; trigger then rejects any subsequent assign/revoke on that cycle (`cycle_closed`).
 
-**Why a per-Run lock alone is insufficient (and is not claimed):** completion reads membership across Runs; a per-Run lock serializes membership changes for one Run but does not exclude a concurrent assignment of another (or the same) Run from committing between completion's membership check and its status update. The Cycle row lock taken by both sides — plus the trigger's `FOR SHARE` — closes that window; the status CHECK `(status='completed')=(completed_at IS NOT NULL)` is secondary.
+**Concurrency scenario matrix (READ COMMITTED; each row is an automated Phase 1 test):**
+
+| # | Transaction A | Transaction B | Serialization point | Outcome |
+|---|---|---|---|---|
+| 1 | Assign Run to Cycle C | Complete C | C row lock (step 3) | A first → B sees member Run → 409 `cycle.runs_active`; B first → A sees C completed → 409 `cycle.closed` |
+| 2 | Reassign Run from C1 to C2 | Complete C1 | C1 row lock (ascending order) | A first → B 409 `cycle.runs_active`; B first → A 409 `cycle.closed` (source closed) |
+| 3 | Reassign Run from C1 to C2 | Complete C2 | C2 row lock | A first → B 409 `cycle.runs_active`; B first → A 409 `cycle.closed` (destination closed) |
+| 4 | Reassign Run to C2 | Reassign same Run to C3 | Run advisory lock (step 2) | serialized: second sees current = C2 → 409 `run.cycle_assigned` unless it supplies `replace:true` and names C2 |
+| 5 | Reassign Run to C2 | Reassign another Run to C1 (opposite pair) | Cycle rows ascending id | no deadlock; both succeed or fail per their own state |
+| 6 | Run start with cycle C | Complete C | C row lock (step 3) | start first → membership inserted → complete 409 `cycle.runs_active`; complete first → start 409 `cycle.closed` |
+| 7 | Run start | Task transition to `qa_complete`/`cancelled`/archive | Task row (step 1: SHARE vs UPDATE) | serialized: transition first → start re-reads and rejects 422/409; start first → transition proceeds after commit |
+| 8 | Assign Run to Cycle | Task transition to `cancelled`/archive | Task row (step 1: SHARE vs UPDATE) | serialized: transition first → assign re-reads and rejects 409 `task.terminal`/`task.archived` |
+| 9 | Revoke Run from C | Complete C | C row lock | revoke first → membership removed → complete sees no member → may complete; complete first → revoke 409 `cycle.closed` |
+| 10 | Assign Run to C (second assignment, no replace) | Assign same Run to C2 | Run advisory lock (step 2) | second sees current assignment → 409 `run.cycle_assigned` |
+| 11 | Revoke same assignment twice | — | Run advisory lock + `rca_one_revocation` | second 409 `assignment.already_revoked` |
+| 12 | Cancel C | Assign Run to C | C row lock | cancel first → assign 409 `cycle.closed`; assign first → cancel succeeds (cancel allowed while active) |
 
 **Error mapping:** trigger exceptions `cycle_closed` → 409 `cycle.closed`; `run_cycle_assigned` → 409 `run.cycle_assigned`; `assignment_not_current` → 409 `assignment.already_revoked`; unique violation `rca_one_revocation` → 409 `assignment.already_revoked`.
 
@@ -691,7 +756,9 @@ CREATE TABLE evidence_uploads (
   actor_type text NOT NULL CHECK(actor_type IN ('human','agent','system')),
   actor_principal uuid REFERENCES principals(id), actor_agent uuid,
   received_chunks int NOT NULL DEFAULT 0,
-  status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','committed','aborted')),
+  status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','committed','aborted','expired')),
+  closed_at timestamptz,
+  close_reason text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL DEFAULT now() + interval '24 hours',   -- orphan-session GC only
   PRIMARY KEY(workspace, project, id),
@@ -699,6 +766,8 @@ CREATE TABLE evidence_uploads (
   CHECK(chunks_total = ceil(size_bytes::numeric / 524288)),
   CHECK(received_chunks BETWEEN 0 AND chunks_total),
   CHECK(status <> 'committed' OR received_chunks = chunks_total),
+  CHECK((status='open') = (closed_at IS NULL)),
+  CHECK(status <> 'aborted' OR length(close_reason) >= 1),
   CHECK (
     (actor_type='human' AND actor_principal IS NOT NULL AND actor_agent IS NULL) OR
     (actor_type='agent' AND actor_principal IS NULL AND actor_agent IS NOT NULL) OR
@@ -791,7 +860,45 @@ CREATE TRIGGER evidence_parts_immutable BEFORE UPDATE ON evidence_parts
 
 **Digest:** `sha256:<lowercase hex>` over the concatenated canonical bytes; `declared_digest` is verified at completion against the assembled bytes and against every part digest (`part_digest = sha256(part bytes)`).
 
-**Upload protocol:** initialize (validates precise scope via the resolver; `size_bytes` ≤ 64 MiB; creates session with `chunks_total`, `expires_at = now()+24h` orphan GC only) → chunk PUT (idempotent per `(upload, n)`; out-of-order → 409 `evidence.chunk_out_of_order`; part size validated by the CHECK) → complete (verifies every part present, per-part and whole digest; copies into `evidence` + `evidence_parts` in one transaction, sets session `committed`, deletes staging rows; replay of complete returns the same evidence). **Partial upload recovery:** `GET P/evidence/uploads/{id}` lists received parts; missing parts are re-PUT; sessions expire after 24h without creating an evidence row (orphan GC deletes staging rows, never evidence).
+**Scope-to-authorization resolver (v1.2.3 R6; one reusable algorithm `authorizeEvidenceScope(actor, workspace, project, scope_kind, scope_id)`):**
+
+| Scope kind | Required capability (human bearer) | Target ownership validation (same transaction) | Agent execution path |
+|---|---|---|---|
+| `attempt` | `run.start` | `test_attempts` row exists in `(workspace, project)`; its execution → run belongs to the project | server-side runner/agent actor (`actor_type='agent'`, authenticated by the existing mTLS gateway/server dispatcher) |
+| `execution` | `run.start` | `test_executions` row exists in `(workspace, project)` | server-side agent actor |
+| `run` | `run.start` | `runs` row exists in `(workspace, project)` | server-side agent actor |
+| `manual_activity` | `activity.submit` | `manual_activities` row exists in `(workspace, project)`; caller is the assignee or holds `activity.submit` | — |
+| `failure` | `failure.classify` | `failures` row exists in `(workspace, project)` | server-side agent actor (`failure.propose` path) |
+| `defect` | `defect.manage` | `defects` row exists in `(workspace, project)` | — |
+| `qa_decision` | `qa.decide` | `qa_decisions` row exists in `(workspace, project)` (pre-decision evidence is uploaded against `run`/`execution`/`attempt`/`failure`/`defect` scope and referenced by id in the decision body) | — |
+
+Resolver algorithm (identical for initialize and complete):
+1. **Identity:** human bearer → principal; agent → server-side authenticated agent (no bearer token can set `actor_type='agent'`; client-supplied actor fields → 422 `actor.forbidden_field`).
+2. **Capability:** human callers must hold the scope's required capability (`requireCapability`); agent paths bypass the human capability table but must be authenticated by the server-side execution mechanism.
+3. **Target ownership:** look up the target row by `(workspace, project, scope_id)` with `FOR KEY SHARE`; missing → 404 `evidence.scope_not_found` (no cross-tenant disclosure); the path's `(workspace, project)` must equal the target's.
+4. **Precision:** a scope broader than the target the caller is acting on → 422 `evidence.scope_too_broad` with `suggested_scope`.
+5. **Session binding:** the upload session records `scope_kind`, `scope_id`, `actor_type`, `actor_principal`/`actor_agent`. Scope is immutable on the session; there is no scope-change endpoint (abort and re-initialize).
+6. **Revocation between initialize and complete:** completion re-runs steps 1–4 for the **initiating actor** (same principal or agent) and requires the capability still held; if revoked → 403 `grant.missing`, the session stays open until abort or expiry. A different actor cannot complete another actor's session (403 `evidence.upload_owner`).
+7. **Initialize and completion require the same authorization rule**; "final attachment" is the completion (commit) transaction.
+
+**Upload session state machine (v1.2.3 R2):** `open → committed` (complete, atomic) · `open → aborted` (explicit abort) · `open → expired` (24h orphan GC). `committed`, `aborted` and `expired` are terminal; committed evidence is immutable.
+
+```
+open --complete(digest ok)--> committed     (one tx: evidence + evidence_parts + session committed + staging deleted)
+open --POST .../abort-------> aborted       (one tx: session aborted + staging deleted; idempotent)
+open --24h GC---------------> expired       (staging deleted; no evidence row)
+```
+
+**Chunk protocol (per part, 1:1 with chunk `n`):**
+- `PUT .../chunks/{n}` locks the upload row `FOR UPDATE` (serializes concurrent chunk writes for one session). Session must be `open` else 409 `evidence.upload_closed`. `n` in 1..`chunks_total` else 422 `evidence.chunk_out_of_range`. Body length must equal the expected part length (524288 for non-final parts; `size_bytes − (chunks_total−1)·524288` for the final part) else 422 `evidence.chunk_size_invalid`. Out-of-order (`n > 1` and part `n−1` absent) → 409 `evidence.chunk_out_of_order`.
+- Optional `X-Chunk-Digest: sha256:<hex>` header is verified against the body before storing; mismatch → 422 `evidence.chunk_digest_mismatch` (nothing stored).
+- If part `n` is absent: store it (`part_digest = sha256(bytes)`), increment `received_chunks`, 200 `{part, part_digest, received_chunks}`.
+- If part `n` exists with the **same** digest: 200 idempotent, no change.
+- If part `n` exists with a **different** digest: 409 `evidence.chunk_conflict`; the client must explicitly replace it with `PUT .../chunks/{n}?replace=true` (overwrites content + digest, 200) or abort and re-initialize. Replacement is allowed only while the session is `open`.
+- **Complete:** locks the upload row `FOR UPDATE`; requires `status='open'` and all `chunks_total` parts present (else 409 `evidence.chunks_missing` with the missing part list); verifies every stored `part_digest` and the whole `sha256(concatenated bytes) == declared_digest` (mismatch → 422 `evidence.digest_mismatch`; the session stays `open` so the client can replace specific chunks with `?replace=true` or abort); then inserts `evidence` + copies `evidence_parts` + sets session `committed`/`closed_at` + deletes staging rows in one transaction. Replay of complete on a committed session returns the same evidence (200).
+- **Abort:** `POST .../abort` with `{"reason"}` (required) — same scope authorization as initialize and the same initiating actor; `open → aborted` + staging rows deleted in one transaction; idempotent 200 on an already-aborted session; committed → 409 `evidence.upload_closed`; expired → 409 `evidence.upload_closed`. Audit `evidence.upload_abort`.
+- **Recovery:** `GET P/evidence/uploads/{id}` returns `status`, `chunks_total`, `size_bytes`, and received parts with `part_digest`; after a client disconnect or server restart the client resumes by re-PUTting missing parts, replacing bad parts (`?replace=true`), or aborting. Staging state is in PostgreSQL, so a restart loses nothing. Orphan GC sets `expired`, deletes staging rows and never touches `evidence`.
+- **Commit atomicity:** evidence row, parts and session state commit together or not at all; an evidence row is never visible without all its parts. A concurrent complete is serialized on the upload row; the loser sees `committed` and returns the stored evidence (200).
 
 **Direct small-file path (resolves the 1 MiB vs 512 KiB inconsistency):** `POST P/evidence` accepts inline base64 content of **at most 512 KiB (524288 bytes)**, persisted as a single part (part 1) of a single-chunk session created and committed in the same transaction. Content > 512 KiB **must** use the upload session. There is exactly one canonical representation (parts), one digest rule, and no server-side re-chunking. The 1 MiB JSON body limit of the HTTP layer is unrelated to the evidence limit.
 
@@ -903,26 +1010,28 @@ CREATE TRIGGER immutable_dch BEFORE UPDATE OR DELETE ON defect_confirmation_hist
   FOR EACH ROW EXECUTE FUNCTION reject_change();
 ```
 
-**Defect transition matrix (complete — every transition specifies capability, actor, precondition, reason, audit, next states):**
+**Defect transition matrix (canonical per-edge authorization — v1.2.3 R3; capability is a property of the exact edge, never derived from the destination status alone):**
 
-| From | To | Capability | Actor | Precondition / required reason | Audit | Allowed next states |
-|---|---|---|---|---|---|---|
-| (none) | open | `defect.manage` | Human | create with title; Idempotency-Key honored | `defect.create` | confirmed, rejected, deferred |
-| open | confirmed | `defect.confirm` | Human | appends `confirm` to history | `defect.confirm` | in_progress, rejected, deferred |
-| open | rejected | `defect.confirm` | Human | reason required (appends `unconfirm_reject`) | `defect.reject` | open (reopen) |
-| open | deferred | `defect.confirm` | Human | reason required (appends `unconfirm_defer`) | `defect.defer` | open (reopen) |
-| confirmed | in_progress | `defect.manage` | Human | — | `defect.transition` | resolved, deferred |
-| confirmed | rejected | `defect.confirm` | Human | reason required (appends `unconfirm_reject`) | `defect.reject` | open (reopen) |
-| confirmed | deferred | `defect.confirm` | Human | reason required (appends `unconfirm_defer`) | `defect.defer` | open (reopen) |
-| in_progress | resolved | `defect.manage` | Human | `resolution` required | `defect.resolve` | closed, in_progress (reopen) |
-| in_progress | deferred | `defect.manage` | Human | reason required | `defect.defer` | open (reopen) |
-| resolved | closed | `defect.manage` | Human | — | `defect.close` | open (reopen) |
-| resolved | in_progress | `defect.manage` | Human | reason required (verification failed) | `defect.reopen` | resolved, deferred |
-| rejected | open | `defect.confirm` | Human | reason required (appends `reopen`) | `defect.reopen` | confirmed, rejected, deferred |
-| deferred | open | `defect.confirm` | Human | reason required (appends `reopen`) | `defect.reopen` | confirmed, rejected, deferred |
-| closed | open | `defect.confirm` | Human | reason required (appends `reopen`) | `defect.reopen` | confirmed, in_progress, rejected, deferred |
+| # | From | To | Capability | Actor | Precondition / required reason | Confirmation-history append | Audit | Allowed next states |
+|---|---|---|---|---|---|---|---|---|
+| 1 | (none) | open | `defect.manage` | Human | create with title; Idempotency-Key honored | none | `defect.create` | confirmed, rejected, deferred |
+| 2 | open | confirmed | `defect.confirm` | Human | — | `confirm` | `defect.confirm` | in_progress, rejected, deferred |
+| 3 | open | rejected | `defect.confirm` | Human | reason required | `unconfirm_reject` | `defect.reject` | open |
+| 4 | open | deferred | `defect.confirm` | Human | reason required | `unconfirm_defer` | `defect.defer` | open |
+| 5 | confirmed | in_progress | `defect.manage` | Human | — | none | `defect.transition` | resolved, deferred |
+| 6 | confirmed | rejected | `defect.confirm` | Human | reason required | `unconfirm_reject` | `defect.reject` | open |
+| 7 | confirmed | deferred | `defect.confirm` | Human | reason required | `unconfirm_defer` | `defect.defer` | open |
+| 8 | in_progress | resolved | `defect.manage` | Human | `resolution` required | none | `defect.resolve` | closed, in_progress |
+| 9 | in_progress | deferred | `defect.manage` | Human | reason required | none (confirmation stays effective — deferral after work started is not an un-confirm) | `defect.defer` | open |
+| 10 | resolved | closed | `defect.manage` | Human | — | none | `defect.close` | open |
+| 11 | resolved | in_progress | `defect.manage` | Human | reason required (verification failed) | none | `defect.reopen` | resolved, deferred |
+| 12 | rejected | open | `defect.confirm` | Human | reason required | `reopen` | `defect.reopen` | confirmed, rejected, deferred |
+| 13 | deferred | open | `defect.confirm` | Human | reason required | `reopen` | `defect.reopen` | confirmed, rejected, deferred |
+| 14 | closed | open | `defect.confirm` | Human | reason required | `reopen` | `defect.reopen` | confirmed, in_progress, rejected, deferred |
 
-No DELETE or archive. Every transition is validated by the shared transition validator (ADR-008), locks the defect row `FOR UPDATE`, and allocates the confirmation-history `seq` under that lock. Creator may confirm own defect when holding `defect.confirm`; default matrix gives QA Operator manage-only and QA Reviewer confirm-only.
+No other edge is valid (e.g. `open→in_progress`, `rejected→confirmed`, `deferred→confirmed`, `in_progress→closed` are 422 `defect.invalid_transition`). No DELETE or archive.
+
+**Idempotency and concurrency (per edge):** the transition transaction locks the defect row `FOR UPDATE`; the request carries the defect's current `status` as `expected_status` (optimistic concurrency; mismatch → 409 `defect.conflict`; concurrent transition by another actor → 409 `defect.conflict`); the confirmation-history `seq` is allocated under the defect-row lock. A repeat of the exact same transition when the defect is already in the target state returns 200 idempotent (no new history row); repeating `open→confirmed` on a confirmed defect by the same actor → 200, by a different actor → 409 `defect.already_confirmed`; Idempotency-Key replay returns the stored response. Every transition is validated by the shared transition validator (ADR-008). Creator may confirm own defect when holding `defect.confirm`; default matrix gives QA Operator manage-only and QA Reviewer confirm-only.
 
 **Effective confirmation and Defect Yield semantics (P1-8, P0-11):** a Defect is **effectively confirmed at time T** iff the latest `defect_confirmation_history` event for the defect with `occurred_at ≤ T` (ordered by `seq`) is `confirm` and no later `unconfirm_*` event has occurred by T. Workflow transitions `confirmed→in_progress→resolved→closed` do not change confirmation; `confirmed→rejected|deferred` append `unconfirm_*` (no longer effectively confirmed); a `reopen` after `closed` leaves the confirmation effective; a reopened-then-rejected defect is no longer effectively confirmed. **Defect Yield (M9) numerator** = distinct defects effectively confirmed **at the report snapshot time** (`generated_at`) whose links resolve into the report scope; a defect confirmed then rejected/deferred is excluded; a defect re-confirmed later counts in later snapshots only. **Denominator** = distinct Test Case Versions with ≥1 valid execution (≥1 completed attempt) in scope. Snapshot semantics: an immutable report is a time cut — later confirmation changes never alter an existing snapshot.
 
@@ -1033,7 +1142,7 @@ BEGIN;
 ```
 - **Ordering** is `decision_seq` / `supersession_seq` — never `decided_at` (timestamps may tie).
 - **No cycles are possible:** a superseding decision is always newly created with `decision_seq = superseded.decision_seq + 1`; chains are strictly linear and acyclic. Concurrent decisions serialize on the target row lock: the loser sees the winner as current and either names it explicitly or receives 409 `decision.supersession_conflict`.
-- Final records carry no `recommended_by` (PD-QD-4); no `policy_snapshot` (PD-QD-5). Drafts are immutable; `confirmed` iff referenced by a decision's `draft`.
+- **Four distinct operations (R5):** (1) **Agent recommendation** — `POST P/qa-decisions/recommend`, capability `decision.propose` (Agent-only; server-side execution path; no bearer token), creates an immutable `qa_decision_drafts` row with `recommended_by_agent`; (2) **Human acceptance of a recommendation** — `accept_draft` on `POST P/qa-decisions` links the draft to the confirmed decision (`qa_decisions.draft`), it is not itself a decision; (3) **Human confirmation of the final QA Decision** — `POST P/qa-decisions`, capability `qa.decide` (human only), creates the immutable `qa_decisions` row; (4) **Supersession** — a new `POST P/qa-decisions` with `supersedes` = current decision id and mandatory `reason`, inserting the append-only `qa_decision_supersessions` row. Final records carry no `recommended_by` (PD-QD-4); no `policy_snapshot` (PD-QD-5). Drafts are immutable; `confirmed` iff referenced by a decision's `draft`.
 
 ### Waiver
 
@@ -1066,7 +1175,7 @@ CREATE TABLE waivers (
   CHECK(status <> 'expired' OR (approved_at IS NOT NULL AND valid_until IS NOT NULL))
 );
 ```
-- Lifecycle: `requested→approved`; `requested→revoked` (requester or approver cancels); `approved→revoked`; `approved→expired` evaluated lazily on read (`valid_until` passed) with a scheduled sweep. Expired/revoked waivers remain in history.
+- Lifecycle: `requested→approved`; `requested→revoked` (requester or approver cancels); `approved→revoked`; `approved→expired` (Section 4.F): expiry is derived lazily on read (`effective_status='expired'` when `status='approved'` and `valid_until < now()`); a background sweep updates `status='expired'` with `actor_type='system'` and audit `waiver.expire`. There is no client expiry mutation endpoint. Expired/revoked waivers remain in history and never justify a current exception.
 - Authorization: request = `waiver.request`; approve = `waiver.approve` (human only); revoke = `waiver.revoke` (approver-self, or Owner/Admin).
 - Waivers never modify the original Failure, Defect or Attempt — asserted by `TestWaiverNeverMutatesTargets`.
 
@@ -1140,10 +1249,11 @@ Identifiers are byte-identical across ADRs, Domain Design, API Contracts, Execut
 | `activity.submit` | Manual Activity | submit | Project | submit a Manual Activity (assignee must hold it) | Workflow Builder, QA Operator, QA Reviewer | H | `POST .../submit` |
 | `evidence.override` | Evidence policy | override | Project | override `evidence_incomplete` with reason | QA Reviewer | H | submission / attempt completion |
 | `evidence.retention` | Evidence | retention | Project | expire or delete Evidence binary | Owner, Admin | H | `POST P/evidence/{id}/expire`, `POST P/evidence/{id}/delete` |
-| `failure.propose` | Failure | propose classification | Project | agent classification proposal | **none** (agent path only) | A | analyzer / server-side path |
-| `failure.classify` | Failure | confirm/reclassify | Project | human confirmation or reclassification | QA Reviewer | H | `POST P/failures/{f}/classifications` |
-| `defect.manage` | Defect | manage | Project | create/edit/link/transition (non-confirmation transitions) | Workflow Builder, QA Operator | H | §9 |
-| `defect.confirm` | Defect | confirm | Project | confirm, reject, defer, reopen a Defect | QA Reviewer | H | §9 |
+| `failure.propose` | Failure | propose classification | Project | agent classification proposal | **none** (agent path only) | A | `POST P/failures/{failure}/classifications` (agent path) |
+| `decision.propose` | QA Decision | propose recommendation | Project | agent recommendation draft for a QA Decision (never a final decision) | **none** (agent path only) | A | `POST P/qa-decisions/recommend` (server-side agent path) |
+| `failure.classify` | Failure | confirm/reclassify | Project | human confirmation or reclassification | QA Reviewer | H | `POST P/failures/{failure}/classifications` |
+| `defect.manage` | Defect | manage | Project | create/edit/link; edges 5, 8, 9, 10, 11 of the Defect transition matrix (confirmed→in_progress, in_progress→resolved, in_progress→deferred, resolved→closed, resolved→in_progress) | Workflow Builder, QA Operator | H | §9 |
+| `defect.confirm` | Defect | confirm | Project | edges 2, 3, 4, 6, 7, 12, 13, 14 of the Defect transition matrix (confirm, reject/defer from open or confirmed, reopen to open) | QA Reviewer | H | §9 |
 | `qa.decide` | QA Decision | decide | Project | confirm/supersede a final QA Decision (reason mandatory when superseding) | QA Reviewer | H | §10 |
 | `waiver.request` | Waiver | request | Project | request a Waiver | Workflow Builder, QA Operator, QA Reviewer | H | §11 |
 | `waiver.approve` | Waiver | approve | Project | approve a Waiver | QA Reviewer | H | §11 |
@@ -1153,7 +1263,7 @@ Identifiers are byte-identical across ADRs, Domain Design, API Contracts, Execut
 | `report.generate` | QA Report | generate | Project | preview and generate report snapshots | QA Reviewer | H | §13 |
 | `report.export` | QA Report | export | Project | export a snapshot (P1) | QA Reviewer | H | `GET P/reports/{id}/export` (P1) |
 
-**Reconciliation notes:** `qa.decide` is canonical (absorbs the old `decision.confirm`); `failure.classify` (human) and `failure.propose` (agent-only) stay distinct; `evidence.override` is its own capability (never `case.approve`); `workspace.principals` and `report.generate` are now in the registry with explicit defaults; `evidence.retention`, `requirement.manage`, `workspace.audit`, `report.export` are added because v1.2.1 referenced their operations without an identifier. No other capability identifiers are used anywhere in the package.
+**Reconciliation notes (v1.2.3):** `decision.propose` is the Agent-only capability for QA Decision recommendations (R5) — it is distinct from `failure.propose` (Failure classification proposals) and from `qa.decide` (human confirmation/supersession); `qa.decide` is canonical (absorbs the old `decision.confirm`); `failure.classify` (human) and `failure.propose` (agent-only) stay distinct; `evidence.override` is its own capability (never `case.approve`); `workspace.principals` and `report.generate` are now in the registry with explicit defaults; `evidence.retention`, `requirement.manage`, `workspace.audit`, `report.export` are added because v1.2.1 referenced their operations without an identifier. No other capability identifiers are used anywhere in the package.
 
 ### 12.2 Six-role default matrix (no blank or implicit cells)
 
@@ -1177,6 +1287,7 @@ Identifiers are byte-identical across ADRs, Domain Design, API Contracts, Execut
 | `evidence.override` | ✔ | ✔ | — | — | ✔ | — |
 | `evidence.retention` | ✔ | ✔ | — | — | — | — |
 | `failure.propose` | — (agent path only) | — (agent path only) | — (agent path only) | — (agent path only) | — (agent path only) | — (agent path only) |
+| `decision.propose` | — (agent path only) | — (agent path only) | — (agent path only) | — (agent path only) | — (agent path only) | — (agent path only) |
 | `failure.classify` | ✔ | ✔ | — | — | ✔ | — |
 | `defect.manage` | ✔ | ✔ | ✔ | ✔ | — | — |
 | `defect.confirm` | ✔ | ✔ | — | — | ✔ | — |
@@ -1193,7 +1304,7 @@ Every capability has exactly one default set and one administration rule (Owner/
 
 ## 13. QA Report snapshots and metrics (`021`) — P0-10, P0-11, P1-12
 
-### 13.1 Requirement inventory (P0-10)
+### 13.1 Requirement inventory (P0-10; immutability per v1.2.3 R7)
 
 ```sql
 CREATE TABLE requirement_inventories (
@@ -1202,18 +1313,31 @@ CREATE TABLE requirement_inventories (
   name text NOT NULL,
   source_kind text NOT NULL CHECK(source_kind IN ('import','tracker','manual_declaration')),
   source_ref text NOT NULL DEFAULT '',
-  source_version text NOT NULL,
+  source_version text NOT NULL CHECK(length(source_version) >= 1),
   scope jsonb NOT NULL DEFAULT '{}',
-  declared_complete boolean NOT NULL DEFAULT false,
+  scope_key text NOT NULL CHECK(scope_key ~ '^sha256:[0-9a-f]{64}$'),   -- sha256(canonical_json(scope))
+  declared_complete boolean NOT NULL,                                   -- explicit human declaration (requirement.manage)
   declared_by uuid NOT NULL REFERENCES principals(id),
   declared_at timestamptz NOT NULL DEFAULT now(),
-  item_count int NOT NULL DEFAULT 0,
-  digest text NOT NULL,
+  item_count int NOT NULL CHECK(item_count >= 0),
+  digest text NOT NULL CHECK(digest ~ '^sha256:[0-9a-f]{64}$'),        -- sha256(canonical_json(identity + items))
   state text NOT NULL DEFAULT 'active' CHECK(state IN ('active','superseded','invalidated')),
+  superseded_by uuid,
+  state_reason text NOT NULL DEFAULT '',
+  state_changed_by uuid REFERENCES principals(id),
+  state_changed_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(workspace, project, id),
-  FOREIGN KEY(workspace, project) REFERENCES projects(workspace, id)
+  FOREIGN KEY(workspace, project) REFERENCES projects(workspace, id),
+  FOREIGN KEY(workspace, project, superseded_by) REFERENCES requirement_inventories(workspace, project, id),
+  CHECK(superseded_by IS NULL OR superseded_by <> id),
+  CHECK(state <> 'superseded' OR superseded_by IS NOT NULL),
+  CHECK(state = 'active' OR (state_changed_at IS NOT NULL AND state_changed_by IS NOT NULL)),
+  CHECK(state = 'active' OR length(state_reason) >= 1)
 );
+CREATE UNIQUE INDEX requirement_inventories_one_active
+  ON requirement_inventories(workspace, project, source_kind, source_ref, scope_key) WHERE state = 'active';
+
 CREATE TABLE requirement_inventory_items (
   workspace uuid NOT NULL, project uuid NOT NULL,
   inventory uuid NOT NULL,
@@ -1225,11 +1349,51 @@ CREATE TABLE requirement_inventory_items (
   UNIQUE(workspace, project, inventory, source, external_id),
   FOREIGN KEY(workspace, project, inventory) REFERENCES requirement_inventories(workspace, project, id)
 );
+
+-- R7: inventory identity, content, digest, item_count and declaration are immutable;
+-- only active -> superseded|invalidated is permitted.
+CREATE FUNCTION guard_requirement_inventory_update() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.workspace <> OLD.workspace OR NEW.project <> OLD.project OR NEW.id <> OLD.id
+     OR NEW.name <> OLD.name OR NEW.source_kind <> OLD.source_kind
+     OR NEW.source_ref <> OLD.source_ref OR NEW.source_version <> OLD.source_version
+     OR NEW.scope::text <> OLD.scope::text OR NEW.scope_key <> OLD.scope_key
+     OR NEW.declared_complete <> OLD.declared_complete OR NEW.declared_by <> OLD.declared_by
+     OR NEW.declared_at <> OLD.declared_at OR NEW.item_count <> OLD.item_count
+     OR NEW.digest <> OLD.digest OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'immutable record';
+  END IF;
+  IF OLD.state <> 'active' THEN RAISE EXCEPTION 'immutable record'; END IF;
+  IF NEW.state NOT IN ('superseded','invalidated') THEN RAISE EXCEPTION 'invalid state transition'; END IF;
+  IF NEW.state = 'superseded' AND NEW.superseded_by IS NULL THEN RAISE EXCEPTION 'superseded_by required'; END IF;
+  IF NEW.state = 'invalidated' AND NEW.superseded_by IS NOT NULL THEN RAISE EXCEPTION 'invalidated has no successor'; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER requirement_inventory_guard BEFORE UPDATE ON requirement_inventories
+  FOR EACH ROW EXECUTE FUNCTION guard_requirement_inventory_update();
+CREATE TRIGGER requirement_inventory_no_delete BEFORE DELETE ON requirement_inventories
+  FOR EACH ROW EXECUTE FUNCTION reject_change();
+
+CREATE FUNCTION guard_requirement_item_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE s text;
+BEGIN
+  SELECT state INTO s FROM requirement_inventories
+   WHERE workspace=NEW.workspace AND project=NEW.project AND id=NEW.inventory;
+  IF s IS DISTINCT FROM 'active' THEN RAISE EXCEPTION 'immutable record'; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER requirement_item_insert_guard BEFORE INSERT ON requirement_inventory_items
+  FOR EACH ROW EXECUTE FUNCTION guard_requirement_item_insert();
+CREATE TRIGGER immutable_rii BEFORE UPDATE OR DELETE ON requirement_inventory_items
+  FOR EACH ROW EXECUTE FUNCTION reject_change();
 ```
 - **Complete inventory** = an inventory with `state='active'`, `declared_complete=true` (an explicit human declaration by `requirement.manage`), `item_count > 0`, a non-empty `source_version` and `digest`, and a `scope` covering the report scope. Completeness is **never inferred** from the existence of requirement links.
+- **Canonicalization and digest (R7):** `canonical_json(x)` = JSON with object keys sorted lexicographically, no insignificant whitespace, arrays in documented order; items are sorted by `req_key`; `scope_key = sha256(canonical_json(scope))`; `digest = sha256(canonical_json({source_kind, source_ref, source_version, scope_key, declared_complete, items:[{req_key, source, external_id, title, testable}]}))`; `item_count` = number of deduplicated items. The server computes `scope_key`, `item_count` and `digest` at creation; client-supplied values are rejected (422 `requirement.digest_forbidden`). Both are immutable once written.
 - **Dedup:** `req_key` is the normalized `(source, external_id)`; import rejects/merges duplicates by that key; Test Case `content.requirement_links` entries are normalized to the same key and multiple links to one requirement count once.
-- **Stale/unavailable:** an inventory is stale when `source_version` differs from the declared current source version or a newer active inventory covers the same scope (the older becomes `superseded`). A report records the inventory id, `source_version`, `digest`, `declared_complete`, `item_count` in `provenance`.
-- **M1/M2:** computed only against a complete inventory covering the scope; otherwise `value:"N/A", insufficient_data:true, reason:"requirement_inventory_incomplete"` (or `"requirement_inventory_stale"` / `"requirement_inventory_missing"`). Zero items with `declared_complete=true` → denominator 0 → N/A. Partial links never form the denominator.
+- **Immutability (R7):** inventory identity, content, declaration, `item_count` and `digest` are frozen at insert; `requirement_inventory_items` are append-only at creation (insert allowed only while the parent is `active`) and never updated or deleted. **No historical inventory content can change after a report referenced it** — the report stores `inventory:{id, source_version, digest, declared_complete, item_count}` in `provenance`.
+- **Supersession / replacement:** a new inventory for the same `(source_kind, source_ref, scope_key)` is created in one transaction: lock the old active row `FOR UPDATE`; insert the new inventory + items; `UPDATE` the old row to `state='superseded'`, `superseded_by=new.id`, `state_reason`, `state_changed_by/at`. The partial unique index allows at most one active inventory per tuple; a concurrent creator gets 409 `requirement.inventory_conflict`. The old row keeps its original content forever.
+- **Invalidation:** `POST .../invalidate` with `{"reason"}` (required) — lock the row `FOR UPDATE`; `active → invalidated`, `state_reason`, `state_changed_by/at`; audit `requirement.inventory.invalidate`; invalidated inventories remain readable but are never used for M1/M2.
+- **Stale/unavailable:** an inventory is stale when `source_version` differs from the declared current source version or it has been superseded/invalidated. **M1/M2:** computed only against an active complete inventory covering the scope; otherwise `value:"N/A", insufficient_data:true, reason:"requirement_inventory_incomplete"` (or `"requirement_inventory_stale"` / `"requirement_inventory_missing"`). Zero items with `declared_complete=true` → denominator 0 → N/A. Partial links never form the denominator.
 
 ### 13.2 Report scope, preview, immutable snapshot (P0-11, P1-12)
 
@@ -1303,7 +1467,7 @@ INSERT INTO principals(name, token_hash, disabled)
   VALUES ('torveth-system', decode(repeat('00', 32), 'hex'), true)
   ON CONFLICT (name) DO NOTHING;
 ```
-Existing rows backfill `'human'` (conservative default). `audit.actor` is a nullable FK to `principals` **[Verified]**; for human rows it is the acting principal; for agent/system rows it records the initiating principal when a request context exists, otherwise the provisioned **`torveth-system`** principal (seeded above with `disabled=true` and a token hash no token can match — it can never authenticate; system/agent rows are written only by server-side paths; client-supplied `actor_type` is ignored). The API anti-spoofing rule is in API Contracts §0.
+Existing rows backfill `'human'` (conservative default). `audit.actor` is a nullable FK to `principals` **[Verified]**; for human rows it is the acting principal; for agent/system rows it records the initiating principal when a request context exists, otherwise the provisioned **`torveth-system`** principal (seeded above with `disabled=true` and a token hash no token can match — it can never authenticate; system/agent rows are written only by server-side paths; client-supplied actor attribution fields are rejected 422 `actor.forbidden_field`). The API anti-spoofing rule is in API Contracts §0.
 
 ## 15. Idempotency (`017`)
 
@@ -1328,10 +1492,10 @@ Scope `(workspace, key)`; same key + same method/path/request hash → stored re
 | Invariant | DB constraint | Transaction / lock | Losing request | Test |
 |---|---|---|---|---|
 | Zero-or-one current Cycle per Run | `enforce_open_cycle` trigger + unique index `rca_one_revocation` | run advisory lock then cycle row lock | 409 `run.cycle_assigned` | concurrent assign ×2 |
-| Closed Cycle cannot gain/lose membership | `enforce_open_cycle` trigger (`FOR SHARE` on cycle row) | assign/revoke take cycle `FOR UPDATE`; completion holds `FOR UPDATE` | 409 `cycle.closed` | assign vs complete; revoke vs complete |
+| Closed Cycle cannot gain/lose membership | `enforce_open_cycle` trigger (`FOR SHARE` on cycle row) | global order §3.2: Task `FOR SHARE` → run advisory → cycle `FOR UPDATE` (ascending id); completion Task `FOR SHARE` → cycle `FOR UPDATE` | 409 `cycle.closed` | assign vs complete; revoke vs complete; start vs complete |
 | Cycle completion only when all member Runs terminal | — (cross-table) | completion locks cycle `FOR UPDATE`, checks `run_current_cycle` ⋈ `projections` after lock | 409 `cycle.runs_active` | assign vs complete; reassign vs complete |
 | Reassignment atomic | — | one transaction; inserts revoke then assign; both or neither | — | concurrent reassign ×2 |
-| Run start eligibility vs Task status | FK to tasks; CHECKs on tasks | run start `FOR SHARE` on task row; transitions `FOR UPDATE` | 422 `task.run_ineligible` / 409 `task.terminal` | start vs transition-to-qa_complete |
+| Run start eligibility vs Task status | FK to tasks; CHECKs on tasks | global order step 1: run start `FOR SHARE` on task row; transitions `FOR UPDATE` | 422 `task.run_ineligible` / 409 `task.terminal` | start vs transition-to-qa_complete |
 | One Execution per (Run, Case Version) | `UNIQUE(workspace, project, run, test_case, test_case_version)` | execution-ensure transaction | 200 idempotent (returns existing) | concurrent ensure |
 | At most one active Attempt | partial unique index `one_active_attempt` | execution row `FOR UPDATE` | 409 `attempt.active_exists` | concurrent retry ×2 |
 | Attempt numbering | `UNIQUE(workspace, project, test_execution, attempt_no)` | execution row `FOR UPDATE` | loser sees active → 409 | concurrent retry ×2 |

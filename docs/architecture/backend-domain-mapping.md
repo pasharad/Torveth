@@ -1,5 +1,5 @@
 # Backend Domain Mapping — Torveth
-**Status:** Backend assignment — **v1.2.2** (Remediation & Cross-Document Consistency applied; awaiting Product implementation-readiness approval — **not approved for implementation**)
+**Status:** Backend assignment — **v1.2.3** (v1.2.3 targeted consistency remediation applied; awaiting Product implementation-readiness approval — **not approved for implementation**)
 **Date:** 2026-12-29
 **Input authority:** `00-Domain-Model-Specification.md`, `01-Product-Requirements-Document.md`, `03-Backend-Agent-Brief.md`, UX Design v1.2, Backend Architecture Review v1.1, v1.2.2 remediation brief
 **Repository evidence base:** `origin/main` @ `e7f7846`
@@ -47,7 +47,7 @@ Classification key: **Existing** = implemented and compliant today **[Verified]*
 | Metrics | None | New (final report §5; `calc_version` sign-off is a Product gate) |
 | Members/permissions | `members` admin/owner/editor/viewer/removed (`004`, `016`), role-rank `authorize` | Existing storage; **Extension**: `member_grants` capability registry (design §12, ADR-005) |
 | Idempotency store | None | New: `idempotency_keys` (`017`) |
-| Requirement inventory | None | New (`021`; P0-10, ADR-018) |
+| Requirement inventory | None | New (`021`; P0-10, ADR-018; immutable content + supersession/invalidation state, R7) |
 | Task import / sync | None | New, **Deferred** P1 (integration design §3) |
 
 ## 3. Run/execution state and correctness today (verified @ `e7f7846`)

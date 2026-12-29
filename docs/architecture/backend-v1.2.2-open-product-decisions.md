@@ -1,5 +1,5 @@
 # Backend v1.2.2 — Open Product Decisions
-**Status:** v1.2.2 deliverable D — every unresolved Product decision, explicitly unresolved.
+**Status:** v1.2.2 deliverable D — every unresolved Product decision, explicitly unresolved. **v1.2.3 confirms: no decision changed status** (PD-FC-1 remains open; all nine metrics remain Draft/Pending Product Sign-off; evidence retention configured policy values, QA Decision refinements, personal profiles, configurable Task transitions and multiple same-provider integrations remain open/deferred).
 **Date:** 2026-12-29
 **Rule:** none of these decisions is marked resolved. Only Product can resolve them. The rest of the design is complete around each open item.
 

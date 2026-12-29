@@ -1,5 +1,5 @@
 # Backend v1.2.2 — Findings Matrix
-**Status:** v1.2.2 deliverable B — disposition of every P0/P1 finding from the v1.2.2 brief plus additional defects discovered in this review.
+**Status:** v1.2.2 deliverable B — disposition of every P0/P1 finding from the v1.2.2 brief plus additional defects discovered in this review. **Updated in v1.2.3:** §3 verification wording corrected (Section 4.G); `GET P/me/permissions` route; the v1.2.3 findings matrix (`backend-v1.2.3-findings-matrix.md`) supersedes this document for current status.
 **Date:** 2026-12-29
 **Evidence labels:** Document-level review · Static DDL/schema inspection · Repository behavior verified (`origin/main` @ `e7f7846`) · Proposed (design, not implemented). No PostgreSQL migration or test was executed for this documentation milestone.
 
@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|
 | P0-1 | **Resolved** | Domain Design §3.1–§3.2, §16, §17; ADR-003, ADR-017; API §2–§3; Exec §2, §9; Plan Phase 1 | `run_cycle_assignments` (+ `enforce_open_cycle`, `rca_one_revocation`, `run_current_cycle`); 409 `cycle.closed`, `cycle.runs_active`, `run.cycle_assigned`, `assignment.already_revoked`; Phase 1 concurrency tests | Transaction pseudocode + trigger DDL; static FK/column check (§17) | Trigger uses `FOR SHARE` under READ COMMITTED — documented; implementation must keep default isolation |
 | P0-2 | **Resolved** | Domain Design §2.2; API §1, §3; Exec §2; Plan Phase 1; UX Impact §2 | Task-row `FOR SHARE`; 422 `task.run_ineligible` (+`reason`); 409 `task.terminal`; matrix unit + race tests | Complete 8-row matrix; identical in four documents | none |
-| P0-3 | **Resolved** | Domain Design §12, §12.1, §12.2; ADR-005; API §0, §14; Plan Phase 1 | `member_grants.effect`; `POST W/members/{actor}/grants`; `GET W/me/permissions`; six-role authorization tests | 29-row registry + 6×29 matrix with no blanks; byte-identical IDs across docs (consistency script §3) | Existing endpoints keep role wrapper until migrated — documented, no new endpoint uses roles |
+| P0-3 | **Resolved** | Domain Design §12, §12.1, §12.2; ADR-005; API §0, §14; Plan Phase 1 | `member_grants.effect`; `POST W/members/{actor}/grants`; `GET P/me/permissions`; six-role authorization tests | 29-row registry + 6×29 matrix with no blanks; byte-identical IDs across docs (consistency script §3) | Existing endpoints keep role wrapper until migrated — documented, no new endpoint uses roles |
 | P0-4 | **Resolved** | Domain Design §4, §16; ADR-013; API §4; Plan Phase 2 | `case_review_events`/`suite_review_events` CHECK reason; `FOR UPDATE`; `expected_status`; 409 `case.review_conflict`; 422 `case.invalid_review_transition`; concurrency tests | Transition matrix + transaction pseudocode | none |
 | P0-5 | **Open — Product Decision** | Domain Design §5.5; ADR-015; API §5; Exec §4; Final Report §6; Plan Phase 2; Open Decisions §1 | Option-neutral DDL (`in_progress ⇒ final_outcome IS NULL`; `finalized ⇔ finalized_at IS NOT NULL`); all-cancelled branch/CHECK/tests deferred | Options A/B/C with DDL/API/UX/retry/metrics; recommendation A labelled Proposed — Not Ratified | Product must ratify before the all-cancelled slice is implemented; does not block other work |
 | P0-6 | **Resolved** | Domain Design §10, §16, §17; ADR-010; API §10; Plan Phase 4 | `qa_decisions(target_kind, target_id, decision_seq)`; `qa_decision_supersessions(workspace, project, target_kind, target_id, supersession_seq, …)`; composite FKs; `guard_supersession`; view `qa_current_decisions`; 409 codes | Corrected DDL + static FK check §17; concurrency + cross-target tests specified | none |
@@ -90,9 +90,9 @@ Legend: **✔** = concept stated consistently in the document (checked by readin
 | Report/Metric terminology | §0.1 + §13.2; all metrics Draft/Pending Product Sign-off | metric grep (§3) |
 | Integration terminology | Integration Design §0 | document review |
 
-## 3. Automated consistency checks (to be run on the final package)
+## 3. Automated consistency checks — status (corrected in v1.2.3, Section 4.G)
 
-The verification script `backend-v1.2.2-verify.py` (repository-external scratch, results recorded in the handoff report) checks: every backticked capability-like token is in the registry; every `P/...` endpoint's AuthZ capability exists; no migration `016`–`021` is named as a *new* migration; no evidence section names `artifacts`/`artifact_objects` as canonical; every metric name appears in Final Report §5 and Domain Design §13.2; table names referenced in FKs exist in the DDL; version labels say v1.2.2. Results: see the handoff report §7.
+**Executed (static, v1.2.2):** a scratch script checked capability registry membership for endpoint `AuthZ` tokens, migration numbers, legacy-artifact wording, metric names, version labels, and static DDL FK/column/key-set consistency (38 tables, 0 FK errors). **Not executed:** any PostgreSQL migration/DDL, any application runtime test, any OpenAPI validation (the OpenAPI file was not edited). The v1.2.2 handoff reported these static checks as executed; this section previously said "to be run" — corrected here. **v1.2.3:** the reproducible script is now `docs/architecture/backend-v1.2.3-verify.py` and its executed results are recorded in `backend-v1.2.3-final-report.md` §15; checks requiring PostgreSQL, application runtime or OpenAPI validation remain **Not Executed**.
 
 ## 4. Open items not resolved by design (explicit)
 

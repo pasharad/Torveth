@@ -1,5 +1,5 @@
 # Backend Implementation Plan — Torveth
-**Status:** Backend assignment — **v1.2.2** (Remediation & Cross-Document Consistency applied; **no implementation begins before Product's explicit implementation-readiness approval**)
+**Status:** Backend assignment — **v1.2.3** (v1.2.3 targeted consistency remediation applied; **no implementation begins before Product's explicit implementation-readiness approval**)
 **Date:** 2026-12-29
 
 ## 0. Milestone branching
@@ -28,8 +28,8 @@ Follows `internal/control/migrations/NNN_name.sql` forward-only, checksummed, si
 - **Depends on:** Product's explicit implementation-readiness approval (pending). No unresolved Product decision blocks Phase 1.
 - **Migration:** `017_tasks_cycles_grants.sql`.
 - **Domain operations:** Task create/edit/transition/reopen/archive/unarchive with the exact transition validator (Domain Design §2.1); Run-start eligibility matrix (P0-2, §2.2); Cycle lifecycle incl. completion gate (PD-RC-6) and locking protocol (P0-1, §3.2); Run–Cycle assign/reassign/revoke event APIs; `effectiveCapabilities(role, grants)` resolver + grant administration; idempotency store; typed actor/audit.
-- **API endpoints:** §1 Tasks (create/list/detail/update/transition/reopen/archive/unarchive), §2 Cycles (create/list/detail/activate/cancel/complete), §3 Runs (start extended, detail extended, `POST P/runs/{run}/cycle`, `/cycle/revoke`, `/cycle-history`, `GET P/cycles/{cycle}/runs`, cancel extended), §14 `POST W/members/{actor}/grants`, `GET W/me/permissions`, `GET W/audit` filters.
-- **Authorization:** capability-first `requireCapability` on every new endpoint (`task.manage`, `run.start`, `run.cancel`, `workspace.grants`, `workspace.read`, `workspace.audit`); `GET W/me/permissions` returns effective capabilities.
+- **API endpoints:** §1 Tasks (create/list/detail/update/transition/reopen/archive/unarchive), §2 Cycles (create/list/detail/activate/cancel/complete), §3 Runs (start extended, detail extended, `POST P/runs/{run}/cycle`, `/cycle/revoke`, `/cycle-history`, `GET P/cycles/{cycle}/runs`, cancel extended), §14 `POST W/members/{actor}/grants`, `GET P/me/permissions`, `GET W/audit` filters.
+- **Authorization:** capability-first `requireCapability` on every new endpoint (`task.manage`, `run.start`, `run.cancel`, `workspace.grants`, `workspace.read`, `workspace.audit`); `GET P/me/permissions` returns the caller's effective capabilities applicable in the project.
 - **Audit events:** `task.create|update|transition|reopen|archive|unarchive`, `cycle.create|activate|cancel|complete`, `run.start|cycle_assign|cycle_reassign|cycle_revoke|cancel|timeout`, `member.grant|member.revoke`.
 - **Concurrency guarantees:** Cycle-row lock + `enforce_open_cycle` trigger (assign vs complete, reassign vs complete, reassign ×2, revoke vs complete); Task row `FOR SHARE`/`FOR UPDATE` (run start vs transition); advisory-lock ordering (ADR-017); idempotency key replay/conflict.
 - **Unit tests:** transition matrix every edge incl. resume-from-hold and reopen; eligibility matrix every status × archived; `effectiveCapabilities` default/grant/revoke precedence; grant not-revocable for Owner/Admin; task-id normalization; cycle lock-order helper.
@@ -80,13 +80,13 @@ Follows `internal/control/migrations/NNN_name.sql` forward-only, checksummed, si
 - **Migration:** `020_quality.sql`.
 - **Domain operations:** Failure creation rules (ADR-014); classification proposal/confirm/reclassify with seq; analyzer wiring (`failure.propose` agent-only); Defect CRUD + full transition matrix + append-only confirmation history (P1-8) + resolver-validated links; QA Decision drafts + confirm + sequenced same-target supersession (P0-6); Waiver lifecycle.
 - **API endpoints:** §8 Failures, §9 Defects, §10 QA Decisions, §11 Waivers.
-- **Authorization:** `failure.propose` (agent path), `failure.classify`, `defect.manage`, `defect.confirm`, `qa.decide`, `waiver.request|approve|revoke`.
+- **Authorization:** `failure.propose` (agent path), `failure.classify`, `defect.manage`, `defect.confirm`, `decision.propose` (agent path), `qa.decide`, `waiver.request|approve|revoke`.
 - **Audit events:** `failure.record`, `classification.propose|confirm|reclassify`, `defect.create|update|confirm|reject|defer|resolve|close|reopen|transition|link|unlink`, `decision.recommend|decide`, `waiver.request|approve|revoke`.
 - **Concurrency guarantees:** failure-row lock (classification seq); defect-row lock (confirmation seq); target-row lock (decision_seq/supersession_seq, 409 `decision.supersession_conflict`); same-target composite FKs; supersession trigger; waiver state idempotency.
 - **Unit tests:** creation-rule matrix; classification transition rules; defect transition matrix (every edge, capability, reason); effective-confirmation derivation; supersession linearity; waiver CHECKs.
 - **Database integration tests:** concurrent classification; concurrent defect transitions; concurrent QA decisions on same target (one wins, loser 409 or explicit supersession); cross-target supersession rejected by FK; self-supersession rejected; double supersession rejected; equal-timestamp ordering by sequence; append-only triggers; `TestWaiverNeverMutatesTargets`.
 - **HTTP contract tests:** all §8–§11 endpoints + errors; agent-kind spoofing rejected 422.
-- **Authorization tests:** per capability incl. agent-only `failure.propose`.
+- **Authorization tests:** per capability incl. agent-only `failure.propose` and `decision.propose` (human token → 403; client actor fields → 422 `actor.forbidden_field`).
 - **OpenAPI changes:** §8–§11 + diff summary.
 - **Domain Mapping changes:** Failure/Classification/Defect/Decision/Waiver → implemented.
 
@@ -112,11 +112,11 @@ Follows `internal/control/migrations/NNN_name.sql` forward-only, checksummed, si
 
 - **Depends on:** Phases 1 & 4. Kept P1 and separate.
 - **Migration:** `022_integrations.sql`.
-- **Domain operations:** integrations registry (one **active** per provider+kind, disabled history retained — P1-9); integration jobs (poll_scan window dedup, sync_item change dedup, retry-in-place, manual refresh — P1-6); cursors; read-only Task import + shadow metadata + change history + conflict metadata (P1-10); Defect external mapping with read-only shadow sync and link-existing-only outbound (P1-7).
+- **Domain operations:** integrations registry (one **active** per provider+kind, disabled history retained — P1-9); integration jobs (poll_scan window dedup, sync_item change dedup, retry-in-place, manual refresh transaction with deterministic 200-reused/202-created response and cursor atomicity — P1-6, R8); cursors; read-only Task import + shadow metadata + change history + conflict metadata (P1-10); Defect external mapping with read-only shadow sync and link-existing-only outbound (P1-7).
 - **API endpoints:** integration config CRUD, manual refresh/retry, `POST P/tasks/import`, `POST P/tasks/{task}/refresh-source`, `POST P/defects/{defect}/link-external`, mapping reads.
 - **Authorization:** `integration.manage` (Owner/Admin only).
 - **Audit events:** `integration.create|update|disable`, `integration.refresh`, `integration.job.retry`, `task.import`, `defect.link_external`, sync conflict events (`actor_type='system'`).
-- **Concurrency guarantees:** partial unique index one active config; job dedup unique + inflight scan index; cursor monotonic update.
+- **Concurrency guarantees:** partial unique index one active config; job dedup unique + inflight scan index; integration-row lock for manual refresh (deterministic 200 reused / 202 created) and for cursor update + scan completion in one transaction (R8).
 - **Unit tests:** dedup_key construction per case; conflict detection 3-way; cursor advance; retry backoff.
 - **Database integration tests:** migration; duplicate tick returns existing job; new window runs; unchanged data no writes; new external change new job; failed job retried in place; enable second config → 409; local Task fields never overwritten.
 - **HTTP contract tests:** endpoints + 409/422/429.

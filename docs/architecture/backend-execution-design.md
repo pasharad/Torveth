@@ -1,5 +1,5 @@
 # Backend Execution Design — Torveth
-**Status:** Backend assignment — **v1.2.2** (Remediation & Cross-Document Consistency applied; awaiting Product implementation-readiness approval — **not approved for implementation**)
+**Status:** Backend assignment — **v1.2.3** (v1.2.3 targeted consistency remediation applied; awaiting Product implementation-readiness approval — **not approved for implementation**)
 **Date:** 2026-12-29
 **Scope:** Run, Test Execution, Test Attempt, retry, timeout, cancellation, evidence persistence (Brief §3.4, §7)
 **Repository evidence base:** `origin/main` @ `e7f7846`
@@ -11,7 +11,8 @@ POST P/runs (task + published version [+ cycle, timeout override], Idempotency-K
   → validate: version immutable (existing), task run-eligible (Domain Design §2.2: archived=false and
               status IN open/in_progress/ready_for_qa/in_qa; qa_complete requires explicit Reopen),
               cycle same-task & planned|active, override permitted by workflow config
-  → lock task FOR SHARE (eligibility vs concurrent transition), lock cycle FOR UPDATE (if cycle present)
+  → lock order (Domain Design §3.2, ADR-017): lock task FOR SHARE (step 1, eligibility vs concurrent
+              transition), then lock cycle FOR UPDATE (step 3) if cycle present (no run advisory lock for a new Run)
   → insert runs row (task, timeout_seconds) + projection PENDING_START
     + optional 'assigned' run_cycle_assignments event in the SAME transaction
     + audit run.start
@@ -34,9 +35,9 @@ remain the system of record (ADR-002).
 ## 2. Run ↔ Task/Cycle binding
 
 - `runs.task` is required for new runs and FK-checked (`017`); legacy runs keep `task=NULL`. `runs.timeout_seconds` set at insert only. **`runs` is never updated** (existing `pinned` trigger); cancel/timeout/orchestration reasons live in `run_events` and `projections`.
-- **Task eligibility** (P0-2): run start allowed only when `archived=false` and `status IN ('open','in_progress','ready_for_qa','in_qa')`; `qa_complete` → 422 `task.run_ineligible` (`reason:"qa_complete"`) until explicit reopen; `draft`, `on_hold`, archived → 422 with reason; `cancelled` → 409 `task.terminal`. The eligibility check is done under `SELECT ... FOR SHARE` on the task row; transitions take `FOR UPDATE`.
+- **Task eligibility** (P0-2): run start allowed only when `archived=false` and `status IN ('open','in_progress','ready_for_qa','in_qa')`; `qa_complete` → 422 `task.run_ineligible` (`reason:"qa_complete"`) until explicit reopen; `draft`, `on_hold`, archived → 422 with reason; `cancelled` → 409 `task.terminal`. The eligibility check is done under `SELECT ... FOR SHARE` on the task row (global lock order step 1, Domain Design §3.2); transitions take `FOR UPDATE` (step 1 only).
 - **Cycle membership is event-only** (ADR-003). No `runs.test_cycle` column; the current cycle derives from the unique unrevoked `assigned` event (view `run_current_cycle`).
-- **Cycle completion and assignment race (P0-1):** membership operations and Cycle completion serialize on the Cycle row (`FOR UPDATE`); the `enforce_open_cycle` trigger holds `FOR SHARE` on the Cycle row and rejects inserts into a closed Cycle. Reassignment locks source and destination Cycle rows in ascending id order. Full protocol and pseudocode: Domain Design §3.2, ADR-017.
+- **Cycle completion and assignment race (P0-1, R1):** every Run/Cycle operation follows the single global lock order — (1) Task row `FOR SHARE` (Task transitions take `FOR UPDATE` only), (2) Run membership advisory lock (assign/reassign/revoke only), (3) Cycle row(s) `FOR UPDATE` in ascending id order (source + destination for reassignment). Completion takes Task `FOR SHARE` then its Cycle row `FOR UPDATE` and checks member Runs after the lock. The `enforce_open_cycle` trigger takes `FOR SHARE` on the Cycle row and rejects inserts into a closed Cycle. Full order table, per-operation pseudocode and the 12-row concurrency scenario matrix: Domain Design §3.2, ADR-017.
 - Terminal Runs may be assigned to a Cycle (PD-RC-2). Cycle completion is blocked while any currently-assigned Run is non-terminal (PD-RC-6); the check runs in the completion transaction after the Cycle lock, against `run_current_cycle` joined to `projections` (`COMPLETED`, `FAILED`, `CANCELLED` are terminal). Completion with unresolved Failures requires explicit acknowledgment (`acknowledge_unresolved`).
 - **Run–Cycle assignment is allowed on a `qa_complete` Task** (it starts no Run and no Attempt); it is rejected only when the Task is `cancelled` or archived.
 
@@ -87,7 +88,7 @@ State machine: `queued → running → completed`; `queued|running → cancelled
 
 - **Node-level (existing):** per-node `timeout_seconds`, job lease `expires_at` with expiry sweep; expired RUNNING jobs → `OUTCOME_UNKNOWN`.
 - **Run-level (new):** `runs.timeout_seconds` (1–86400). Enforced by the reconcile loop: non-terminal projection past `started_at + timeout` → the Run-timeout transaction above (projection `FAILED`, `run_events`, active attempts cancelled, Temporal cancel).
-- **Precedence (PD-RS-6):** explicit Run override > Workflow default (`versions.config`) > no system default. Overrides accepted only when the workflow configuration permits them (422 `run.override_denied`); the run detail reports the resolved value and source.
+- **Precedence (PD-RS-6):** explicit Run override > Workflow default (`versions.config`) > none (no system default). Overrides accepted only when the workflow configuration permits them (422 `run.override_denied`); the run detail reports `{timeout_seconds, source}` with `source ∈ {"override","workflow","none"}` and `timeout_seconds: null` when `none`.
 
 ## 7. Cancellation
 

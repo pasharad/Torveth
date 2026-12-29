@@ -1,5 +1,5 @@
 # Backend Integration Design — Torveth
-**Status:** Backend assignment — **v1.2.2** (Remediation & Cross-Document Consistency applied; awaiting Product implementation-readiness approval — **not approved for implementation**)
+**Status:** Backend assignment — **v1.2.3** (v1.2.3 targeted consistency remediation applied; awaiting Product implementation-readiness approval — **not approved for implementation**)
 **Date:** 2026-12-29
 **Scope:** external Defect mapping, Task import/sync boundaries (Brief §3.5). **All P1, kept separate from the core P0 implementation** (Review §5; v1.2.2 does not expand integration scope).
 
@@ -183,6 +183,32 @@ CREATE UNIQUE INDEX integration_one_inflight_scan ON integration_jobs(workspace,
 - **Poll windows and cursors:** scheduled tick computes `window_start = to_timestamp(floor(epoch(now) / poll_interval_seconds) * poll_interval_seconds)`; the `poll_scan` reads changes since `integrations.cursor` (per provider scope), enqueues `sync_item` jobs, and advances the cursor monotonically after success. The cursor never regresses; a failed scan leaves the cursor unchanged so the next window re-reads.
 - **Error handling:** retry with exponential backoff up to a bounded attempt count; then `state='error'` (dead-letter) until an operator `POST .../retry` resets the row to `pending` (attempts preserved). Every sync attempt audited with `actor_type='system'` + integration id. Rate limits via `next_attempt_at`; manual refresh endpoint rate-limited (429 `rate_limited`).
 - Drainer in the existing control worker loop.
+
+### 5.1 Manual refresh transaction and deterministic response (v1.2.3 R8)
+
+Endpoint: `POST W/integrations/{integration}/refresh` (AuthZ `integration.manage`; body `{}`; `Idempotency-Key` honored). A unique index only rejects a conflicting insert — it does not return the existing job — so the refresh transaction serializes on the **integration row** and returns the existing in-flight job deterministically:
+
+```
+BEGIN;  -- READ COMMITTED
+1. SELECT enabled FROM integrations WHERE workspace=$1 AND id=$2 FOR UPDATE   -- serializes refresh + cursor updates
+   missing -> 404 integration.not_found
+   enabled = false -> 409 integration.disabled
+2. SELECT id, state FROM integration_jobs
+     WHERE workspace=$1 AND integration=$2 AND kind='poll_scan' AND state IN ('pending','running')
+     ORDER BY created_at, id LIMIT 1
+   if found -> COMMIT; respond 200 {"job_id": existing.id, "state": existing.state, "reused": true}
+3. INSERT INTO integration_jobs(workspace, integration, kind='poll_scan', trigger='manual',
+     window_start=now(), dedup_key='manual:' || :idempotency_key_or_request_id, state='pending')
+   -- the integration row lock (step 1) prevents a concurrent second insert; the partial unique
+   -- index integration_one_inflight_scan remains the last-line guard
+4. audit integration.refresh; COMMIT; respond 202 {"job_id": new.id, "state": "pending", "reused": false}
+```
+
+- **Concurrent active scan:** a second manual refresh blocks on the integration row lock; after the first commits it finds the pending/running job in step 2 and returns **200 `{job_id, state, reused:true}`** — never a duplicate job and never a unique-violation 500. Scheduled ticks use the same check (`SELECT ... WHERE state IN ('pending','running')`); if an in-flight scan exists they skip (no new job). If a scheduled `poll_scan` is in flight when a manual refresh arrives, the manual refresh returns that scheduled job with `reused:true`.
+- **Completed or failed previous scan:** `done` and `error` are not in-flight, so a manual refresh creates a new `poll_scan` job (202). An `error` job is retried in place via `POST .../jobs/{job}/retry` (state `error → pending`, attempts preserved), not by creating another row.
+- **Idempotency:** `Idempotency-Key` replay returns the stored 200/202 response (same `job_id`) without re-running the transaction; the manual dedup key `manual:<idempotency_key_or_request_id>` is unique per request.
+- **Cursor monotonicity and atomicity:** the drainer's scan transaction locks the integration row `FOR UPDATE`, reads `cursor`, fetches changes since the cursor, inserts `sync_item` jobs (`ON CONFLICT (workspace, integration, dedup_key) DO NOTHING`), updates `cursor` to the new watermark and marks the `poll_scan` row `done` — all in one transaction. A failure rolls back everything: the cursor is unchanged and the scan is retried in place (`attempts++`, `next_attempt_at`).
+- **Uniqueness scope:** one in-flight `poll_scan` per `(workspace, integration)` (partial unique index `integration_one_inflight_scan`); `sync_item` uniqueness is per `(workspace, integration, dedup_key)` where `dedup_key = 'item:' || change_key`; scheduled scan dedup is `poll:<window_start>`.
 
 ## 6. Explicitly out of scope for v1
 
