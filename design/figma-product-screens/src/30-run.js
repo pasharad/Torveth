@@ -40,9 +40,10 @@ function ctxRow(parent, y, label, value, sub, extra, sub2) {
   }
 }
 
-function buildRun(root) {
+async function buildRun(root) {
   root.fills = [paint(C.canvas)];
   sidebar(root, 'Runs');
+  await tick();
 
   // Header -------------------------------------------------------------------
   makeText(root, 'Page eyebrow', 'RUNS / CHECKOUT REGRESSION / R-2041', 260, 36, 700, 16, {
@@ -128,6 +129,7 @@ function buildRun(root) {
   }, { align: 'RIGHT' });
 
   // Column 1 · assessment, context, timeline ---------------------------------
+  await tick();
   const assess = card(root, 'Final QA assessment', 260, 180, 292, 150);
   makeText(assess, 'Assessment eyebrow', 'FINAL QA ASSESSMENT', 16, 13, 140, 15, {
     size: 11,
@@ -222,6 +224,7 @@ function buildRun(root) {
   });
 
   // Column 2 · test cases grouped by suite ----------------------------------
+  await tick();
   const cases = card(root, 'Test cases by suite', 566, 180, 368, 716);
   makeText(cases, 'Cases title', 'Test cases', 16, 14, 160, 26, {
     size: 19,
@@ -320,6 +323,7 @@ function buildRun(root) {
   });
 
   // Column 3 · evidence viewer ------------------------------------------------
+  await tick();
   const ev = card(root, 'Evidence viewer', 948, 180, 452, 716);
   const EX = 16;
   const EW = 420;

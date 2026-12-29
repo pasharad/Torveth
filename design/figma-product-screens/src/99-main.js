@@ -62,60 +62,92 @@ async function main() {
 
   const created = [];
   const byName = {};
-  defs.forEach(function (def) {
-    const frame = figma.createFrame();
-    page.appendChild(frame);
-    frame.name = def.name;
-    frame.resize(def.w, def.h);
-    frame.x = def.x;
-    frame.y = def.y;
-    frame.setPluginData('generator', GENERATOR);
-    frame.setPluginData('generatorVersion', GENERATOR_VERSION);
-    def.build(frame);
-    created.push(frame);
-    byName[def.name] = frame;
-  });
+  const failures = [];
+  // Build frames one at a time, yielding to Figma's event loop between each so
+  // the plugin never blocks the UI long enough to be aborted as unresponsive.
+  for (let i = 0; i < defs.length; i++) {
+    const def = defs[i];
+    await tick();
+    let frame = null;
+    try {
+      frame = figma.createFrame();
+      page.appendChild(frame);
+      frame.name = def.name;
+      frame.resize(def.w, def.h);
+      frame.x = def.x;
+      frame.y = def.y;
+      frame.setPluginData('generator', GENERATOR);
+      frame.setPluginData('generatorVersion', GENERATOR_VERSION);
+      await def.build(frame);
+      created.push(frame);
+      byName[def.name] = frame;
+    } catch (e) {
+      failures.push(def.name + ': ' + String(e && e.message ? e.message : e));
+      // Keep a visible marker so a partial run is self-explanatory on canvas.
+      try {
+        if (frame) {
+          const msg = figma.createText();
+          frame.appendChild(msg);
+          msg.fontName = { family: 'Inter', style: 'Regular' };
+          msg.fontSize = 20;
+          msg.characters = 'BUILD ERROR in ' + def.name + '\n' + String(e);
+          msg.x = 40;
+          msg.y = 40;
+          created.push(frame);
+          byName[def.name] = frame;
+        }
+      } catch (e2) {
+        // Marker is optional; the frame is dropped if it cannot be annotated.
+      }
+    }
+    if (typeof figma.notify === 'function') {
+      figma.notify('Building ' + (i + 1) + '/' + defs.length + ' · ' + def.name, { timeout: 1000 });
+    }
+  }
 
-  // Second pass: resolve prototype wiring destinations by frame name. The
-  // wire() helper stored destinationNodeName; now that all frames exist we can
-  // point reactions at real node ids. Best-effort: skipped when the Figma
-  // version does not support prototype node reactions from plugins.
+  // Second pass: resolve prototype wiring destinations by frame name. Each
+  // wired node recorded its target in plugin data; now that all frames exist we
+  // point reactions at real node ids via setReactionsAsync. Best-effort.
   let wired = 0;
   try {
-    created.forEach(function (frame) {
+    for (let f = 0; f < created.length; f++) {
+      const frame = created[f];
       const stack = [frame];
       while (stack.length) {
         const n = stack.pop();
-        if (n.reactions && n.reactions.length && n.reactions[0].action && n.reactions[0].action.destinationNodeName) {
-          const target = byName[n.reactions[0].action.destinationNodeName];
+        const targetName = typeof n.getPluginData === 'function' ? n.getPluginData('wireTo') : '';
+        if (targetName) {
+          const target = byName[targetName];
           if (target) {
-            n.reactions = [
-              {
-                action: { type: 'NODE', destinationId: target.id, navigation: 'NAVIGATE', transition: null, preserveScrollPosition: true },
-                trigger: { type: 'ON_CLICK' },
-              },
-            ];
+            await applyWire(n, target.id, (typeof n.getPluginData === 'function' ? n.getPluginData('wireNav') : '') || 'NAVIGATE');
             wired++;
-          } else {
-            n.reactions = [];
           }
         }
         for (let i = 0; i < n.children.length; i++) stack.push(n.children[i]);
       }
-    });
+      await tick();
+    }
   } catch (e) {
-    wired = 0;
+    // Wiring is non-essential; the frames themselves are already created.
   }
 
-  if (typeof figma.viewport !== 'undefined' && figma.viewport.scrollAndZoomIntoView) {
-    figma.viewport.scrollAndZoomIntoView(created);
+  try {
+    if (typeof figma.viewport !== 'undefined' && figma.viewport.scrollAndZoomIntoView) {
+      figma.viewport.scrollAndZoomIntoView(created);
+    }
+  } catch (e) {
+    // Viewport framing is cosmetic.
   }
-  return { frames: created.length, wired: wired };
+  return { frames: created.length, wired: wired, failures: failures };
 }
 
 main().then(function (result) {
   if (typeof figma.notify === 'function') {
-    figma.notify('Torveth product screens ready on “' + PAGE_NAME + '” (' + result.frames + ' frames, ' + result.wired + ' prototype links). Existing pages were not changed.');
+    let msg = 'Torveth product screens ready on “' + PAGE_NAME + '” (' + result.frames + ' frames, ' + result.wired + ' prototype links). Existing pages were not changed.';
+    if (result.failures && result.failures.length) {
+      msg += ' ' + result.failures.length + ' frame(s) failed: ' + result.failures.join(' · ');
+    }
+    figma.notify(msg, { error: !!(result.failures && result.failures.length) });
   }
   figma.closePlugin();
 }).catch(function (err) {

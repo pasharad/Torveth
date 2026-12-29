@@ -60,6 +60,10 @@ class Node {
   set reactions(v) {
     this._reactions = v;
   }
+  setReactionsAsync(reactions) {
+    this._reactions = reactions;
+    return Promise.resolve();
+  }
 }
 
 class TextNode extends Node {

@@ -84,9 +84,10 @@ function textareaField(parent, x, y, w, h, label, value) {
   return box;
 }
 
-function buildWorkbench(root) {
+async function buildWorkbench(root) {
   root.fills = [paint(C.canvas)];
   sidebar(root, 'Projects');
+  await tick();
 
   makeText(root, 'Page eyebrow', 'PROJECTS / CHECKOUT REGRESSION', 260, 40, 760, 16, {
     size: 12,
@@ -110,6 +111,7 @@ function buildWorkbench(root) {
   button(root, 1302, 68, 98, 42, 'New task', 'primary');
 
   // Journey strip ------------------------------------------------------------
+  await tick();
   const journey = card(root, 'Task journey', 260, 152, 740, 62);
   makeText(journey, 'Journey eyebrow', 'TASK JOURNEY', 14, 11, 200, 15, {
     size: 11,
@@ -155,6 +157,7 @@ function buildWorkbench(root) {
   });
 
   // Task list ----------------------------------------------------------------
+  await tick();
   const tasks = card(root, 'Task list', 260, 226, 740, 396);
   makeText(tasks, 'Task list title', 'Tasks', 18, 15, 60, 26, {
     size: 19,
@@ -283,6 +286,7 @@ function buildWorkbench(root) {
   });
 
   // Recent activity ----------------------------------------------------------
+  await tick();
   const activity = card(root, 'Recent activity', 260, 634, 740, 226);
   makeText(activity, 'Activity title', 'Recent activity', 18, 15, 200, 26, {
     size: 19,
@@ -328,6 +332,7 @@ function buildWorkbench(root) {
   });
 
   // Task intake panel --------------------------------------------------------
+  await tick();
   const panel = card(root, 'Task intake', 1020, 152, 380, 732);
   makeText(panel, 'Intake title', 'Task intake', 18, 14, 240, 26, {
     size: 19,

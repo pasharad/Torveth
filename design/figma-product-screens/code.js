@@ -456,18 +456,49 @@ function tooltip(parent, x, y, w, text, opt) {
   return tip;
 }
 
-// Prototype reaction helper: marks a node as a prototype hotspot to a target.
+// Yield to Figma's event loop so the plugin never blocks the UI long enough to
+// be killed as "unresponsive". Long synchronous runs are the top cause of
+// mid-build plugin aborts in Figma Desktop.
+function tick() {
+  return new Promise(function (resolve) {
+    if (typeof setTimeout === 'function') setTimeout(resolve, 0);
+    else resolve();
+  });
+}
+
+// Apply a single ON_CLICK -> navigate reaction to a node. Prefers the async
+// setter (required under documentAccess:"dynamic-page"); falls back to a
+// guarded direct assignment for older API surfaces.
+function applyWire(node, destinationId, nav) {
+  var reaction = [
+    {
+      action: { type: 'NODE', destinationId: destinationId, navigation: nav || 'NAVIGATE', transition: null, preserveScrollPosition: true },
+      trigger: { type: 'ON_CLICK' },
+    },
+  ];
+  if (typeof node.setReactionsAsync === 'function') {
+    return node.setReactionsAsync(reaction);
+  }
+  try {
+    node.reactions = reaction;
+  } catch (e) {
+    // Read-only reactions on this API version: skip wiring rather than fail.
+  }
+  return Promise.resolve();
+}
+
+// Prototype reaction helper. Under documentAccess:"dynamic-page" the
+// `reactions` property is read-only, so we cannot assign a reaction here.
+// Instead we record the intended destination in plugin data; the second pass
+// in 99-main.js resolves it to a real node id and applies it with
+// setReactionsAsync (or a guarded direct assignment on older API versions).
 function wire(node, targetName, opt) {
   opt = opt || {};
   try {
-    node.reactions = [
-      {
-        action: { type: 'NODE', destinationId: null, destinationNodeName: targetName, navigation: opt.nav || 'NAVIGATE', transition: opt.transition || null, preserveScrollPosition: true },
-        trigger: { type: 'ON_CLICK' },
-      },
-    ];
+    node.setPluginData('wireTo', targetName);
+    node.setPluginData('wireNav', opt.nav || 'NAVIGATE');
   } catch (e) {
-    // Reactions are best-effort: the mock and some Figma versions may reject.
+    // Plugin data is best-effort; wiring is non-essential to the design.
   }
   return node;
 }
@@ -687,9 +718,10 @@ function textareaField(parent, x, y, w, h, label, value) {
   return box;
 }
 
-function buildWorkbench(root) {
+async function buildWorkbench(root) {
   root.fills = [paint(C.canvas)];
   sidebar(root, 'Projects');
+  await tick();
 
   makeText(root, 'Page eyebrow', 'PROJECTS / CHECKOUT REGRESSION', 260, 40, 760, 16, {
     size: 12,
@@ -713,6 +745,7 @@ function buildWorkbench(root) {
   button(root, 1302, 68, 98, 42, 'New task', 'primary');
 
   // Journey strip ------------------------------------------------------------
+  await tick();
   const journey = card(root, 'Task journey', 260, 152, 740, 62);
   makeText(journey, 'Journey eyebrow', 'TASK JOURNEY', 14, 11, 200, 15, {
     size: 11,
@@ -758,6 +791,7 @@ function buildWorkbench(root) {
   });
 
   // Task list ----------------------------------------------------------------
+  await tick();
   const tasks = card(root, 'Task list', 260, 226, 740, 396);
   makeText(tasks, 'Task list title', 'Tasks', 18, 15, 60, 26, {
     size: 19,
@@ -886,6 +920,7 @@ function buildWorkbench(root) {
   });
 
   // Recent activity ----------------------------------------------------------
+  await tick();
   const activity = card(root, 'Recent activity', 260, 634, 740, 226);
   makeText(activity, 'Activity title', 'Recent activity', 18, 15, 200, 26, {
     size: 19,
@@ -931,6 +966,7 @@ function buildWorkbench(root) {
   });
 
   // Task intake panel --------------------------------------------------------
+  await tick();
   const panel = card(root, 'Task intake', 1020, 152, 380, 732);
   makeText(panel, 'Intake title', 'Task intake', 18, 14, 240, 26, {
     size: 19,
@@ -1492,9 +1528,10 @@ function paletteNote(parent, x, y, w, body, eyebrow) {
   return { frame: box, h: h };
 }
 
-function buildBuilder(root) {
+async function buildBuilder(root) {
   root.fills = [paint(C.canvas)];
   sidebar(root, 'Workflows');
+  await tick();
 
   // Top bar ------------------------------------------------------------------
   const top = makeFrame(root, 'Workflow header', 220, 0, 1220, 76, { fill: C.surface });
@@ -1529,6 +1566,7 @@ function buildBuilder(root) {
   wire(publishBtn, '13.2M · Publish & conflict dialogs');
 
   // Node palette — three equal activity groups -------------------------------
+  await tick();
   const palette = makeFrame(root, 'Node palette', 220, 76, 224, 824, { fill: C.surface });
   makeRect(palette, 'Palette border', 223, 0, 1, 824, C.border);
   makeText(palette, 'Palette eyebrow', 'NODE PALETTE', 16, 16, 190, 15, {
@@ -1613,6 +1651,7 @@ function buildBuilder(root) {
   });
 
   // Canvas -------------------------------------------------------------------
+  await tick();
   const canvas = card(root, 'Workflow canvas', 464, 96, 636, 474, { radius: 14 });
   makeText(canvas, 'Canvas eyebrow', 'DRAFT V3 · CANVAS', 18, 13, 260, 15, {
     size: 11,
@@ -1684,6 +1723,7 @@ function buildBuilder(root) {
   flowNode(canvas, 208, 398, 'REPORTING', 'Publish QA summary');
 
   // Validation feedback ------------------------------------------------------
+  await tick();
   const validation = card(root, 'Validation feedback', 464, 582, 636, 140);
   makeText(validation, 'Validation title', 'Validation', 14, 12, 140, 19, {
     size: 14,
@@ -1717,6 +1757,7 @@ function buildBuilder(root) {
   });
 
   // Version history ----------------------------------------------------------
+  await tick();
   const history = card(root, 'Version history', 464, 732, 636, 158);
   makeText(history, 'History title', 'Version history', 14, 12, 180, 19, {
     size: 14,
@@ -1764,6 +1805,7 @@ function buildBuilder(root) {
   });
 
   // Inspector ----------------------------------------------------------------
+  await tick();
   const inspector = makeFrame(root, 'Node inspector', 1120, 76, 320, 824, { fill: C.surface, clip: true });
   makeRect(inspector, 'Inspector border', 0, 0, 1, 824, C.border);
   const IX = 24;
@@ -2219,9 +2261,10 @@ function ctxRow(parent, y, label, value, sub, extra, sub2) {
   }
 }
 
-function buildRun(root) {
+async function buildRun(root) {
   root.fills = [paint(C.canvas)];
   sidebar(root, 'Runs');
+  await tick();
 
   // Header -------------------------------------------------------------------
   makeText(root, 'Page eyebrow', 'RUNS / CHECKOUT REGRESSION / R-2041', 260, 36, 700, 16, {
@@ -2307,6 +2350,7 @@ function buildRun(root) {
   }, { align: 'RIGHT' });
 
   // Column 1 · assessment, context, timeline ---------------------------------
+  await tick();
   const assess = card(root, 'Final QA assessment', 260, 180, 292, 150);
   makeText(assess, 'Assessment eyebrow', 'FINAL QA ASSESSMENT', 16, 13, 140, 15, {
     size: 11,
@@ -2401,6 +2445,7 @@ function buildRun(root) {
   });
 
   // Column 2 · test cases grouped by suite ----------------------------------
+  await tick();
   const cases = card(root, 'Test cases by suite', 566, 180, 368, 716);
   makeText(cases, 'Cases title', 'Test cases', 16, 14, 160, 26, {
     size: 19,
@@ -2499,6 +2544,7 @@ function buildRun(root) {
   });
 
   // Column 3 · evidence viewer ------------------------------------------------
+  await tick();
   const ev = card(root, 'Evidence viewer', 948, 180, 452, 716);
   const EX = 16;
   const EW = 420;
@@ -3123,60 +3169,92 @@ async function main() {
 
   const created = [];
   const byName = {};
-  defs.forEach(function (def) {
-    const frame = figma.createFrame();
-    page.appendChild(frame);
-    frame.name = def.name;
-    frame.resize(def.w, def.h);
-    frame.x = def.x;
-    frame.y = def.y;
-    frame.setPluginData('generator', GENERATOR);
-    frame.setPluginData('generatorVersion', GENERATOR_VERSION);
-    def.build(frame);
-    created.push(frame);
-    byName[def.name] = frame;
-  });
+  const failures = [];
+  // Build frames one at a time, yielding to Figma's event loop between each so
+  // the plugin never blocks the UI long enough to be aborted as unresponsive.
+  for (let i = 0; i < defs.length; i++) {
+    const def = defs[i];
+    await tick();
+    let frame = null;
+    try {
+      frame = figma.createFrame();
+      page.appendChild(frame);
+      frame.name = def.name;
+      frame.resize(def.w, def.h);
+      frame.x = def.x;
+      frame.y = def.y;
+      frame.setPluginData('generator', GENERATOR);
+      frame.setPluginData('generatorVersion', GENERATOR_VERSION);
+      await def.build(frame);
+      created.push(frame);
+      byName[def.name] = frame;
+    } catch (e) {
+      failures.push(def.name + ': ' + String(e && e.message ? e.message : e));
+      // Keep a visible marker so a partial run is self-explanatory on canvas.
+      try {
+        if (frame) {
+          const msg = figma.createText();
+          frame.appendChild(msg);
+          msg.fontName = { family: 'Inter', style: 'Regular' };
+          msg.fontSize = 20;
+          msg.characters = 'BUILD ERROR in ' + def.name + '\n' + String(e);
+          msg.x = 40;
+          msg.y = 40;
+          created.push(frame);
+          byName[def.name] = frame;
+        }
+      } catch (e2) {
+        // Marker is optional; the frame is dropped if it cannot be annotated.
+      }
+    }
+    if (typeof figma.notify === 'function') {
+      figma.notify('Building ' + (i + 1) + '/' + defs.length + ' · ' + def.name, { timeout: 1000 });
+    }
+  }
 
-  // Second pass: resolve prototype wiring destinations by frame name. The
-  // wire() helper stored destinationNodeName; now that all frames exist we can
-  // point reactions at real node ids. Best-effort: skipped when the Figma
-  // version does not support prototype node reactions from plugins.
+  // Second pass: resolve prototype wiring destinations by frame name. Each
+  // wired node recorded its target in plugin data; now that all frames exist we
+  // point reactions at real node ids via setReactionsAsync. Best-effort.
   let wired = 0;
   try {
-    created.forEach(function (frame) {
+    for (let f = 0; f < created.length; f++) {
+      const frame = created[f];
       const stack = [frame];
       while (stack.length) {
         const n = stack.pop();
-        if (n.reactions && n.reactions.length && n.reactions[0].action && n.reactions[0].action.destinationNodeName) {
-          const target = byName[n.reactions[0].action.destinationNodeName];
+        const targetName = typeof n.getPluginData === 'function' ? n.getPluginData('wireTo') : '';
+        if (targetName) {
+          const target = byName[targetName];
           if (target) {
-            n.reactions = [
-              {
-                action: { type: 'NODE', destinationId: target.id, navigation: 'NAVIGATE', transition: null, preserveScrollPosition: true },
-                trigger: { type: 'ON_CLICK' },
-              },
-            ];
+            await applyWire(n, target.id, (typeof n.getPluginData === 'function' ? n.getPluginData('wireNav') : '') || 'NAVIGATE');
             wired++;
-          } else {
-            n.reactions = [];
           }
         }
         for (let i = 0; i < n.children.length; i++) stack.push(n.children[i]);
       }
-    });
+      await tick();
+    }
   } catch (e) {
-    wired = 0;
+    // Wiring is non-essential; the frames themselves are already created.
   }
 
-  if (typeof figma.viewport !== 'undefined' && figma.viewport.scrollAndZoomIntoView) {
-    figma.viewport.scrollAndZoomIntoView(created);
+  try {
+    if (typeof figma.viewport !== 'undefined' && figma.viewport.scrollAndZoomIntoView) {
+      figma.viewport.scrollAndZoomIntoView(created);
+    }
+  } catch (e) {
+    // Viewport framing is cosmetic.
   }
-  return { frames: created.length, wired: wired };
+  return { frames: created.length, wired: wired, failures: failures };
 }
 
 main().then(function (result) {
   if (typeof figma.notify === 'function') {
-    figma.notify('Torveth product screens ready on “' + PAGE_NAME + '” (' + result.frames + ' frames, ' + result.wired + ' prototype links). Existing pages were not changed.');
+    let msg = 'Torveth product screens ready on “' + PAGE_NAME + '” (' + result.frames + ' frames, ' + result.wired + ' prototype links). Existing pages were not changed.';
+    if (result.failures && result.failures.length) {
+      msg += ' ' + result.failures.length + ' frame(s) failed: ' + result.failures.join(' · ');
+    }
+    figma.notify(msg, { error: !!(result.failures && result.failures.length) });
   }
   figma.closePlugin();
 }).catch(function (err) {

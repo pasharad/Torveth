@@ -50,7 +50,9 @@ assert.ok(!/https?:\/\//i.test(code), 'Plugin must not reference external URLs')
 // First run ------------------------------------------------------------------
 const mock = new MockFigma({ existingFrames: ['08.1 · Create project', '08.4 · Test evidence'] });
 await mock.run(code);
-assert.deepEqual(mock.notifications.map((n) => n.opts.error || false), [false]);
+assert.ok(mock.notifications.length >= 1, 'completion is announced');
+assert.ok(mock.notifications.every((n) => (n.opts.error || false) === false), 'no error notifications on a clean run');
+assert.match(mock.notifications[mock.notifications.length - 1].msg, /ready on/, 'final toast reports success');
 assert.equal(mock.root.children.length, 2, 'Only one new page is created');
 const existingPage = mock.root.children[0];
 assert.equal(existingPage.name, 'Page 1');

@@ -101,9 +101,10 @@ function paletteNote(parent, x, y, w, body, eyebrow) {
   return { frame: box, h: h };
 }
 
-function buildBuilder(root) {
+async function buildBuilder(root) {
   root.fills = [paint(C.canvas)];
   sidebar(root, 'Workflows');
+  await tick();
 
   // Top bar ------------------------------------------------------------------
   const top = makeFrame(root, 'Workflow header', 220, 0, 1220, 76, { fill: C.surface });
@@ -138,6 +139,7 @@ function buildBuilder(root) {
   wire(publishBtn, '13.2M · Publish & conflict dialogs');
 
   // Node palette — three equal activity groups -------------------------------
+  await tick();
   const palette = makeFrame(root, 'Node palette', 220, 76, 224, 824, { fill: C.surface });
   makeRect(palette, 'Palette border', 223, 0, 1, 824, C.border);
   makeText(palette, 'Palette eyebrow', 'NODE PALETTE', 16, 16, 190, 15, {
@@ -222,6 +224,7 @@ function buildBuilder(root) {
   });
 
   // Canvas -------------------------------------------------------------------
+  await tick();
   const canvas = card(root, 'Workflow canvas', 464, 96, 636, 474, { radius: 14 });
   makeText(canvas, 'Canvas eyebrow', 'DRAFT V3 · CANVAS', 18, 13, 260, 15, {
     size: 11,
@@ -293,6 +296,7 @@ function buildBuilder(root) {
   flowNode(canvas, 208, 398, 'REPORTING', 'Publish QA summary');
 
   // Validation feedback ------------------------------------------------------
+  await tick();
   const validation = card(root, 'Validation feedback', 464, 582, 636, 140);
   makeText(validation, 'Validation title', 'Validation', 14, 12, 140, 19, {
     size: 14,
@@ -326,6 +330,7 @@ function buildBuilder(root) {
   });
 
   // Version history ----------------------------------------------------------
+  await tick();
   const history = card(root, 'Version history', 464, 732, 636, 158);
   makeText(history, 'History title', 'Version history', 14, 12, 180, 19, {
     size: 14,
@@ -373,6 +378,7 @@ function buildBuilder(root) {
   });
 
   // Inspector ----------------------------------------------------------------
+  await tick();
   const inspector = makeFrame(root, 'Node inspector', 1120, 76, 320, 824, { fill: C.surface, clip: true });
   makeRect(inspector, 'Inspector border', 0, 0, 1, 824, C.border);
   const IX = 24;

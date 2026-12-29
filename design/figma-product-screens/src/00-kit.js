@@ -450,18 +450,49 @@ function tooltip(parent, x, y, w, text, opt) {
   return tip;
 }
 
-// Prototype reaction helper: marks a node as a prototype hotspot to a target.
+// Yield to Figma's event loop so the plugin never blocks the UI long enough to
+// be killed as "unresponsive". Long synchronous runs are the top cause of
+// mid-build plugin aborts in Figma Desktop.
+function tick() {
+  return new Promise(function (resolve) {
+    if (typeof setTimeout === 'function') setTimeout(resolve, 0);
+    else resolve();
+  });
+}
+
+// Apply a single ON_CLICK -> navigate reaction to a node. Prefers the async
+// setter (required under documentAccess:"dynamic-page"); falls back to a
+// guarded direct assignment for older API surfaces.
+function applyWire(node, destinationId, nav) {
+  var reaction = [
+    {
+      action: { type: 'NODE', destinationId: destinationId, navigation: nav || 'NAVIGATE', transition: null, preserveScrollPosition: true },
+      trigger: { type: 'ON_CLICK' },
+    },
+  ];
+  if (typeof node.setReactionsAsync === 'function') {
+    return node.setReactionsAsync(reaction);
+  }
+  try {
+    node.reactions = reaction;
+  } catch (e) {
+    // Read-only reactions on this API version: skip wiring rather than fail.
+  }
+  return Promise.resolve();
+}
+
+// Prototype reaction helper. Under documentAccess:"dynamic-page" the
+// `reactions` property is read-only, so we cannot assign a reaction here.
+// Instead we record the intended destination in plugin data; the second pass
+// in 99-main.js resolves it to a real node id and applies it with
+// setReactionsAsync (or a guarded direct assignment on older API versions).
 function wire(node, targetName, opt) {
   opt = opt || {};
   try {
-    node.reactions = [
-      {
-        action: { type: 'NODE', destinationId: null, destinationNodeName: targetName, navigation: opt.nav || 'NAVIGATE', transition: opt.transition || null, preserveScrollPosition: true },
-        trigger: { type: 'ON_CLICK' },
-      },
-    ];
+    node.setPluginData('wireTo', targetName);
+    node.setPluginData('wireNav', opt.nav || 'NAVIGATE');
   } catch (e) {
-    // Reactions are best-effort: the mock and some Figma versions may reject.
+    // Plugin data is best-effort; wiring is non-essential to the design.
   }
   return node;
 }
