@@ -1,5 +1,5 @@
 # Backend Final Report — Requirement Classification
-**Status:** Backend assignment — v1.2 (final specification corrections; pending Product implementation-readiness review)
+**Status:** Backend assignment — v1.2.1 (Final Product Corrections applied; awaiting Product implementation-readiness approval)
 **Date:** 2026-12-29
 **Inputs:** Domain Model Specification v1.0, PRD v1.0, Backend Agent Brief v1.0, Backend Architecture Review v1.1
 **Repository evidence base:** `origin/main` @ `e7f7846`
@@ -16,7 +16,7 @@ Classification key (Review §7): **Existing** = implemented and compliant today 
 | 4 | Run in 0..1 Cycle, assignable later incl. terminal runs | New | Append-only `run_cycle_assignments` events (ADR-003, PD-RC-1…8). |
 | 5 | Test Case/Suite persistent Project assets | New | Ephemeral typed outputs only today (`v4_types.go`, `step_outputs`). Design §4. |
 | 6 | Case versions immutable once used | New | Trigger-protected version rows + execution FK (design §4/§5). |
-| 7 | Test Execution binds case version ↔ run | New | Design §5, `UNIQUE(run,test_case)`. |
+| 7 | Test Execution binds case version ↔ run | New | Design §5, `UNIQUE(run,test_case,test_case_version)` — one logical Execution per concrete Test Case Version per Run (Product P0-2); multiple suite memberships deduplicate to the same execution. |
 | 8 | Attempt persisted; retry = new Attempt | New | Transient gateway `AttemptId` only today (`internal/fixture/gateway.go`). Design §5. |
 | 9 | Orchestration retry ≠ Attempt retry | Existing (Temporal) + New (Attempt retry) | Temporal retries exist (`dag.go:220`) and stay technical (PD-RS-5); automatic run-level retry removed (PD-RS-3/4, ADR-012). |
 | 10 | Run completion ≠ QA Pass | Existing | Projection states are orchestration-only; no quality inference anywhere in `reconcile.go`. QA Decision remains a separate new entity. |
@@ -64,11 +64,20 @@ Classification key (Review §7): **Existing** = implemented and compliant today 
 
 ## 4. Security & governance (Brief §8)
 
-Workspace/Project boundaries: Existing. Credential encryption + plaintext drop: Existing (`migrations/011/012`). Secrets never in payloads: Existing (hashes only). Viewer read-only: Existing. Decision/Waiver explicit permissions: New grants (`decision.confirm`, `waiver.approve` — QA Reviewer+). Scoped auditable integration tokens: Deferred (P1). Actor-type audit: Extension (design §14).
+Workspace/Project boundaries: Existing. Credential encryption + plaintext drop: Existing (`migrations/011/012`). Secrets never in payloads: Existing (hashes only). Viewer read-only: Existing. Decision/Waiver explicit permissions: New grants (`qa.decide`, `waiver.approve` — QA Reviewer+). Scoped auditable integration tokens: Deferred (P1). Actor-type audit: Extension (design §14).
 
 ## 5. Metrics — full specifications (Review §H)
 
-All metrics: New. Every response carries `{value, numerator, denominator, scope, exclusions, time_window, calc_version}`; insufficient data (denominator 0 or required relationship missing) → `value:"N/A", insufficient_data:true` — never 0. `calc_version = "metrics-v1"`; bumps on any formula change. Formula sign-off from Product is a gate before Phase 5 completion.
+All metrics: New. Every response carries `{value, numerator, denominator, scope, exclusions, time_window, calc_version}`; insufficient data (denominator 0 or required relationship missing) → `value:"N/A", insufficient_data:true` — never 0.
+
+**Implementation gate (Product correction P1-9 — infrastructure is separable from formula freeze):** metric **infrastructure** (snapshot persistence, metadata envelopes, N/A semantics, report generation) may be built and metric snapshots/metadata may be prepared in Phase 5, but **no `calc_version` is frozen and no formula is considered final before Product signs off**. Until sign-off, computed values are emitted with `calc_version = "metrics-draft-N"` (monotonically bumped draft tag) and are explicitly not contractually stable. The gate applies to formula semantics only, not to the persistence layer.
+
+**Exact definitions used by the formulas (subject to the same sign-off):**
+- **Valid execution** — an execution with ≥1 **completed** attempt (any outcome); used by M2/M4/M9 denominators. Cancelled-only executions are not valid executions (see PD-FC-1 for their finality treatment).
+- **Comparable executions (M8)** — executions of the **same `(test_case, version)`** across different Runs within the time window, each with ≥1 completed attempt; outcome comparison uses the finalized outcome (or latest-completed while in progress).
+- **Retry recovery (M7)** — an execution whose attempt history contains a completed `failed` attempt followed (higher attempt_no) by a completed `passed` attempt; numerator counts distinct such cases; retries after `error` never count.
+- **Evidence completeness (M6)** — among completed attempts on cases with `evidence_policy='required'`, the fraction having all required evidence kinds linked at `scope_kind='attempt'`; numerator/denominator are attempt-level, exclusion = policies ≠ required.
+- **Defect Yield (M9)** — distinct defects with an **effective confirmation at report-snapshot time** (`confirmed_at IS NOT NULL`, confirmation not subsequently revoked by rejection/deferral, derived from `defect_confirmation_history`); denominator = distinct cases with ≥1 valid execution.
 
 | # | Metric | Formula (numerator / denominator) | Required data / relationships | Exclusions | Zero-denominator behavior |
 |---|---|---|---|---|---|
@@ -80,13 +89,13 @@ All metrics: New. Every response carries `{value, numerator, denominator, scope,
 | M6 | Evidence Completeness | results with all required evidence / results requiring evidence ×100 | attempts where case `evidence_policy='required'`, joined to `evidence(scope='attempt')` | cases with policy ≠ required | N/A |
 | M7 | Retry Recovery Rate | cases moved from valid Fail to Pass after retry / cases retried after valid Fail ×100 | attempt histories: execution had a completed 'failed' attempt, later a 'passed' attempt | retries after 'error'; non-completed attempts | N/A |
 | M8 | Flaky Test Rate | cases with inconsistent outcomes across comparable executions / cases with ≥2 comparable executions ×100 | executions of same case across runs within window; comparable = same version, completed | single-execution cases | N/A |
-| M9 | Defect Yield | **unique confirmed Defects** / executed Test Cases ×100 | distinct defects with an effective confirmation (`confirmed_at IS NOT NULL` and not rejected thereafter, per `defect_confirmation_history`) / distinct cases with ≥1 completed attempt | unconfirmed defects; rejected-after-confirm defects; duplicate-defect inflation impossible (unique count) | N/A |
+| M9 | Defect Yield | **unique confirmed Defects** / executed Test Cases ×100 | distinct defects with an **effective confirmation at report-snapshot time** — `confirmed_at IS NOT NULL` and the confirmation not subsequently revoked by a rejection/deferral transition (derived from `defect_confirmation_history`) / distinct cases with ≥1 completed attempt | unconfirmed defects; previously-confirmed-then-rejected/deferred defects; duplicate-defect inflation impossible (unique count) | N/A |
 
 Executable test cases (implementation plan Phase 5): zero denominators → N/A; Error exclusion (error-only execution never enters M5 denominators); retry recovery (M7 counts fail→pass, not error→pass); flakiness (M8 inconsistent outcomes detection); unique confirmed defect counting (M9 with one defect linked to many failures counts once; unconfirmed defect counts zero).
 
 ## 6. Requires Product decision (consolidated, post-review)
 
-1. Metric formula sign-off before `metrics-v1` freezes (Phase 5 gate).
+1. Metric formula sign-off before `calc_version` freezes (Phase 5 gate; **infrastructure and draft snapshots may proceed with `metrics-draft-N` tags — only the freeze is gated**, P1-9).
 2. Evidence retention **configured policy values, administrative controls and legal-deletion requirements** — the unconfigured behavior is settled (no automatic 7-day expiry, Review v1.2 §5); only what a configured policy should contain remains open.
 3. QA Decision reopen/supersession refinements beyond the ratified append-only baseline (Domain Model §9.4 residue).
 4. Personal vs Workspace Model Profiles (PRD §9.9) — deferred, not designed here.

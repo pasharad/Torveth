@@ -1,5 +1,5 @@
 # Backend API Contracts — Torveth
-**Status:** Backend assignment — v1.2 (final specification corrections; pending Product implementation-readiness review)
+**Status:** Backend assignment — v1.2.1 (Final Product Corrections applied; awaiting Product implementation-readiness approval)
 **Date:** 2026-12-29
 **Scope:** new endpoints layered onto the existing `docs/control.openapi.yaml` (v0.7.0) conventions: Bearer auth, `/v1` prefix, workspace/project path scoping, `X-Request-ID`, errors `{error, request_id}`, JSON bodies ≤1 MiB, HTTP 200 success. The live OpenAPI file is **not** edited in this milestone (Review §7); these contracts are the review artifact and the source for the eventual OpenAPI diff.
 
@@ -169,7 +169,7 @@ AuthZ: assignee or `activity.submit`. Body:
 {"steps":[{"step_no":1,"expected":"200 OK","actual":"503"}],
  "outcome":"failed","notes":"…","evidence":["<evidence id>"],"override_reason":null}
 ```
-Effects (one transaction): insert immutable submission; if `test_execution` bound → create a manual Attempt (`execution_method='manual'`, `actor_type='human'`) and complete it; evidence policy check sets `evidence_incomplete` (required evidence missing → still recorded, flagged; override requires grant `case.approve` scope override permission + reason → 400 `evidence.override_denied` otherwise); completes the activity (no approval implied). Resubmission → 409 `activity.already_submitted`. Audit: `activity.submit`.
+Effects (one transaction): insert immutable submission; if `test_execution` bound → create a manual Attempt (`execution_method='manual'`, `actor_type='human'`) and complete it; evidence policy check sets `evidence_incomplete` (required evidence missing → still recorded, flagged; override requires the `evidence.override` grant (canonical ID per design §12 registry; default QA Reviewer+) + reason → 400 `evidence.override_denied` otherwise); completes the activity (no approval implied). Resubmission → 409 `activity.already_submitted`. Audit: `activity.submit`.
 ### POST `P/activities/{activity}/cancel` — assigned/in_progress→cancelled; audit `activity.cancel`.
 
 ## 7. Evidence
@@ -199,7 +199,7 @@ AuthZ: `failure.propose` (or server-side execution path). Body: `{"node"?,"class
 Auto-creation rules per domain design §8 (Review v1.2 §3): `failed` attempt → Failure **may** be auto-created with initial classification `inconclusive`, `confirmed=false` — never assumed `product_failure`; `error` attempt → created only with a diagnosable classification (`runner_tool_failure`/`environment_dependency_failure` + rationale); `inconclusive` → explicit-only, rationale + evidence required (PD-FD-2). Outcome and Classification are separate types; agent proposals and human confirmations are append-only history. Audit: `failure.record`.
 ### GET `P/test-attempts/{attempt}/failures`, `GET P/failures/{failure}` — reads. `GET P/runs/{run}/failures` — node-scoped failures list.
 ### POST `P/failures/{failure}/classification` — proposal/confirmation/reclassification
-AuthZ: humans with `failure.confirm` → `kind='confirmation'` (first) or `reclassification` (later, reason required); agents (server-side) → `kind='proposal'` (client callers cannot forge agent kind: the API always records the authenticated principal as human). Body: `{"classification":"environment_dependency_failure","rationale":"…","evidence":[…],"reason"?}`. Audit: `classification.propose|confirm|reclassify`.
+AuthZ: humans with `failure.classify` → `kind='confirmation'` (first) or `reclassification` (later, reason required); agents (server-side) → `kind='proposal'` (client callers cannot forge agent kind: the API always records the authenticated principal as human). Body: `{"classification":"environment_dependency_failure","rationale":"…","evidence":[…],"reason"?}`. Audit: `classification.propose|confirm|reclassify`.
 ### GET `P/failures/{failure}/history` — append-only classification history (paginated).
 
 ## 9. Defects
@@ -207,7 +207,7 @@ AuthZ: humans with `failure.confirm` → `kind='confirmation'` (first) or `recla
 ### POST `P/defects` — create (status `open`, **not** confirmed)
 AuthZ: `defect.manage` (default QA Operator+/Workflow Builder+; consistent across all documents — resolves Review §4.4). Auto-key `DEF-n` if absent. Idempotency-Key honored. Audit: `defect.create`.
 ### GET `P/defects` — paginated; filters `status`, `severity`, `task`, `confirmed=true|false`.
-### GET `P/defects/{defect}` — detail + links + external mappings (P1).
+### GET `P/defects/{defect}` — detail + links + external mappings (P1). `POST P/defects/{defect}/link-external` — link an **existing** external issue (capability `integration.manage`); writes only the local mapping row; **no endpoint creates or updates an external issue in v1** (P1-7).
 ### PUT `P/defects/{defect}` — mutable fields update, CAS via `updated_at` (409 `defect.conflict`). Audit: `defect.update`.
 ### POST `P/defects/{defect}/confirm` — establishes confirmed state (status `confirmed`, `confirmed_by`, `confirmed_at`) and appends to `defect_confirmation_history`. AuthZ: `defect.confirm` (QA Reviewer+). The creator may also confirm when they hold `defect.confirm` (grant-configurable separation of duties; default matrix gives Operators manage-only and Reviewers confirm-only). Idempotent by state; confirming an already-confirmed defect with a different actor → 409 `defect.already_confirmed`. Confirmation is revoked only via transition (`confirmed→rejected|deferred`, reason required, audited; history append-only — the prior confirmation remains queryable). Audit: `defect.confirm`. **This is the operation Defect Yield counts** (PD-FD-6, Review v1.2 §6).
 ### GET `P/defects/{defect}/confirmation-history` — append-only confirm/unconfirm events.
@@ -221,14 +221,14 @@ Creates a `qa_decision_drafts` row (`recommended_by_agent`). Not callable with a
 ### GET `P/tasks/{task}/qa-decisions` / `GET P/cycles/{cycle}/qa-decisions`
 Paginated; returns confirmed decisions (latest first) with supersession annotations: `{"superseded": true|false, "superseded_by": "<id>" | null}` derived from the supersession events, and the linked draft when the decision accepted a recommendation. Also `GET P/tasks/{task}/qa-decision-drafts` / cycle variant — pending recommendations (AuthZ: workspace read).
 ### POST `P/qa-decisions` — confirm final decision
-AuthZ: `decision.confirm` (QA Reviewer+; human only — PD-QD-2). Body:
+AuthZ: `qa.decide` (QA Reviewer+; human only — PD-QD-2). Body:
 ```json
 {"task":"<id>" | "test_cycle":"<id>",            // exactly one (422 decision.scope_ambiguous)
  "value":"conditional_pass","rationale":"…",
  "evidence":["<evidence id>"],"related":{"failures":[],"defects":[],"waivers":[]},
  "accept_draft":"<draft id>"?}                   // optional: attribute the accepted recommendation
 ```
-Creates an **immutable** decision row; if `accept_draft`, the draft must match scope+value (else 409 `decision.draft_mismatch`) and `qa_decisions.draft` links it (attribution reachable, no `recommended_by` on the decision — PD-QD-4). **Supersession is an append-only event**: if a confirmed decision already exists for the scope, the transaction also inserts `qa_decision_supersessions(new, old)` (no mutation of the old row — PD-QD-6). Idempotency-Key replay-safe. Audit: `decision.confirm` (actor human).
+Creates an **immutable** decision row; if `accept_draft`, the draft must match scope+value (else 409 `decision.draft_mismatch`) and `qa_decisions.draft` links it (attribution reachable, no `recommended_by` on the decision — PD-QD-4). **Supersession is an append-only event**: if a confirmed decision already exists for the scope, the transaction also inserts `qa_decision_supersessions(new, old)` (no mutation of the old row — PD-QD-6). Idempotency-Key replay-safe. Audit: `qa.decide` (actor human).
 ### GET `P/qa-decisions/{id}` — detail incl. supersession status.
 
 ## 11. Waivers
@@ -267,16 +267,16 @@ Query: `scope` (project|task|cycle), `from`/`to`. Every metric object:
 ```json
 {"metric":"pass_rate","value":82.5,"numerator":33,"denominator":40,
  "scope":{...},"exclusions":["outcome='error' attempts","non-completed attempts"],
- "time_window":{"from":null,"to":"…"},"calc_version":"metrics-v1",
+ "time_window":{"from":null,"to":"…"},"calc_version":"metrics-draft-1",
  "insufficient_data":false}
 ```
-Insufficient data (denominator 0 or missing relationships) → `"value":"N/A"`, `"insufficient_data":true` — never 0 as substitute (Brief §9). Full formulas in `backend-final-report.md` §5.
+**`calc_version` is a draft tag (`metrics-draft-N`) until Product signs off the formulas (P1-9) — no frozen version before the Phase 5 gate.** Insufficient data (denominator 0 or missing relationships) → `"value":"N/A"`, `"insufficient_data":true` — never 0 as substitute (Brief §9). Full formulas and the exact definitions of valid execution, comparable execution, retry recovery, evidence completeness and Defect Yield in `backend-final-report.md` §5.
 Export (P1): `GET P/reports/{id}/export?format=pdf|html|md|csv`.
 
 ## 14. Members & grants (delta to existing)
 
 - `PUT W/members/{actor}` — existing role endpoint unchanged (storage compatibility).
-- `POST W/members/{actor}/grants` — AuthZ: `workspace.grants` (Owner/Admin only). Body: `{"grant":"decision.confirm","granted":true}`. Single consistent administration rule for every capability (resolves Review §4.4). Audit: `member.grant`.
+- `POST W/members/{actor}/grants` — AuthZ: `workspace.grants` (Owner/Admin only). Body: `{"grant":"qa.decide","granted":true}` (canonical IDs per the Capability Registry, design §12). Single consistent administration rule for every capability (resolves Review §4.4). Audit: `member.grant`.
 - `GET W/members` — includes capability grants for Admin/Owner viewers; others see roles only.
 
 ## 15. Audit (delta)

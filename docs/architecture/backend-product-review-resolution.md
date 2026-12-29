@@ -1,18 +1,31 @@
 # Backend Product Review Resolution — v1.2
-**Status:** Complete response to the Final Product Review Corrections (v1.2), layered on the v1.1 resolution
+**Status:** Complete response to the Final Product Corrections round (P0-1…P1-10), layered on the v1.2 specification corrections and the v1.1 resolution
 **Date:** 2026-12-29
 **Repository verification commit SHA:** `e7f7846` (`origin/main`)
-**Purpose:** traceability of the six final corrections into the documents, remaining risks/decisions, and the implementation-readiness assessment.
+**Purpose:** traceability of every correction into the documents, remaining Product decisions (explicitly not silently resolved), and the implementation-readiness assessment. **Not approved for implementation yet — no Phase 1 work begins before Product's explicit approval.**
+
+## 0a. Change log — Final Product Corrections round (P0/P1)
+
+1. **P0-1 Migration numbering** — new migrations renumbered `017`–`022` after verifying `016_admin_step_types.sql` is the last existing migration at `e7f7846`; all references updated (domain design §1, plan §1, execution design, integration design); numbering basis documented.
+2. **P0-2 Execution uniqueness** — `UNIQUE(run, test_case, test_case_version)` (exact relational form of "one logical Execution per Test Case Version per Run"); multi-membership dedup documented; distinct-version executions + run-start warning.
+3. **P0-3 All-cancelled finality** — reopened as **Product decision PD-FC-1** with three alternatives + consequences in a decision note (domain design §5); removed from ADR-015's ratified content; not frozen in schema CHECKs or tests; backend recommendation (a) recorded, not decided.
+4. **P0-4 Capability Registry** — canonical registry added (domain design §12): ID/resource/action/scope/defaults/API enforcement/UX identifier per capability; reconciliations: `qa.decide` (absorbs backend `decision.confirm`), `failure.classify` (human confirm/reclassify; `failure.propose` stays separate), new `evidence.override` (no longer an ad-hoc `case.approve` reuse); backend docs renamed to canonical IDs.
+5. **P0-5 Stale v1.1 statements** — resolution tables rewritten to the canonical v1.2 model (review events for TV-1/TV-3; `inconclusive` initial classification for FD-3; explicit finality for item B; `evidence_parts` for the evidence risk); no contradictory historical statements remain in authoritative tables.
+6. **P1-6 Defect Yield** — M9 defined as **effective confirmation at report-snapshot time**; previously-confirmed-then-rejected/deferred defects excluded; snapshot semantics documented (immutable time-cut); tests updated.
+7. **P1-7 Integration write-back** — v1 outbound external **create/update removed**; linking an existing external issue (local-row-only write) is the sole permitted outbound operation; boundaries, DDL section and out-of-scope list aligned; `link-external` endpoint documented.
+8. **P1-8 Integration DDL integrity** — credential composite FK to the existing encrypted store (`credentials(workspace,id)`); provider consistency via composite FK `(workspace, id, provider)`; `conflict` state added to task mappings; `external_updated_at` added to defect mappings with polling-dedup semantics; integration-aware job dedup `(workspace, integration, dedup_digest)`; multiple same-provider integrations documented as **not supported in v1** (intentional, with rationale).
+9. **P1-9 Metric gate** — infrastructure separated from formula freeze: snapshots/metadata may be built with `metrics-draft-N` tags; **no `calc_version` freezes before Product sign-off**; exact definitions of valid execution, comparable execution, retry recovery, evidence completeness and Defect Yield documented.
+10. **P1-10 OpenAPI & DoD** — each phase updates the live `docs/control.openapi.yaml` in its code PR plus a rendered diff summary in the PR description; a 9-item unambiguous per-phase Definition of Done added.
 
 ## 0. Change log (v1.2)
 
 1. **§1 Version immutability vs review history** — version rows now hold identity+content only; review is an append-only event stream (`case_review_events`/`suite_review_events`); effective status and `latest_approved` derived deterministically; transaction/locking semantics documented (ADR-013).
-2. **§2 Execution finality** — explicit `lifecycle` model replacing the plain `latest_completed_attempt_wins` projection; latest-completed vs latest-active vs finalized outcome precisely defined; cancelled-later-attempt and all-cancelled derivations specified; retry re-opens finalized executions; API fields explicit (ADR-015).
+2. **§2 Execution finality** — explicit `lifecycle` model replacing the plain `latest_completed_attempt_wins` projection; latest-completed vs latest-active vs finalized outcome precisely defined; cancelled-later-attempt rule specified; retry re-opens finalized executions; API fields explicit; **all-cancelled finalization left as open Product decision PD-FC-1, not frozen in schema/tests (Product correction P0-3)** (ADR-015).
 3. **§3 Failure classification** — failed attempts never assume `product_failure`; initial classification `inconclusive`; no new classification values; metric implications documented (ADR-014).
 4. **§4 Run–Cycle event integrity** — revocation references the exact assignment event (`revoked_assignment` self-FK); per-run advisory locking; atomic reassignment; closed cycles neither receive nor lose membership; deterministic view + full history API; concurrency tests added.
 5. **§5 Evidence upload compatibility** — chunks fixed at 512 KiB (verified against `internal/control/artifacts.go:19` and `migrations/008_evidence.sql`); `evidence_parts` following the proven `step_output_parts` pattern; 64 MiB enforced at init + 128-part bound; unconfigured retention settled (ADR-016).
 6. **§6 Defect confirmation** — create/confirm capabilities, creator-may-confirm rules, un-confirm via audited transitions with append-only `defect_confirmation_history`, Defect Yield effect; consistent identifiers across ADR-005/design/contracts.
-7. **§7 consistency pass** — migrations `016–021` re-verified against phases; FK/PK pairs re-checked (incl. the `run_cycle_assignments` self-FK correction); no planned behavior classified as Existing; automatic Run-level retry still out; External Integrations still P1.
+7. **§7 consistency pass** — migrations (renumbered `017–022` after verifying `016_admin_step_types.sql` exists at `e7f7846` — Product correction P0-1) re-verified against phases; FK/PK pairs re-checked (incl. the `run_cycle_assignments` self-FK correction); no planned behavior classified as Existing; automatic Run-level retry still out; External Integrations still P1.
 
 ## 1. Product decisions (v1.2) → implementation map
 
@@ -39,17 +52,34 @@ All v1.1 resolutions in the table below remain **resolved and unchanged**; v1.2 
 
 No risk blocks implementation.
 
-## 4. Remaining Product decisions
+## 4. Remaining Product decisions (not silently resolved)
 
-1. Metric formula sign-off before `metrics-v1` freezes (Phase 5 gate).
-2. Evidence retention **configured policy values, administrative controls, legal-deletion requirements** (unconfigured behavior settled: no automatic 7-day expiry).
-3. QA Decision reopen/supersession refinements beyond the ratified append-only baseline.
-4. Personal vs Workspace Model Profiles (PRD §9.9) — deferred.
-5. Configurable Task transition matrices — future decision; v1.2 fixes the exact matrix.
+1. **PD-FC-1 (P0-3) — all-cancelled execution finality:** finalize as `'inconclusive'` (backend recommendation) vs finalize with no outcome (requires relaxing a CHECK + an explicit API marker) vs never finalize. Blocked until decided: the Phase 2 test for this branch and the finality rule's all-cancelled line. **Open.**
+2. Metric formula sign-off before `calc_version` freezes (Phase 5 gate; infrastructure and `metrics-draft-N` snapshots proceed regardless, P1-9).
+3. Evidence retention **configured policy values, administrative controls, legal-deletion requirements** (unconfigured behavior settled: no automatic 7-day expiry).
+4. QA Decision reopen/supersession refinements beyond the ratified append-only baseline.
+5. Personal vs Workspace Model Profiles (PRD §9.9) — deferred.
+6. Configurable Task transition matrices — future decision; v1.2 fixes the exact matrix.
+7. Multiple same-provider Integrations per Workspace — intentionally unsupported in v1 (P1-8); supporting them is a future decision requiring configuration names in the dedup key.
+
+## 4a. Correction traceability table (Final Product Corrections round)
+
+| Correction | Exact location(s) |
+|---|---|
+| P0-1 Migration renumbering `017`–`022` | domain-design §1 (table + numbering-basis note); plan §1 (table + basis note + phase scopes); execution-design §1/§8 refs; integration-design §3 (comment); this doc §0a/§0 |
+| P0-2 Execution uniqueness `UNIQUE(run, test_case, test_case_version)` + multi-membership dedup | domain-design §5 (DDL comment + "Execution identity" block); plan Phase 2 (scope + identity tests); execution-design §1; final-report FR-7 row |
+| P0-3 All-cancelled finality as open decision PD-FC-1 | domain-design §5 (decision note with alternatives a/b/c); ADR-015 (removed from ratified content, marked open); execution-design §4; plan Phase 2 tests (branch deferred); this doc §4.1 |
+| P0-4 Canonical Capability Registry | domain-design §12 (registry + reconciliation notes); api-contracts (renamed AuthZ IDs `qa.decide`, `failure.classify`, `evidence.override`); final-report §8 grant note; plan Phase 5 tests reference the registry |
+| P0-5 Stale v1.1 statements removed | this doc Appendix A (TV-1/TV-3 rows), FD-3 row, Appendix B (item B), Appendix D (evidence risk) — all rewritten to the canonical v1.2 model |
+| P1-6 Defect Yield at snapshot time | final-report §5 (M9 + definitions); domain-design §9 (Defect Yield effect + snapshot semantics); this doc FD-6 row |
+| P1-7 Integration write-back clarified (link-only outbound) | integration-design §2 (boundary 1), §4 (outbound bullet), §6 (out-of-scope); api-contracts §9 (`link-external`); plan Phase 6 scope |
+| P1-8 Integration DDL integrity | integration-design §3 (integrations DDL: credential FK, provider-consistency FK, same-provider note; task mappings: `conflict` state + FK; §4: `external_updated_at` + dedup semantics; §5: job dedup) |
+| P1-9 Metric implementation gate | final-report §5 (infrastructure vs freeze + five definitions); plan Phase 5 risks; this doc §4.2 |
+| P1-10 OpenAPI & Definition of Done | plan (OpenAPI policy paragraph + 9-item DoD); risk-table OpenAPI row |
 
 ## 5. Final readiness assessment
 
-**Ready for implementation approval.** All six v1.2 corrections are specified at DDL/API/test level; the v1.1 decision set is preserved; migrations `016–021` are consistent across Domain Design and Implementation Plan and match the phase dependencies; FK/PK pairs verified (including the `run_cycle_assignments` self-referencing FK and all `(workspace, project, id)` composite references); every API mutation carries authorization, audit, concurrency and idempotency rules; planned behavior is classified as New/Extension throughout — never Existing. No code, migrations, or OpenAPI edits were made. Phase 1 can begin immediately upon Product's implementation-readiness approval.
+**Ready for implementation approval, with one explicitly open decision (PD-FC-1, P0-3), which gates only its own test branch — no other work.** All six v1.2 corrections plus the ten Final Product Corrections (P0-1…P1-10) are specified at DDL/API/test level; the v1.1 decision set is preserved; migrations `017–022` (renumbered against the verified repository state, `016_admin_step_types.sql` last at `e7f7846`) are consistent across Domain Design and Implementation Plan and match the phase dependencies; FK/PK pairs verified (including the `run_cycle_assignments` self-referencing FK, the integration provider-consistency composite FK, and all `(workspace, project, id)` composite references); every API mutation carries authorization (canonical Capability Registry IDs), audit, concurrency and idempotency rules; planned behavior is classified as New/Extension throughout — never Existing. No code, migrations, or OpenAPI edits were made, and **no Phase 1 implementation begins until Product's explicit implementation-readiness approval** (per this round's instruction).
 
 ## Appendix A — v1.1 Product decisions → implementation map (unchanged, retained for traceability)
 
@@ -85,15 +115,15 @@ No risk blocks implementation.
 | RS-4 No automatic child-Run retry | Removed from v1.0 design; ADR-012 |
 | RS-5 Temporal retries never Test Attempts | Execution design §5 table; classification corrected in mapping §3 |
 | RS-6 Run-level timeout in scope, precedence documented | `runs.timeout_seconds`; override > workflow default > system default; reported with source; execution design §6 |
-| RS-7 No `retry_policy` implying automatic Runs | Column removed from `016`; ADR-012 |
+| RS-7 No `retry_policy` implying automatic Runs | Column removed from `017` (renumbered from v1.2's `016`, P0-1); ADR-012 |
 
 ### Test Case / Suite versioning (PD-TV)
 
 | Decision | Implementation |
 |---|---|
-| TV-1 Approval belongs to immutable version | `test_case_versions.status` + reviewer; parent case has no status (design §4) |
-| TV-2 Editing approved → new Draft; approved stays | `POST .../versions` with `base_version` CAS; previous approved remains (design §4) |
-| TV-3 `latest_approved` deterministic | `max(version) WHERE status='approved'`; tested resolver; dry-run resolve endpoint (API §4) |
+| TV-1 Approval belongs to immutable version | Version rows hold identity+content only (trigger-frozen); review is an append-only event stream (`case_review_events`) — **canonical v1.2 model**; parent case has no status (design §4, ADR-013) |
+| TV-2 Editing approved → new Draft; approved stays | `POST .../versions` with `base_version` CAS; previous approved version keeps its approval events and remains usable (design §4) |
+| TV-3 `latest_approved` deterministic | `max(version)` whose effective status (derived from the review-event stream) is `approved`; one tested resolver; dry-run resolve endpoint (API §4, ADR-013) |
 | TV-4 Suite versions immutable | Trigger on `test_suite_versions` (design §4) |
 | TV-5 Run-start resolution snapshot in plan | Design §4; execution design §1/§13 |
 | TV-6 Later edits never change historical Runs | Snapshot persistence; reproducibility tests (plan Phase 2) |
@@ -105,10 +135,10 @@ No risk blocks implementation.
 |---|---|
 | FD-1 Independent entities | Separate tables; no conversion path (design §8/§9) |
 | FD-2 Inconclusive never auto-creates Failure | Creation rules matrix (design §8); explicit-only with rationale+evidence |
-| FD-3 Failed attempt may create Failure | Auto-created `product_failure` candidate, `confirmed=false` — **updated in v1.2 (Review §3/ADR-014): initial classification is `inconclusive`, never `product_failure`** |
+| FD-3 Failed attempt may create Failure | **Canonical v1.2 model (Review §3/ADR-014):** a Failure may be auto-created with initial classification `inconclusive`, `confirmed=false` — never `product_failure` |
 | FD-4 Error creates classified Failure only when diagnosable | `error_kind` + initial classification + rationale required (design §8) |
 | FD-5 No automatic Defect creation | No code path; asserted by tests; Brief §10 aligned |
-| FD-6 Defect Yield counts unique confirmed Defects; persisted confirmation state + API operation | `defects.confirmed_by/confirmed_at`; `POST P/defects/{defect}/confirm` (permission `defect.confirm`); metric M9 numerator = distinct `confirmed_at IS NOT NULL` (final report §5) |
+| FD-6 Defect Yield counts unique confirmed Defects; persisted confirmation state + API operation | `defects.confirmed_by/confirmed_at`; `POST P/defects/{defect}/confirm` (capability `defect.confirm`); metric M9 numerator = distinct defects with an **effective confirmation at report-snapshot time** (`confirmed_at IS NOT NULL` and not subsequently rejected/deferred, per `defect_confirmation_history`) (final report §5, P1-6) |
 
 ### Evidence (PD-EV)
 
@@ -119,7 +149,7 @@ No risk blocks implementation.
 | EV-3 Unconfigured policy → no silent 7-day expiry | Same mechanism; explicit |
 | EV-4 Metadata/audit survive binary expiry | `retention_state` + metadata retention; 410 on content only; audited reads |
 | EV-5 Complete upload protocol | Contracts §7: init → chunk → complete, digest verification, retry/resume, failure recovery, orphan GC |
-| EV-6 Size/media limits | 64 MiB, chunk 256 KiB–4 MiB, media whitelist (contracts §7) — **updated in v1.2 (Review §5/ADR-016): chunk fixed at 512 KiB** |
+| EV-6 Size/media limits | **Canonical v1.2 model (ADR-016):** 64 MiB, **chunks fixed at 512 KiB**, media whitelist; bytes in `evidence_parts` (contracts §7) |
 | EV-7 All scopes incl. Manual Activity | `scope_kind` set incl. `manual_activity` (design §7) |
 | EV-8 Enforceable precise-scope, no tautological CHECK | Go resolver + row locks; documented integrity strategy (design §0/§7) |
 
@@ -139,7 +169,7 @@ No risk blocks implementation.
 | Decision | Implementation |
 |---|---|
 | QD-1 Recommendations are drafts | `qa_decision_drafts` (design §10) |
-| QD-2 Only authorized human confirms in v1 | `decided_by` NOT NULL principal; `decision.confirm` grant |
+| QD-2 Only authorized human confirms in v1 | `decided_by` NOT NULL principal; `qa.decide` grant |
 | QD-3 Structurally separate draft vs decision | Two tables; drafts agent-attributed, decisions human-attributed |
 | QD-4 No `recommended_by` on final record | Removed; attribution via `qa_decisions.draft` link |
 | QD-5 No Policy entity / `policy_snapshot` | Removed from schema and API |
@@ -150,7 +180,7 @@ No risk blocks implementation.
 | Correction (Review §3) | Resolution |
 |---|---|
 | A. Relational integrity — composite FKs | All three-column references fixed throughout `backend-domain-design.md` (`(workspace, project, id)` PKs ↔ matching FKs; workspace registries `(workspace, id)`); `run_cycle_assignments`, `qa_decision_drafts`, Manual Activities, Team version storage all have complete DDL; polymorphic Actor/Evidence integrity strategy documented (§0); no placeholder types remain |
-| B. Attempt/execution lifecycle | `status` (queued/running/completed/cancelled) separate from `outcome`; outcome required iff completed (CHECK); immutability at terminal status with whitelisted in-progress columns; deterministic `latest_completed_attempt_wins` projection with derivation + `latest_active_attempt` exposed; Fail/Error/Inconclusive distinguished (design §5, execution design §3–4, ADR-009) — **updated in v1.2: explicit finality model per ADR-015** |
+| B. Attempt/execution lifecycle | **Canonical v1.2 model:** `status` (queued/running/completed/cancelled) separate from `outcome`; outcome required iff completed (CHECK); immutability at terminal status with whitelisted in-progress columns; explicit finality model — `lifecycle`/`final_outcome` set only when no attempt remains active, latest-completed/latest-active exposed separately (ADR-015, all-cancelled branch open as PD-FC-1); Fail/Error/Inconclusive distinguished (design §5, execution design §3–4, ADR-009) |
 | C. Version-scoped review model | Approval on versions (TV-1/2); deterministic `latest_approved` (TV-3); version-resolution + snapshot-reproducibility tests (plan Phase 2) |
 | D. Defect links / Waivers | `defect_links` re-keyed `(defect, target_kind, target)` — no nullable PK columns; Go-resolver same-project validation; Waiver concrete `scope_kind` with paired CHECK columns; exactly-one-scope; lifecycle + authorization documented; no-mutation guarantee tested (design §9/§10) |
 | E. Actor/audit | Canonical typed-actor pattern with non-tautological CHECKs compatible with `principals` (humans) and `agents` (workspace-scoped composite FK for agents); system actors defined with a provisioned system principal satisfying the existing NOT NULL `audit.actor`; `actor_agent` FK defined (design §0/§14) |
@@ -171,7 +201,7 @@ No risk blocks implementation.
 | 6 | Parent status vs version approval | Review state only on versions (TV-1; design §4) |
 | 7 | Evidence CHECK + upload protocol | Resolver-based validation + complete three-phase protocol (contracts §7) |
 | 8 | Project tables vs Workspace team endpoints | Workspace scope for both schema and endpoints, on registry-convention evidence (ADR-011) |
-| 9 | Migration naming/sequencing | Single canonical set `016`–`021` in design §1 and plan §1 |
+| 9 | Migration naming/sequencing | Single canonical set `017`–`022` (renumbered per P0-1 after verifying `016_admin_step_types.sql` exists at `e7f7846`) in design §1 and plan §1 |
 | 10 | Incorrect N/C classification | Corrected to New with explicit note (final report §3; execution design §8) |
 | 11 | Unapproved automatic Run retry | Removed; ADR-012; reruns explicit |
 | 12 | Missing confirmed-Defect state | `confirmed_by/confirmed_at` + `POST /confirm`; M9 defined (final report §5) |
@@ -179,7 +209,7 @@ No risk blocks implementation.
 ## Appendix D — v1.1 remaining technical risks (superseded by §3)
 
 1. **Plan snapshot shape change** (Phase 2) — mitigated: additive fields, reconcile suite covers legacy and new shapes, no backfill.
-2. **Evidence within the bounded artifact store** (512 KiB parts, 64 MiB cap) — acceptable for v1; a dedicated object store remains a follow-up once retention defaults are decided.
+2. **Evidence byte storage** — **canonical v1.2 model:** dedicated `evidence_parts` (512 KiB parts, proven pattern from `step_output_parts`), 64 MiB cap, policy-or-infinity expiry; a dedicated object store remains a follow-up once configured retention policy values are decided.
 3. **Assignment-event derivation queries** — indexed with a derived current-cycle view; expected low volume per run.
 4. **Grant seeding from legacy roles on migration** — explicit seeding table; approval-type grants never derived from `editor`.
 5. **Audit system principal** — a provisioned `torveth-system` principal is required to satisfy the existing NOT NULL `audit.actor` for agent/system rows; small operational dependency on the provision command.
@@ -188,7 +218,7 @@ No risk is assessed as blocking implementation.
 
 ## Appendix E — v1.1 remaining Product decisions (superseded by §4)
 
-1. Metric formula sign-off before `metrics-v1` freezes (Phase 5 gate).
+1. Metric formula sign-off before `calc_version` freezes (Phase 5 gate; **infrastructure and draft snapshots proceed with `metrics-draft-N` tags — only the freeze is gated**, P1-9).
 2. Evidence retention defaults (v1.1 behavior: unconfigured = no binary expiry).
 3. QA Decision reopen/supersession refinements beyond the ratified append-only baseline.
 4. Personal vs Workspace Model Profiles (PRD §9.9) — deferred.

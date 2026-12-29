@@ -1,5 +1,5 @@
 # Backend Execution Design — Torveth
-**Status:** Backend assignment — v1.2 (final specification corrections; pending Product implementation-readiness review)
+**Status:** Backend assignment — v1.2.1 (Final Product Corrections applied; awaiting Product implementation-readiness approval)
 **Date:** 2026-12-29
 **Scope:** Run, Test Execution, Test Attempt, retry, timeout, cancellation, evidence persistence (Brief §3.4, §7)
 **Repository evidence base:** `origin/main` @ `e7f7846`
@@ -18,7 +18,7 @@ POST P/runs (task + published version [+ cycle, timeout override], Idempotency-K
       test case id + concrete version (suite members resolved at start — PD-TV-5),
       evidence policy, timeout source
 Test-producing nodes:
-  → ensure test_executions row (UNIQUE(run,test_case)) — first attempt created on
+  → ensure test_executions row (UNIQUE(run,test_case,test_case_version) — deduplicated when multiple suite members resolve to the same (case, version); one logical execution per version per run, Product P0-2) — first attempt created on — first attempt created on
     execution begin (Domain Model 4.9): attempt_no=1, status='queued', NO outcome
   → job on runner (existing gateway lease) or manual activity
   → attempt lifecycle transitions (§3); completion records outcome + recomputes the
@@ -29,7 +29,7 @@ product tables remain the system of record (ADR-002).
 
 ## 2. Run ↔ Task/Cycle binding
 
-- `runs.task` is required for new runs and FK-checked (`016`); legacy runs keep `task=NULL`.
+- `runs.task` is required for new runs and FK-checked (`017`); legacy runs keep `task=NULL`.
 - **Cycle membership is event-only** (resolves Review §4.1): no `runs.test_cycle` column; the current cycle derives deterministically from the latest non-revoked `assigned` event (each revocation references the exact assignment event; per-run advisory locking serializes concurrent membership operations; reassignment is one atomic revoke+assign transaction; closed cycles neither receive nor lose membership — full rules in `backend-domain-design.md` §3). The immutable `runs` row is never mutated for membership (PD-RC-7).
 - Terminal Runs may be assigned to a Cycle (PD-RC-2) — grouping pre-Cycle runs is a first-class operation.
 - Cycle completion is blocked while any currently-assigned Run is non-terminal (PD-RC-6); the check runs in the completion transaction against the derived current-cycle view.
@@ -51,7 +51,7 @@ The plain `latest_completed_attempt_wins` projection from v1.1 is replaced by an
 - **Latest completed Attempt / latest completed outcome:** highest `attempt_no` with `status='completed'` and its outcome — exposed as informational/historical fields.
 - **Latest active Attempt:** highest `attempt_no` with `status IN ('queued','running')`, or NULL.
 - **Execution lifecycle:** `test_executions.lifecycle` — `in_progress` while any attempt is queued/running, else `finalized`.
-- **Finalized outcome:** `final_outcome`, set exactly once per finalization per the single rule in `backend-domain-design.md` §5 (cancelled attempts are skipped; all-cancelled executions derive `'inconclusive'`; a new retry re-opens the execution to `in_progress` and prior finalization survives in attempt history + audit).
+- **Finalized outcome:** `final_outcome`, set exactly once per finalization per the single rule in `backend-domain-design.md` §5 (cancelled attempts are skipped; the all-cancelled branch is an **open Product decision PD-FC-1** — working assumption `'inconclusive'`, not frozen in schema or tests until ratified; a new retry re-opens the execution to `in_progress` and prior finalization survives in attempt history + audit).
 - **API contract guarantee:** execution responses always carry `lifecycle`, `final_outcome`, `latest_completed_attempt`/`latest_completed_outcome`, and `latest_active_attempt` as explicit fields — Frontend never infers finality from attempt ordering (contracts §5).
 - While a retry is queued/running: previous attempt results are preserved and readable, the previous completed outcome is exposed **only** as latest-completed information, and `final_outcome` is NULL with `lifecycle='in_progress'`.
 
@@ -85,7 +85,7 @@ Existing behavior retained (`internal/control/cancel.go` verified against commit
 | Requirement | Verdict | Mechanism |
 |---|---|---|
 | Run binds immutable Workflow Version | Existing | `runs` FK + `versions` trigger (`003_runs.sql`, `002_registry.sql`) |
-| Test Execution binds immutable Test Case Version | New | composite FK to trigger-protected `test_case_versions` (`017`) |
+| Test Execution binds immutable Test Case Version | New | composite FK to trigger-protected `test_case_versions` (`018`) |
 | Retry creates a durable new Attempt | New | append-only `test_attempts`, UNIQUE(execution, attempt_no) |
 | Attempt outcome/classification queryable after restart | New | all facts in PostgreSQL before ack (ADR-002); existing reconcile restarts projections (`internal/control/reconcile_test.go`, `internal/runtime/recovery_test.go` prove the loop discipline) |
 | Infrastructure errors ≠ product Fail | New | `error` outcome + mandatory `error_kind`; excluded from all product-Fail metrics |
