@@ -26,7 +26,7 @@ All work was generated into the existing Figma file **Torveth – Frontend desig
 | **13.3S · Run states** | 3040, 3140 | running, waiting for human, cancelled, failed, evidence unavailable |
 
 **Generated node totals:** 12 frames, 1 242 nodes, 710 text layers, 10 prototype links.  
-**Verification:** `npm run build && npm test` passes; `npm run preview` renders all 12 frames with 0 text-fit issues and no nodes outside frame bounds.
+**Verification:** `npm run build && npm test` passes; `npm run preview` renders all 12 frames with 0 text-fit issues and no nodes outside frame bounds; `node test/strict-check.mjs` reports 0 API violations; the generator was run in the live Figma file and a read-back plugin confirmed all 12 frames and 10 prototype links. [Updated Tue Dec 29 2026 after live run.]
 
 ---
 
@@ -154,5 +154,6 @@ Flows 4 and 7–8 are also supported by adjacent/spec frames (13.2V, 13.3F) and 
 - ✅ v1.1/v1.2 Product corrections reflected across screens.
 - ✅ Key domain distinctions visible: Task/Run/Workflow, Human vs Approval, Failure vs Defect, agent recommendation vs QA decision, run state vs outcome, evidence completeness vs availability.
 - ✅ Idempotency verified: re-running the plugin replaces only tagged frames and preserves user-added frames on the page.
+- ✅ Live file verified (Tue Dec 29 2026): generator run in Figma Desktop produced all 12 frames (1 242 nodes, 710 text layers) and 10 prototype links; a read-back plugin confirmed the counts in the real document. [Live check — the plugin replaced only `generator=torveth-product-screens` frames.]
 
 **Readiness statement:** The Figma implementation is sufficient for frontend engineering. All three core areas, their supporting states, the required prototype flows, and the v1.1/v1.2 Product corrections are implemented and QA-checked.
