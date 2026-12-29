@@ -31,12 +31,61 @@ function validatePaintList(v, where) {
   }
 }
 
+// Validate a Reaction[] payload the way real Figma's setReactionsAsync runtime
+// validator does. The modern Reaction shape requires the `actions: Action[]`
+// array; the singular `action` field and `preserveScrollPosition` are deprecated.
+const NAVIGATION_KINDS = new Set(['NAVIGATE', 'SWAP', 'OVERLAY', 'SCROLL_TO', 'CHANGE_TO']);
+function validateReactions(reactions, node) {
+  const where = node && node.name ? node.name : 'node';
+  if (!Array.isArray(reactions)) return record('reactions-not-array', where, typeof reactions);
+  for (const r of reactions) {
+    if (!r || typeof r !== 'object') { record('reaction-not-object', where, JSON.stringify(r)); continue; }
+    if (!r.trigger) record('reaction-missing-trigger', where, JSON.stringify(r).slice(0, 80));
+    const hasActions = Array.isArray(r.actions);
+    const hasLegacy = r.action !== undefined;
+    if (!hasActions && hasLegacy) {
+      record('reaction-deprecated-action-field', where, 'use actions: [] instead of action:');
+    }
+    if (hasActions) {
+      if (r.actions.length === 0) record('reaction-actions-empty', where, 'actions[] must not be empty');
+      for (const a of r.actions) validateAction(a, where);
+    }
+    if (hasLegacy && r.action) validateAction(r.action, where);
+  }
+}
+
+function validateAction(a, where) {
+  if (!a || typeof a !== 'object') { record('action-not-object', where, JSON.stringify(a)); return; }
+  if (a.type === 'NODE') {
+    if (typeof a.destinationId !== 'string' || !a.destinationId) {
+      record('action-node-missing-destination', where, String(a.destinationId));
+    }
+    if (!NAVIGATION_KINDS.has(a.navigation)) {
+      record('action-node-bad-navigation', where, String(a.navigation));
+    }
+    if (a.transition !== null && (typeof a.transition !== 'object')) {
+      record('action-node-bad-transition', where, String(a.transition));
+    }
+    if ('preserveScrollPosition' in a) {
+      record('action-deprecated-preserveScrollPosition', where, 'use resetScrollPosition');
+    }
+  }
+}
+
 function wrap(node) {
   const target = node;
   return new Proxy(target, {
     get(t, prop) {
       const v = Reflect.get(t, prop);
-      if (prop === 'children') return v.map((c) => (c.__strict ? c : wrap(c)));
+      if (prop === 'children') return v ? v.map((c) => (c.__strict ? c : wrap(c))) : v;
+      if (prop === 'setReactionsAsync' && typeof v === 'function') {
+        // Validate the Reaction payload the way real Figma's strict runtime
+        // validator does: modern `actions[]` required, deprecated fields flagged.
+        return function (reactions) {
+          validateReactions(reactions, t);
+          return v.call(t, reactions);
+        };
+      }
       if (typeof v === 'function') return v.bind(t);
       return v;
     },

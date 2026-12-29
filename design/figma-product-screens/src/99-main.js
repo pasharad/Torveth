@@ -107,28 +107,33 @@ async function main() {
 
   // Second pass: resolve prototype wiring destinations by frame name. Each
   // wired node recorded its target in plugin data; now that all frames exist we
-  // point reactions at real node ids via setReactionsAsync. Best-effort.
+  // point reactions at real node ids via setReactionsAsync. Per-node fault
+  // isolation: one rejected wire never aborts the other nine.
   let wired = 0;
-  try {
-    for (let f = 0; f < created.length; f++) {
-      const frame = created[f];
-      const stack = [frame];
-      while (stack.length) {
-        const n = stack.pop();
+  for (let f = 0; f < created.length; f++) {
+    const frame = created[f];
+    const stack = [frame];
+    while (stack.length) {
+      const n = stack.pop();
+      try {
         const targetName = typeof n.getPluginData === 'function' ? n.getPluginData('wireTo') : '';
         if (targetName) {
           const target = byName[targetName];
           if (target) {
             await applyWire(n, target.id, (typeof n.getPluginData === 'function' ? n.getPluginData('wireNav') : '') || 'NAVIGATE');
-            wired++;
+            // Read back to confirm the reaction actually landed before counting.
+            const applied = (typeof n.getReactionsAsync === 'function')
+              ? (await n.getReactionsAsync() || []).length
+              : ((n.reactions && n.reactions.length) || 0);
+            if (applied > 0) wired++;
           }
         }
-        for (let i = 0; i < n.children.length; i++) stack.push(n.children[i]);
+      } catch (e) {
+        // A single node's wiring failure is non-essential; keep going.
       }
-      await tick();
+      for (let i = 0; i < (n.children || []).length; i++) stack.push(n.children[i]);
     }
-  } catch (e) {
-    // Wiring is non-essential; the frames themselves are already created.
+    await tick();
   }
 
   try {

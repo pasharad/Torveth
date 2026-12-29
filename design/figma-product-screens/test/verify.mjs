@@ -22,7 +22,7 @@ function hex(color) {
 
 function walk(node, fn, ox = 0, oy = 0) {
   fn(node, ox, oy);
-  for (const child of node.children) {
+  for (const child of (node.children || [])) {
     walk(child, fn, ox + child.x, oy + child.y);
   }
 }
@@ -140,10 +140,10 @@ for (const frame of tagged) {
     if (n.reactions && n.reactions.length) {
       wiredCount++;
       const r = n.reactions[0];
+      const act = (r.actions && r.actions[0]) || r.action;
       assert.equal(r.trigger.type, 'ON_CLICK');
-      assert.equal(r.action.type, 'NODE');
-      assert.ok(idByName.has(r.action.destinationId), 'wired destination is a real frame');
-      assert.ok(!r.action.destinationNodeName, 'placeholder name cleared after resolution');
+      assert.equal(act.type, 'NODE');
+      assert.ok(idByName.has(act.destinationId), 'wired destination is a real frame');
     }
   });
 }

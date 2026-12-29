@@ -59,7 +59,7 @@ function renderFlat(n, absX, absY, root, out) {
   else if (n.cornerRadius) style += `border-radius:${n.cornerRadius}px;`;
   if (n.clipsContent) style += 'overflow:hidden;';
   out.push(`<div class="node" style="${style}"></div>`);
-  for (const child of n.children) renderFlat(child, absX + child.x, absY + child.y, root, out);
+  for (const child of (n.children || [])) renderFlat(child, absX + child.x, absY + child.y, root, out);
 }
 
 function escapeHtml(str) {

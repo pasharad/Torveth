@@ -466,25 +466,57 @@ function tick() {
   });
 }
 
-// Apply a single ON_CLICK -> navigate reaction to a node. Prefers the async
-// setter (required under documentAccess:"dynamic-page"); falls back to a
-// guarded direct assignment for older API surfaces.
-function applyWire(node, destinationId, nav) {
-  var reaction = [
+// Apply a single ON_CLICK -> navigate reaction to a node. Uses the modern
+// Reaction shape (actions[] array) that setReactionsAsync validates under
+// documentAccess:"dynamic-page". Per-call try/catch: one bad wire never stops the
+// rest of the pass.
+async function applyWire(node, destinationId, nav) {
+  var action = {
+    type: 'NODE',
+    destinationId: destinationId,
+    navigation: nav || 'NAVIGATE',
+    transition: null,
+    resetScrollPosition: true,
+  };
+
+  var reactionsModern = [
     {
-      action: { type: 'NODE', destinationId: destinationId, navigation: nav || 'NAVIGATE', transition: null, preserveScrollPosition: true },
+      trigger: { type: 'ON_CLICK' },
+      actions: [action],
+    },
+  ];
+
+  var reactionsLegacy = [
+    {
+      action: action,
       trigger: { type: 'ON_CLICK' },
     },
   ];
+
   if (typeof node.setReactionsAsync === 'function') {
-    return node.setReactionsAsync(reaction);
+    // Try the modern actions[] shape first (official API as of 2024/25).
+    try {
+      await node.setReactionsAsync(reactionsModern);
+      return;
+    } catch (e) {
+      // Fall through to legacy attempt below.
+    }
+    // Legacy fallback (single action field) for older API surfaces.
+    try {
+      await node.setReactionsAsync(reactionsLegacy);
+      return;
+    } catch (e) {
+      // Both async formats failed; give up on this node.
+      return;
+    }
   }
+
+  // Non-async path (older API): guarded direct assignment.
   try {
-    node.reactions = reaction;
+    node.reactions = reactionsLegacy;
   } catch (e) {
     // Read-only reactions on this API version: skip wiring rather than fail.
   }
-  return Promise.resolve();
 }
 
 // Prototype reaction helper. Under documentAccess:"dynamic-page" the
@@ -506,8 +538,9 @@ function wire(node, targetName, opt) {
 // Find a node by name inside a frame (for wiring destinations).
 function findByName(root, name) {
   if (root.name === name) return root;
-  for (var i = 0; i < root.children.length; i++) {
-    const found = findByName(root.children[i], name);
+  const kids = root.children || [];
+  for (var i = 0; i < kids.length; i++) {
+    const found = findByName(kids[i], name);
     if (found) return found;
   }
   return null;
@@ -3214,28 +3247,33 @@ async function main() {
 
   // Second pass: resolve prototype wiring destinations by frame name. Each
   // wired node recorded its target in plugin data; now that all frames exist we
-  // point reactions at real node ids via setReactionsAsync. Best-effort.
+  // point reactions at real node ids via setReactionsAsync. Per-node fault
+  // isolation: one rejected wire never aborts the other nine.
   let wired = 0;
-  try {
-    for (let f = 0; f < created.length; f++) {
-      const frame = created[f];
-      const stack = [frame];
-      while (stack.length) {
-        const n = stack.pop();
+  for (let f = 0; f < created.length; f++) {
+    const frame = created[f];
+    const stack = [frame];
+    while (stack.length) {
+      const n = stack.pop();
+      try {
         const targetName = typeof n.getPluginData === 'function' ? n.getPluginData('wireTo') : '';
         if (targetName) {
           const target = byName[targetName];
           if (target) {
             await applyWire(n, target.id, (typeof n.getPluginData === 'function' ? n.getPluginData('wireNav') : '') || 'NAVIGATE');
-            wired++;
+            // Read back to confirm the reaction actually landed before counting.
+            const applied = (typeof n.getReactionsAsync === 'function')
+              ? (await n.getReactionsAsync() || []).length
+              : ((n.reactions && n.reactions.length) || 0);
+            if (applied > 0) wired++;
           }
         }
-        for (let i = 0; i < n.children.length; i++) stack.push(n.children[i]);
+      } catch (e) {
+        // A single node's wiring failure is non-essential; keep going.
       }
-      await tick();
+      for (let i = 0; i < (n.children || []).length; i++) stack.push(n.children[i]);
     }
-  } catch (e) {
-    // Wiring is non-essential; the frames themselves are already created.
+    await tick();
   }
 
   try {
