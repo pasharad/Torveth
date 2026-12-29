@@ -1,72 +1,114 @@
-# 04 — State & Interaction Inventory, Accessibility
+# 04 — State & Interaction Inventory, Accessibility (v1.1)
 
-## 1. Global state matrix (P1 supporting states, Brief §4/P1)
+Revision per Product Review §6: the state matrix now distinguishes **Specified / Designed / Verified**. Nothing is marked Designed or Verified merely because it appears in a text table.
 
-Required for every primary screen (S1–S10). ✅ = specified in this package (either existing corrected strips or new spec below); each state must appear as a frame in the updated `13.xS` strips before handoff (fixes F-07).
+Legend:
+- **S** = Specified — documented behavior in this package.
+- **D** = Designed — a Figma frame exists showing the state.
+- **V** = Verified — interaction/prototype tested with evidence.
 
-| State | S1 | S2 | S3 | S4 | S5 | S6/S7 | S8/S9 | S10 |
+Today's evidence: the only existing Figma frames are 13.1/13.1S, 13.2/13.2S, 13.3/13.3S (page `111:2`, audit 2026-12-29). Zero prototype reactions exist (audit F-22), so **nothing is Verified**. State strips are spec boards ("outside viewport"), so a strip card is treated as Specified, not Designed, unless the state renders inside a main frame.
+
+## 1. State matrix (v1.1)
+
+| State | S1 Workbench | S2 Task Detail | S3 Cycle Detail | S4 Builder | S5 Run Workspace | S6/S7 Cases/Suites | S8/S9 Defect/Decision | S10 Reporting |
 |---|---|---|---|---|---|---|---|---|
-| Empty | ✅ | ✅ (no cycles/runs copy) | ✅ | ✅ | ✅ (no cases) | ✅ | ✅ | ✅ |
-| Loading | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Error (load) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Permission denied | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Unsaved / dirty guard | ✅ (intake) | ✅ (edit) | ✅ | ✅ (conflict spec) | n/a | ✅ (case editor) | ✅ | n/a |
-| Conflict (revision/sync) | n/a | n/a | n/a | ✅ (revision) | n/a | ✅ (case version) | ✅ (tracker sync) | n/a |
-| Runner/agent unavailable | ✅ (intake warn) | n/a | n/a | ✅ (validate) | ✅ | n/a | n/a | n/a |
-| Queued / Running | ✅ (task row) | ✅ | ✅ | n/a | ✅ | n/a | n/a | n/a |
-| Waiting for human | n/a | n/a | n/a | n/a | ✅ | n/a | n/a | n/a |
-| Retrying | n/a | n/a | n/a | n/a | ✅ (attempt row spinner) | n/a | n/a | n/a |
-| Cancelled | n/a | n/a | ✅ (cycle) | n/a | ✅ | n/a | n/a | ✅ (comparison) |
-| Failed (run) | n/a | n/a | n/a | n/a | ✅ | n/a | n/a | ✅ |
-| Evidence incomplete | n/a | n/a | n/a | n/a | ✅ | ✅ (policy badge) | ✅ | ✅ (metric) |
-| Expired waiver | n/a | ✅ (decision) | ✅ | n/a | n/a | n/a | ✅ | ✅ |
-| Success/confirmation | ✅ | ✅ | ✅ | ✅ (publish) | ✅ | ✅ (approve) | ✅ (decision) | ✅ (export) |
+| Empty | S · D (13.1S-01) | S | S | S · D (13.2S-01) | S · partial D (no-cycle 13.3S-04) | S | S | S |
+| Loading | S · D (13.1S-02) | S | S | S | S | S | S | S |
+| Error (load) | S · D (13.1S-03) | S | S | S | S (evidence-error only: D 13.3S-02) | S | S | S |
+| Permission denied | S | S | S | S | S | S | S | S |
+| Unsaved / dirty guard | S (intake) | S (edit) | S | S | n/a | S (case editor) | S | n/a |
+| Pending-save | S | n/a | n/a | S | n/a | S | n/a | n/a |
+| Conflict (revision/sync) | n/a | n/a | n/a | S (revision) | n/a | S (case version) | S (tracker sync) | n/a |
+| Runner/agent unavailable | S | n/a | n/a | S (validate) | S | n/a | n/a | n/a |
+| Queued / Running | S · D (task row) | S | S | n/a | S · D (13.3S-01) | n/a | n/a | n/a |
+| Waiting for human — Manual Activity | n/a | n/a | n/a | n/a | S (kind-labeled) | n/a | n/a | n/a |
+| Waiting for human — Approval | n/a | n/a | n/a | n/a | S (kind-labeled; awaiting-approval D 13.3S-03) | n/a | n/a | n/a |
+| Retrying (new Attempt in progress) | n/a | n/a | n/a | n/a | S | n/a | n/a | n/a |
+| Cancelled (Run) | n/a | n/a | S (cycle) | n/a | S | n/a | n/a | S (comparison) |
+| Pending Manual Activity/Approval shown cancelled | n/a | n/a | n/a | n/a | S | n/a | n/a | n/a |
+| Failed (Run) | n/a | n/a | n/a | n/a | S | n/a | n/a | S |
+| Evidence incomplete | n/a | n/a | n/a | n/a | S | S (policy badge) | S | S (metric) |
+| Evidence expired / unavailable | n/a | n/a | n/a | n/a | S | S | S | S |
+| Expired waiver | n/a | S (decision) | S | n/a | n/a | n/a | S | S |
+| Superseded decision history | n/a | S | S | n/a | n/a | n/a | S | S |
+| Reclassification-after-decision notification | n/a | S | n/a | n/a | S | n/a | S | n/a |
+| Success/confirmation | S | S | S | S · D (13.2S-04 published) | S · D (13.3S-05 completed) | S | S | S |
 
-## 2. Confirmation & recovery patterns (Brief §8)
+**Matrix conclusions (Product §6):**
+- States already represented in Figma: the 13.xS strip cards noted above.
+- States described but not designed: every "S" without a "D" — the majority, including all of S2, S3, S6–S10 and the v1.1-specific states (pending-save, waiting kinds, cancelled-pending-actions, evidence-expired, supersession history).
+- States not yet specified: none known for the P0/P1 list — any discovered later must be added here before design.
+- Interactions/prototype links: **none verified (0 reactions)** — all navigation wiring pending the Figma round.
 
-| Action | Pattern |
-|---|---|
-| Publish workflow | Summary modal: revision, validation result, acknowledged warnings, immutability statement. Irreversible → primary button "Publish version". |
-| Discard draft changes | Confirm-if-dirty; option "Save checkpoint before discarding". |
-| Cancel Run | Confirmation with optional reason; recorded actor+timestamp; cancelled run remains fully inspectable. |
-| Complete Cycle | Explicit summary step listing unresolved failures; can proceed with confirmation. |
-| Delete/Archive Task, Case, Suite, Defect | Archive preferred over delete; confirm with consequence list; archive reversible within policy. |
-| Approve (case review / decision / waiver) | Inline confirm; actor recorded; undo window not applicable to append-only records → show "supersede instead of edit" affordance for decisions. |
-| Retry (Test Attempt) | Non-destructive (creates new attempt) → no blocking confirm, but shows "new attempt will be added; previous attempts preserved". |
-| Evidence-incomplete override | Permission-gated modal requiring reason. |
+## 2. Distinctions that must remain visible (Product §6)
 
-## 3. Component inventory (deltas vs `docs/handoff/components.md`)
+1. Attempt in progress vs finalized Attempt (S5: active/latest-completed/final markers; no early "final" label).
+2. Run state vs Test Execution outcome (two pill families; separate state machines).
+3. Failure vs Failure Classification vs Defect (record / field on record / separate entity).
+4. Evidence Completeness vs Evidence Availability (finalization-time value vs current binary state).
+5. Local Defect status vs External tracker status (local authoritative vs read-only external metadata).
+6. Task status vs QA Decision (separate panels/columns; decision never transitions status).
+7. Manual Activity vs Approval (palette, inspector, and `Waiting for Human` kind labels).
 
-New/updated components required:
+## 3. Confirmation & recovery patterns
 
-1. **Entity chips** — `TASK-`, `CY-`, `R-`, `TC-`, `DEF-` prefixed identity chips, 28 px height (fixes F-10: one canonical pill, compact variant documented at 24 px minimum with 44 px hit area).
-2. **Outcome pill set** — Passed/Failed/Blocked/Skipped/Inconclusive/Error; Error pill carries "tooling" sub-label; every pill = color + label + shape/text (never color-only).
-3. **Classification chip set** — the six classification values, single style per value (fixes F-11: "Product failure" gets one neutral-identity chip, selected state only in the classification grid).
-4. **Decision record card** — value, scope, rationale, actor, timestamp, references, supersession chain.
-5. **Recommendation card** — agent recommendation, clearly labeled "Recommendation — not final", rationale, evidence links. No confidence score (Brief §6).
-6. **Metric block + inspect popover** — value, sparkline optional, "i" affordance → numerator/denominator/scope/window/exclusions/N-A.
-7. **Attempt history list** — per-attempt rows: #, timestamps, actor, outcome pill, method, context, retry reason, evidence count, final marker; expandable, never collapsed.
-8. **Waiver chip** — active (with expiry date), expired, revoked variants; always rendered beside failure/defect, never replacing.
-9. **Severity banner set (builder)** — Error / Warning (with per-warning acknowledge checkbox) / Info; identical wording across all surfaces.
-10. **Conflict modal** — draft revision conflict; tracker-sync conflict (defect).
-11. **44 px control normalization** — buttons 43–44 px, inputs 44 px; compact table controls get ≥44 px hit areas (fixes F-08); type scale: eliminate 10 px, minimum 11 px sidebar-only, essential copy ≥ 14 px (fixes F-09); ≤4 type roles per content area (fixes F-14); radius scale only (no 2 px, fixes F-23).
-12. **Keyboard canvas alternative** — outline/tree view of the workflow graph with full keyboard operation (add/connect/configure nodes), alongside the visual canvas (Brief §8).
+| Action | Capability | Pattern |
+|---|---|---|
+| Publish workflow | `workflow.publish` | Summary modal: revision, validation result, acknowledged warnings, pinned Agent Team snapshot, immutability statement. |
+| Discard draft changes | `workflow.edit` | Confirm-if-dirty; option "Save checkpoint before discarding". |
+| Cancel Run | `run.cancel` | Confirmation with optional reason; actor+timestamp recorded; pending Manual Activities/Approvals marked Cancelled and visible in timeline. |
+| Complete Cycle | `task.manage` | Explicit summary; blocked while any member Run non-terminal; unresolved-Failures acknowledgment step. |
+| Assign/Move Run to Cycle | `task.manage` | Confirmation + audit; disabled on completed/cancelled Cycles. |
+| Delete/Archive Task, Case, Suite, Defect | `task.manage` / `case.approve` / `defect.manage` | Archive preferred; confirm with consequence list. |
+| Approve Test Case/Suite version | `case.approve` | Inline confirm on a specific immutable version. |
+| Reject / Request Changes (version) | `case.approve` | Returns version to revision/draft with mandatory reason — explicitly not Archive. |
+| Confirm QA Decision | `qa.decide` | Scope + rationale required; immutable on confirm. |
+| Supersede QA Decision | `qa.decide` | Explicit action, **mandatory reason**; history chain rendered; Cycle lifecycle untouched. |
+| Approve Waiver | `waiver.approve` | Human approval; validity/conditions recorded. |
+| Retry (Test Attempt) | per backend | Non-destructive (new Attempt); notice "previous attempts preserved"; orchestration retries never shown as Attempts. |
+| Evidence-incomplete override | per backend | Permission-gated modal requiring reason. |
+| Reclassify Failure | `failure.classify` | Reason required; append-only history; post-decision reclassification triggers historical notification on the Decision. |
 
-## 4. Interaction notes
+## 4. Component inventory (deltas vs `docs/handoff/components.md`)
 
-- Status is always label + color (+ optional icon-free shape distinction); test palette with color-blindness simulation before handoff.
-- No hover-only information: tooltips have click/focus equivalents; evidence/metric inspect popovers are button-triggered.
-- Dense tables (Tasks, Runs, Cases): sticky header, row density toggle (comfortable/compact), column pinning for key/outcome, keyboard row navigation with visible focus, responsive priority column hiding (Tablet: key+title+status+outcome; Mobile: list cards).
-- Responsive breakpoints per `docs/handoff/responsive.md`: verify 1440/1200/768/390/320 (fixes F-20); new screens must ship with 768 and 390 variants; recommend Auto Layout conversion for new frames (mitigates F-21).
-- Localization: English baseline; no baked-in string concatenation for statuses; date/number formatting locale-ready.
-- Audit attribution: timeline entries render actor type chip (Human / Agent / System) — audit records must distinguish the three (Domain §5.13).
+1. **Entity chips** — API-rendered key chips (no hard-coded prefixes), 28 px canonical pill (24 px compact variant documented, ≥44 px hit area) (F-10).
+2. **Outcome pill set** — Passed/Failed/Blocked/Skipped/Inconclusive/Error; Error carries "tooling" sub-label; color + label always (never color-only).
+3. **Run state pill set** — Queued/Running/Waiting for Human/Completed/Failed/Cancelled — visually distinct family from outcome pills; "Waiting for Human" renders its kind (Manual Activity / Approval).
+4. **Classification chip set** — six classification values, one style per value, shown only on Failure records (F-11).
+5. **Decision record card** — value, scope, rationale, actor, timestamp, references, immutable badge, supersession chain.
+6. **Supersession history list** — append-only decision chain with reasons.
+7. **Recommendation card** — agent recommendation, "Recommendation — not final", rationale, evidence links. No confidence scores.
+8. **Metric block + inspect popover** — numerator/denominator/scope/window/exclusions/N-A flag.
+9. **Attempt history list** — per-attempt rows with active/completed/final status distinction, retry reason, evidence counts; never collapsed.
+10. **Waiver chip** — active (with expiry), expired, revoked; always beside failure/defect.
+11. **Severity banner set** — Error / Warning (per-warning acknowledge checkbox) / Info; identical wording everywhere.
+12. **Conflict modal** — draft revision conflict; case-version conflict; tracker-sync conflict (read-only external metadata, local-authoritative fields).
+13. **External tracker metadata panel** — read-only external status/assignee/sync state, visually distinct from local Defect status.
+14. **Evidence availability badge** — "Evidence unavailable (expired — retained metadata)" distinct from completeness badge.
+15. **Reclassification notification banner** — historical notice on Decision records.
+16. **44 px control normalization** — buttons 43–44 px, inputs 44 px (F-08); type scale: no 10 px, min 11 sidebar-only, essential copy ≥14 (F-09); ≤4 type roles per content area (F-14); canonical radii only (F-23).
+17. **Keyboard authoring set (Builder)** — outline/tree view + canvas keyboard commands covering create, connect, configure, remove nodes (Production-readiness requirement).
 
-## 5. Accessibility checklist (per screen, at handoff)
+## 5. Interaction notes
 
-- [ ] Keyboard operable end-to-end (incl. canvas outline alternative).
-- [ ] Visible focus ring on all interactive elements (code-first pattern per components.md, verify in built UI).
-- [ ] Semantic labels / ARIA for pills, steppers, tabs, popovers.
-- [ ] Color not sole status indicator (pills carry text).
-- [ ] Contrast ≥ 4.5:1 measured pairs (reuse audited compliant palette).
+- Status = label + color always; color-blindness simulation before handoff.
+- No hover-only information; tooltips have click/focus equivalents; metric/evidence popovers are button-triggered.
+- Dense tables: sticky header, density toggle, key/outcome column pinning, keyboard row navigation, responsive priority column hiding (Tablet: key+title+status+outcome; Mobile: list cards).
+- Responsive breakpoints per `responsive.md`: 1440/1200/768/390/320 verification required (F-20); new frames ship with 768/390 variants; Auto Layout for new frames (F-21). **Status: Specified only — no variants exist yet.**
+- Localization: English baseline; locale-ready date/number formatting.
+- Audit attribution: timeline entries render actor-type chips (Human / Agent / System).
+- Permissions: every action's enablement consumes effective permissions from the API; disabled actions show capability-based tooltips; no role-hierarchy inference in UI (Product §5).
+
+## 6. Accessibility checklist (per screen, at future handoff)
+
+- [ ] Keyboard operable end-to-end; Builder authoring (create/connect/configure/remove) fully keyboard-operable.
+- [ ] Visible focus ring on all interactive elements.
+- [ ] Semantic labels / ARIA for pills, steppers, tabs, popovers, waiting-kind labels.
+- [ ] Color not sole status indicator.
+- [ ] Contrast ≥ 4.5:1 (audited palette pairs).
 - [ ] Touch targets ≥ 44×44.
-- [ ] Screen-reader announcement for run state changes and decision confirmations.
+- [ ] Screen-reader announcements for Run state changes, waiting-kind, decision confirmations, cancellation events.
+- [ ] Color-blindness simulation pass recorded per screen.
+
+**Status: all items Specified; none Designed or Verified yet.**

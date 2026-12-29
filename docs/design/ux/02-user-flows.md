@@ -1,6 +1,6 @@
-# 02 — Persona-Based Core User Flows
+# 02 — Persona-Based Core User Flows (v1.1)
 
-Maps PRD §5 Journeys A–F to interaction flows. Each flow lists: actor, trigger, steps, decision points, error exits. Mid-fidelity flow diagrams (Mermaid) are the source for Figma prototype wiring (audit F-22: 0 reactions today — these flows define the required connections).
+Maps PRD §5 Journeys A–F to interaction flows, revised per Product Review v1.1 §3 (mandatory corrections). Each flow lists: actor, trigger, steps, decision points, error exits. These flows define required prototype wiring for the future Figma round (no Figma edits in this round).
 
 ## Journey A — Intake and run QA for a Task (QA Practitioner)
 
@@ -10,92 +10,137 @@ flowchart TD
   A2 -- no --> A3[Create/Import Task<br/>type, context, AC, links] --> A4
   A2 -- yes --> A4[Open Task detail]
   A4 --> A5[Select published Workflow Version]
-  A5 --> A6[Choose Environment / Execution target<br/>optional Runner Group, defaults shown]
+  A5 --> A6[Choose Environment / Execution target<br/>only supported config fields]
   A6 --> A7{Associate Cycle?}
-  A7 -- existing --> A8[Pick Cycle belonging to this Task]
+  A7 -- existing --> A8[Pick eligible Cycle of this Task]
   A7 -- new --> A9[Create Cycle with purpose label]
-  A7 -- no --> A10[Run outside Cycle<br/>assignable later]
+  A7 -- no --> A10[Run outside Cycle - explicit option<br/>assignable later]
   A8 --> A11[Start Run - confirmation with summary]
   A9 --> A11
   A10 --> A11
   A11 --> A12[Run Workspace: monitor<br/>Queued/Running/Waiting for Human]
-  A12 --> A13[Handle Human Activity if assigned<br/>steps, expected/actual, evidence]
+  A12 --> A13[Handle pending Human action<br/>Manual Activity OR Approval - labeled kind]
   A13 --> A12
-  A12 --> A14[Inspect Executions, Attempts, Evidence, Failures]
+  A12 --> A14[Inspect Executions, Attempts,<br/>Evidence, Failures]
   A14 --> A15{Product Failure confirmed?}
-  A15 -- yes --> A16[Create/link Defect]
+  A15 -- yes --> A16[Create/link Defect - explicit action only]
   A15 -- no --> A17
-  A16 --> A17[Agent recommends QA Decision]
-  A17 --> A18[Authorized human confirms/edits Decision<br/>references evidence, defects, waivers]
-  A18 --> A19[Task QA state updated; history preserved]
+  A16 --> A17[Agent recommends QA Decision<br/>recommendation - not final]
+  A17 --> A18[Human with qa.decide confirms Decision<br/>reason mandatory if superseding]
+  A18 --> A19[Decision recorded independently.<br/>Task status transition is a SEPARATE<br/>authorized operation task.manage]
 ```
 
-Error exits: E1 workflow version unpublished → Start disabled with reason (13.1S-04 pattern); E2 environment unavailable → warning + alternative suggestion, no silent fallback; E3 run start fails → error state with retry, Run not created.
+**v1.1 corrections applied (Product §3/Journey A):**
+- Task creation is independent from Run creation (A3 → A4 has no forced Run step; a Task with zero Runs is a complete, valid state).
+- QA Decision confirmation **never** transitions Task operational status. A19 is explicitly two separate operations: the Decision is recorded independently; any Task status change (e.g., In QA → QA Complete) is a separate, separately-authorized action with its own actor and audit entry.
+- No wording anywhere implies "decision passes/fails the Task".
+
+Error exits: E1 workflow version unpublished → Start disabled with reason; E2 environment unavailable → warning + alternative suggestion, no silent fallback; E3 run start fails → error state with retry, Run not created. **No automatic Run-level retry exists in v1** (Product §2.6) — a failed start is surfaced to the user, who may explicitly start again.
 
 ## Journey B — Create and publish a Workflow (Workflow Builder)
 
 ```mermaid
 flowchart TD
-  B1[New Workflow - blank/template] --> B2[Configure draft:<br/>steps, branching, Agent Team, Manual Activities, tools, authority]
-  B2 --> B3[Autosave persists draft]
+  B1[New Workflow - blank/template] --> B2[Configure draft:<br/>steps, branching, Agent Team config,<br/> Manual Activities, tools, authority]
+  B2 --> B3[Autosave persists draft<br/>+ pending-save state]
   B3 --> B4[Validate]
   B4 --> B5{Severity?}
   B5 -- Error --> B6[Publish blocked - fix required]
-  B5 -- Warning --> B7[Publish requires explicit acknowledgment]
+  B5 -- Warning --> B7[Publish requires explicit<br/>per-warning acknowledgment]
   B5 -- Info --> B8[Advisory only]
   B6 --> B2
-  B7 --> B9[Publish confirmation:<br/>summary, revision, acknowledged warnings]
+  B7 --> B9[Publish confirmation: revision,<br/>acknowledged warnings, pinned Agent Team<br/>composition snapshot]
   B8 --> B9
-  B9 --> B10[Immutable Workflow Version created<br/>existing Runs keep their versions]
-  B2 -.conflict.-> B11[Concurrent edit detected<br/>compare/merge - never silent overwrite]
+  B9 --> B10[Immutable Workflow Version created.<br/>Agent Team membership + authority pinned.<br/>Existing Runs keep their versions]
+  B2 -.conflict.-> B11[Revision conflict:<br/>compare / keep mine / reload theirs<br/>never silent overwrite]
 ```
 
-Interaction rules: Publish and Discard are destructive → confirmation with consequence summary + dirty guard (fixes F-06). Warning semantics: **Warning never blocks by itself; publish proceeds only after per-warning acknowledgment** (fixes F-12; single canonical rule across validation card, inspector, and state strips).
+**v1.1 corrections applied (Product §3/Journey B):**
+- Severity behavior preserved and stated canonically: **Error blocks Publish · Warning requires explicit per-warning acknowledgment · Info advisory**. Identical wording across validation card, inspector, state strips, and handoff.
+- Palette shows only currently supported step types; future categories (Agent/Agent Team as steps where unbacked, Integration) are either absent from the active palette or visibly marked "future capability — not in this release", never presented as implemented (Product §3/Journey B, §4/S4).
+- Manual Test Activity / Approval / Automated Test execution / Agent / Agent Team configuration / Integration are clearly separated palette/spec categories. **Agent Team is presented as a Workflow configuration element** (pinned into the published Version and Run execution context), not as necessarily a standalone Step Type.
+- Agent Team membership and authority are **snapshotted at publish** into the Workflow Version / Run execution context (Product §4/S4).
+- Run-side waiting states distinguish `Waiting for Human: Manual Activity` from `Waiting for Human: Approval` (Product §2.10).
+- Conflict handling is an explicit recovery path (B11), not an error dead-end.
 
 ## Journey C — Build reusable Test Assets (QA Practitioner / Reviewer)
 
 ```mermaid
 flowchart TD
-  C1[Create manually OR Agent/Workflow proposes] --> C2[Draft/In Review - never auto-Approved]
-  C2 --> C3[Authorized reviewer edits/approves/rejects]
-  C3 -- approve --> C4[Approved - reusable Project asset]
-  C3 -- reject --> C5[Archive with reason]
-  C4 --> C6[Suite membership - versioned/snapshotted per execution]
-  C6 --> C7[Executions reference exact Test Case version]
+  C1[Create manually OR Agent/Workflow proposes] --> C2[Draft/In Review - never auto-Approved<br/>review state is VERSION-SPECIFIC]
+  C2 --> C3{Review outcome on this version}
+  C3 -- Approve --> C4[Approve this specific immutable<br/>Test Case / Suite version]
+  C3 -- Reject / Request changes --> C5[Return THIS version to<br/>revision/draft workflow<br/>reason recorded]
+  C3 -- Archive --> C6[Archive - separate operation<br/>not the same as reject]
+  C4 --> C7[Approved version remains usable<br/>even after newer versions exist]
+  C5 --> C8[Revise → new version → resubmit]
+  C6 --> C9[Archived - reversible per policy]
+  C7 --> C10[Suite members: pinned version OR latest_approved<br/>resolved to concrete versions at Run start<br/>snapshot persisted in Run plan]
+  C8 --> C2
 ```
+
+**v1.1 corrections applied (Product §3/Journey C):**
+- Approve acts on a **specific immutable version**; previously approved versions stay approved and usable after new versions are created.
+- Reject / Request Changes **returns the submitted version to a revision/draft workflow with the reason recorded** — it is not Archive. Archive is a separate operation.
+- Suite membership uses pinned versions or `latest_approved`, resolved into a concrete-version snapshot at Run start and persisted in the Run plan (ADR-007, final).
 
 ## Journey D — Retest and Cycle management (QA Practitioner)
 
 ```mermaid
 flowchart TD
   D1[Task gets Cycle for an iteration] --> D2[Runs associated with Cycle - 0..n]
-  D2 --> D3[Failed Execution → new Attempt in same Run<br/>history preserved]
-  D3 --> D4[Follow-up Runs may join same Cycle]
-  D4 --> D5[New testing round → new Cycle]
-  D5 --> D6[Complete Cycle: explicit summary<br/>scope, outcomes, unresolved failures, QA disposition]
-  D6 --> D7[Historical Runs and decisions remain]
+  D2 --> D3[Failed Execution → new Attempt<br/>same Execution + Run - history preserved]
+  D3 --> D4[Explicit new Run for follow-up<br/>may join same Cycle]
+  D4 --> D5[Completed/failed Run may be assigned<br/>to an eligible Cycle AFTER completion]
+  D5 --> D6[New testing round → new Cycle]
+  D6 --> D7{Complete Cycle?}
+  D7 --> D8{All member Runs terminal?}
+  D8 -- no --> D9[Completion blocked:<br/>non-terminal member Run]
+  D8 -- yes --> D10{Unresolved Failures?}
+  D10 -- yes --> D11[Completion summary reviewed +<br/>acknowledged by user before completing]
+  D10 -- no --> D12[Complete Cycle: explicit summary<br/>scope, outcomes, unresolved failures, disposition]
+  D11 --> D12
+  D12 --> D13[Membership read-only after completion.<br/>Historical membership changes inspectable]
 ```
 
-Rule: a Run outside all Cycles can be assigned to a Cycle later via Run context "Add to Cycle" (only Cycles of the same Task are eligible; a Run already in a Cycle offers "Move" with confirmation and audit).
+**v1.1 corrections applied (Product §3/Journey D):**
+- A completed or failed Run can be assigned to an eligible Cycle after completion (in addition to at-start association).
+- A Run belongs to zero or one Cycle at any time; reassignment is explicit and audited.
+- A completed/cancelled Cycle does not accept membership changes (read-only membership).
+- A Cycle cannot complete while any member Run is non-terminal.
+- A Cycle may complete with unresolved Failures only after the user reviews and acknowledges the completion summary.
+- Historical membership changes remain inspectable (membership-history section in S3).
 
 ## Journey E — Failure → Defect and Waiver (QA Reviewer)
 
 ```mermaid
 flowchart TD
-  E1[Attempt/step fails / errors / inconclusive] --> E2[Failure recorded at precise scope]
-  E2 --> E3[Analyzer proposes classification<br/>rationale + evidence ref]
-  E3 --> E4[Authorized human confirms or changes<br/>reclassifications keep full history]
-  E4 --> E5{Product Failure confirmed?}
-  E5 -- yes --> E6[Create/link Defect - explicit action]
-  E5 -- no --> E7
-  E6 --> E7{Risk accepted?}
-  E7 -- yes --> E8[Waiver: scope, rationale, risk, approver,<br/>validity/expiry, conditions - separate entity]
-  E7 -- no --> E9
-  E8 --> E9[QA Decision references evidence,<br/>Defects, Waivers]
-  E9 --> E10[Audit: agent vs human actions distinguishable]
+  E1[Attempt outcome] --> E2{Which outcome?}
+  E2 -- Failed --> E3[Failure record may be<br/>auto-produced]
+  E2 -- Error - diagnosable infra/tooling --> E4[Corresponding Failure<br/>may be auto-produced]
+  E2 -- Inconclusive / Blocked --> E5[NO automatic Failure.<br/>May be explicitly recorded when a specific<br/>problem + rationale exist]
+  E2 -- Skipped --> E6[Skip reason displayed.<br/>Never a Failure Classification]
+  E3 --> E7[Failure Classification belongs to the<br/>FAILURE RECORD - not to bare outcomes]
+  E4 --> E7
+  E5 --> E7
+  E7 --> E8[Analyzer proposes classification<br/>rationale + evidence ref]
+  E8 --> E9[Human with failure.classify confirms/changes<br/>append-only history, reason required]
+  E9 --> E10{Product Failure confirmed?}
+  E10 -- yes --> E11[Create/link Defect - explicit action<br/>NEVER automatic]
+  E10 -- no --> E12
+  E11 --> E12{Risk accepted?}
+  E12 -- yes --> E13[Waiver: scope, rationale, risk, approver,<br/>validity, conditions - separate entity]
+  E12 -- no --> E14
+  E13 --> E14[QA Decision references evidence,<br/>Defects, Waivers]
+  E14 --> E15[If a referenced Failure is later reclassified:<br/>visible historical notification on the Decision<br/>Decision itself never mutated]
 ```
 
-Display rule: a Waiver is always shown *alongside* the Failure/Defect (e.g., "Waived · expires 2027-01-15" chip on the failure row) — never as a replacement of the Failed outcome (Brief §6: waiver does not hide failure). Expired/revoked waivers switch the chip to "Waiver expired" neutral style.
+**v1.1 corrections applied (Product §3/Journey E):**
+- Automatic Failure creation only for Failed attempts and diagnosable infrastructure/tooling Errors; Inconclusive and Blocked alone never auto-create a Failure; explicit recording requires a specific problem and rationale.
+- Failure Classification belongs to a Failure record, not automatically to every Outcome.
+- Skipped displays skip reason, never classification.
+- Defect creation/linking is always an explicit separate action — no automatic Defect creation.
+- Reclassification after a Decision: append-only classification history; the confirmed Decision shows a visible historical notification and is never mutated or silently revised (Product §2.8).
 
 ## Journey F — Reporting (QA Lead)
 
@@ -104,8 +149,12 @@ flowchart TD
   F1[Select scope: Project/Task/Cycle/date range/Runs] --> F2[Select type + sections]
   F2 --> F3[Metrics computed: numerator, denominator,<br/>scope, exclusions, window; N/A when insufficient]
   F3 --> F4[Preview]
-  F4 --> F5[Snapshot report with generation time + scope]
-  F5 --> F6[Export PDF/HTML/MD; CSV for tables]
+  F4 --> F5[Immutable snapshot report<br/>generation time + scope banner - P0]
+  F5 -.P1.-> F6[Export PDF/HTML/MD; CSV for tables<br/>permission-gated]
 ```
 
-Every metric chip exposes an inspect affordance (hover-independent: a permanent "i" affordance with popover panel) showing numerator/denominator/scope/exclusions/N/A-ness (fixes F-05: no conflation of processed vs executed, no N/A-as-zero).
+**v1.1 corrections applied (Product §4/S10, §2.3, §2.5):**
+- Scope, preview and immutable snapshot remain **P0**; file exports (PDF/HTML/MD/CSV) are **P1** in screen scope and acceptance criteria.
+- **Requirement Coverage is N/A when a complete, reliable Requirement inventory is unavailable for the scope** — Test Case links alone do not prove the denominator (Product §2.3).
+- **Evidence Completeness reflects completeness at result-finalization time**; later binary expiry never retroactively downgrades it. Current Evidence availability/expiry is displayed separately (Product §2.5).
+- Defect Yield counts **unique confirmed Defects** only; `Error` stays separate from product Fail in every series.
