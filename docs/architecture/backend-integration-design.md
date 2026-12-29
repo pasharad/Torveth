@@ -1,62 +1,136 @@
 # Backend Integration Design — Torveth
-**Status:** Backend assignment — v1.0 (proposal, pending Product review)
+**Status:** Backend assignment — v1.1 (revised per Product review; pending second Product review)
 **Date:** 2026-12-29
-**Scope:** external Defect mapping, Task import/sync boundaries (Brief §3.5)
+**Scope:** external Defect mapping, Task import/sync boundaries (Brief §3.5). **All P1, kept separate from the core P0 implementation** (Review §5).
 
-## 1. Current integration surface (evidence)
+## 1. Current integration surface (evidence, `origin/main` @ `e7f7846`)
 
 - **Runner gateway** (mTLS, `internal/control/gateway.go`): poll/heartbeat/result — internal, unchanged.
-- **Components/plugins** (`components`, `trust`): triage framework registration (eino/langgraph) — unchanged.
-- **Model providers** (`model_providers`, encrypted `credential_secrets`): external LLM calls — unchanged; scoped, audited.
-- **No external tracker integration exists today** (no Jira/GitLab code). Defect mapping and Task import are **new build** with the boundaries below.
+- **Components/plugins** (`components`, `trust`): triage framework registration — unchanged.
+- **Model providers** (`model_providers`, encrypted `credential_secrets`, `migrations/010/011/012`): external LLM calls — unchanged.
+- **No external tracker integration exists today** (no Jira/GitLab code anywhere in the repo). Defect mapping and Task import are new build with the boundaries below.
 
-## 2. Defect external mapping (P1, FR-12)
+## 2. v1 boundaries (authoritative per Review §G)
 
-### 2.1 Principles
+1. **Task import is read-only.** No write-back from Torveth to Jira/GitLab (removed from v1.0's "future write-back" ambiguity: write-back is out of scope for v1 and not designed here).
+2. External Task status does **not** automatically update local Task status. It is synchronized as **read-only external metadata** (shadow fields + change history, surfaced as suggestions only).
+3. Manual refresh and scheduled polling are sufficient; **webhooks are deferred**.
+4. **Local Defects remain the system of record.** External status/assignee may be synchronized as read-only external metadata; external updates never overwrite local audit history.
+5. Sync conflicts remain visible and auditable (never silently resolved).
+6. External status and assignee may be synchronized as read-only external metadata; external updates never overwrite local audit history.
 
-1. **Local Defect is the system of record.** External records are mappings (`defect_external_mappings`: provider, external_id, url, sync_state, last_sync_metadata) — never the identity (Domain Model 5.10, Brief §4).
-2. **Field-level source of truth is per-field and per-provider**, configured explicitly; default: identity fields (title/description) local-authoritative, tracker-owned fields (external status/assignee) external-authoritative, displayed read-only locally.
-3. **Sync conflicts are visible, never silently resolved.** Both diverged values retained in `last_sync_metadata.conflict{local, external, detected_at}`; UI/API surfaces `sync_state='conflict'`; a human resolution action (choose local/external/merge) is audited.
-4. **External updates never overwrite local audit history** (classification history, links, decisions stay untouched regardless of sync direction).
+## 3. Task external mapping model (new DDL — resolves Review §G's missing model)
 
-### 2.2 Sync mechanics
+```sql
+-- migration 021_integrations.sql (P1)
 
-- Outbound: Defect create/link/status-change produces a sync job (`integration_jobs` table: provider, kind, payload, state pending→running→done|error, attempts, last_error). Jobs are idempotent (digest keyed on defect+change) and retryable with backoff. Worker: periodic drainer in the control worker loop.
-- Inbound: webhook or polling per provider config; inbound events deduplicated (`UNIQUE(provider, external_id, external_updated_at)`), matched to mappings; unmatched records are **never auto-created as Defects** (mirror of the no-auto-defect rule; they surface as suggestions requiring human confirm).
-- Auth: provider credentials stored in the existing encrypted credential store (`credential_secrets`), scoped per integration; tokens audited on use (`integration.manage` permission to configure).
-- Per-provider conflict policy (open decision, PRD §9.6) is a config record per mapping, not code branches.
+CREATE TABLE integrations (
+  workspace uuid NOT NULL REFERENCES workspaces,
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  provider text NOT NULL CHECK(provider IN ('jira','gitlab')),   -- extensible
+  kind text NOT NULL CHECK(kind IN ('task_import','defect_sync')),
+  credential uuid,                          -- FK to existing encrypted credentials store (010)
+  options jsonb NOT NULL DEFAULT '{}',     -- base URL, project key, polling interval
+  enabled boolean NOT NULL DEFAULT true,
+  created_by uuid NOT NULL REFERENCES principals(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(workspace, id), UNIQUE(workspace, provider, kind)
+);
 
-## 3. Task import / sync (P1, FR-02)
+CREATE TABLE task_external_mappings (
+  workspace uuid NOT NULL, project uuid NOT NULL,
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  task uuid NOT NULL,
+  integration uuid NOT NULL,
+  provider text NOT NULL,
+  external_id text NOT NULL,                 -- provider's issue key, e.g. JIRA-123
+  external_url text NOT NULL DEFAULT '',
+  dedup_key text NOT NULL,                  -- canonical (provider, project-key, external_id)
+  sync_state text NOT NULL DEFAULT 'linked'
+    CHECK(sync_state IN ('linked','pending','stale','error')),
+  last_synced_at timestamptz,
+  last_error text,
+  -- read-only external shadow metadata (never authoritative for local fields):
+  external_status text, external_assignee text, external_updated_at timestamptz,
+  PRIMARY KEY(workspace, project, id),
+  UNIQUE(workspace, project, dedup_key),    -- deduplication boundary
+  FOREIGN KEY(workspace, project, task) REFERENCES tasks(workspace, project, id),
+  FOREIGN KEY(workspace, integration) REFERENCES integrations(workspace, id)
+);
 
-### 3.1 Boundaries
+CREATE TABLE task_external_changes (        -- append-only change history for the shadow metadata
+  workspace uuid NOT NULL, project uuid NOT NULL,
+  mapping uuid NOT NULL,
+  seq bigint GENERATED ALWAYS AS IDENTITY,
+  field text NOT NULL,                       -- 'status' | 'assignee' | 'summary' | …
+  old_value text, new_value text,
+  observed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(mapping, seq),
+  FOREIGN KEY(workspace, project, mapping) REFERENCES task_external_mappings(workspace, project, id)
+);
+CREATE TRIGGER immutable_tec BEFORE UPDATE OR DELETE ON task_external_changes
+  FOR EACH ROW EXECUTE FUNCTION reject_change();
+```
 
-1. Import creates a **local Task** (`origin` metadata in `source_links`) from an external issue; imported tasks are first-class local entities afterwards. Local status transitions remain governed by the local matrix — external status changes **do not** drive local Task status automatically in v1 (work status vs QA disposition separation, Domain Model 5.1); they update a `source_status` shadow field and appear as change suggestions.
-2. **Round-trip safety:** local Task edits never write back to the tracker in v1 (read-only import + manual link). Write-back is a future, explicitly-designed capability requiring Product approval.
-3. Dedup: `UNIQUE(workspace, project, provider, external_id)` on the import mapping prevents duplicate imports; re-import updates shadow fields only.
-4. Sync of acceptance criteria/links/description: last-write-wins on import refresh with change history in shadow metadata; conflicts surfaced like Defect conflicts.
+Import mechanics:
+- `POST P/tasks/import` (permission `integration.manage`) creates a local Task from an external issue (status `draft`, `source_links` populated) + mapping. Re-import of the same `dedup_key` updates shadow metadata only — never the local Task substance (title/status/acceptance criteria are copied at first import only; later external changes land in `task_external_changes` and are surfaced as suggestions).
+- Refresh: manual (`POST P/tasks/{task}/refresh-source`) or scheduled polling per `integrations.options.poll_interval`. Both write only shadow fields + change history.
+- Sync failures set `sync_state='error'` + `last_error` and are audited; local Task substance is untouched.
 
-### 3.2 Mechanics
+## 4. Defect external mapping (revised)
 
-- Import sources: Jira (REST), GitLab (REST) initially — both via the same `integration_jobs` pipeline as Defect sync (shared retry/audit/credential infrastructure).
-- Webhooks optional; v1 default is manual "refresh from source" action + scheduled polling (workspace-configurable interval).
-- **Failure semantics:** sync failures never affect Task substance — they mark the mapping `sync_state='error'` with the last error, audited, and surface in the UI as stale-source indicators.
+Same job pipeline as v1.0 with two corrections per Review §G:
 
-## 4. Shared integration infrastructure (new, small)
+- External **status and assignee** are synchronized as **read-only external metadata** on the mapping (no local field is ever driven by the tracker); conflict display compares local substance vs external shadow values only for fields Torveth also tracks (e.g., title/description edits), and always shows both values with `sync_state='conflict'`.
+- Webhook ingestion is deferred; polling only in v1.
 
-- `integrations` config table (workspace-scoped: provider, kind `defect_sync|task_import`, credentials ref, options).
-- `integration_jobs` (as above) + drainer in the existing control worker.
-- `integration.manage` permission; every sync attempt audited with actor `system` + integration id.
-- Rate limits and provider outage backoff (job attempts + next_attempt_at).
+```sql
+CREATE TABLE defect_external_mappings (
+  workspace uuid NOT NULL, project uuid NOT NULL,
+  defect uuid NOT NULL,
+  integration uuid NOT NULL,
+  provider text NOT NULL,
+  external_id text NOT NULL, external_url text NOT NULL DEFAULT '',
+  dedup_key text NOT NULL,
+  sync_state text NOT NULL DEFAULT 'pending' CHECK(sync_state IN ('linked','pending','conflict','error')),
+  external_status text, external_assignee text,   -- read-only shadow metadata
+  last_synced_at timestamptz, last_error text, last_sync_metadata jsonb,
+  PRIMARY KEY(workspace, project, defect, provider),
+  UNIQUE(workspace, provider, dedup_key),
+  FOREIGN KEY(workspace, project, defect) REFERENCES defects(workspace, project, id),
+  FOREIGN KEY(workspace, integration) REFERENCES integrations(workspace, id)
+);
+```
 
-## 5. What is explicitly out of scope (aligned with PRD §8)
+- Outbound: Defect create/link produces an idempotent `integration_jobs` row (digest-keyed), drained by the control worker with backoff. Inbound polling deduplicates on `(provider, dedup_key, external_updated_at)`. Unmatched external records are **never auto-created as Defects** — they surface as suggestions requiring human confirmation (mirrors the no-auto-defect rule).
+- Field authority: local Defect is authoritative for identity and audit history; the tracker is authoritative for its own status/assignee, mirrored read-only. Sync conflicts visible via `sync_state='conflict'` + `last_sync_metadata.conflict{local, external, detected_at}`; resolution is an explicit human action, audited.
+- Credentials live in the existing encrypted credential store; usage audited; `integration.manage` required for configuration.
 
-- Replacing Jira/GitLab as tracker of record.
-- Automatic Defect creation from external failures or from all product Failures.
+## 5. Shared job infrastructure
+
+```sql
+CREATE TABLE integration_jobs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  workspace uuid NOT NULL, integration uuid NOT NULL,
+  kind text NOT NULL, payload jsonb NOT NULL, dedup_digest text NOT NULL,
+  state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','running','done','error')),
+  attempts int NOT NULL DEFAULT 0, next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  last_error text, created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY(workspace, integration) REFERENCES integrations(workspace, id),
+  UNIQUE(workspace, dedup_digest)
+);
+```
+
+Drainer in the existing control worker loop; retry with exponential backoff; every sync attempt audited with `actor_type='system'` + integration id. Rate limits via `next_attempt_at`.
+
+## 6. Explicitly out of scope for v1 (aligned with PRD §8 and Review §G)
+
+- Any write-back to Jira/GitLab (not designed, not stubbed).
+- Webhooks.
+- Replacing Jira/GitLab as the tracker of record.
+- Automatic Defect creation from external records or from Failures.
 - Release-entity level sync (no Release model, Brief §10).
-- CI system integration changes (runners already handled internally).
 
-## 6. Decision requests for Product
+## 7. Remaining Product decisions for the integration phase (P1)
 
-1. Field-level authority matrix defaults per provider (§2.1.2) — proposed defaults above need confirmation.
-2. Whether imported Task status changes should ever auto-map (proposed: no, v1).
-3. Webhook vs polling preference per provider for v1.
+None new — Review §G resolved the v1.0 decision requests: read-only import, no auto status update, polling only. The only open item is operational: per-provider polling intervals and rate limits, which are configuration choices made at integration setup, not product semantics.

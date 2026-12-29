@@ -1,100 +1,108 @@
 # Backend Final Report — Requirement Classification
-**Status:** Backend assignment — v1.0, 2026-12-29
-**Inputs:** Domain Model Specification v1.0, PRD v1.0, Backend Agent Brief v1.0
-**Repository evidence base:** `origin/main` @ `e7f7846` (recon @ `906a7f7`)
+**Status:** Backend assignment — v1.1 (revised per Product review; pending second Product review)
+**Date:** 2026-12-29
+**Inputs:** Domain Model Specification v1.0, PRD v1.0, Backend Agent Brief v1.0, Backend Architecture Review v1.1
+**Repository evidence base:** `origin/main` @ `e7f7846`
 
-Classification key: **C** = existing and compliant · **E** = existing but needs extension · **N** = missing/new · **B** = blocked by technical constraint · **P** = requires Product decision.
+Classification key (Review §7): **Existing** = implemented and compliant today · **Extension** = exists, needs changes · **New** = missing · **Deferred** = P1/out of v1 · **Product Decision** = needs Product input. Nothing is classified compliant because of planned work (Review §7).
 
 ## 1. Mandatory domain invariants (Brief §4)
 
-| # | Invariant | Class | Evidence & proposal |
+| # | Invariant | Class | Evidence & v1.1 resolution |
 |---|---|---|---|
-| 1 | Task first-class, one Project | **N** | No `tasks` table (`migrations/`), no routes. Proposal: domain design §1.1, API §1. |
-| 2 | Cycle per Task, many Cycles | **N** | No cycle entity. Domain design §1.2, API §2. |
-| 3 | Run binds Task + immutable Workflow Version | **E** | Version binding ✓ (`runs` FK, `versions` trigger); Task binding missing. Extend `runs` (design §1.3). |
-| 4 | Run in 0..1 Cycle, assignable later | **N** | `run_cycle_assignments` (design §1.3, ADR-003). |
-| 5 | Test Case/Suite persistent Project assets | **N** | Only ephemeral typed outputs (`internal/fixture/v4_types.go`, `test-suite-v1.json`). Design §1.4–1.5, API §4. |
-| 6 | Test Case versions immutable once used | **N** | New `test_case_versions` with `reject_change` trigger (design §1.4). |
-| 7 | Test Execution binds case version ↔ run | **N** | `test_executions` (design §1.6), `UNIQUE(run,test_case)`. |
-| 8 | Attempt persisted; retry = new Attempt | **N** | Only transient gateway `AttemptId` (`internal/fixture/gateway.go`). `test_attempts` immutable append-only (design §1.7). |
-| 9 | Orchestration retry ≠ Attempt retry | **E** | Temporal retries exist (`MaximumAttempts:3`, `dag.go:220`); product retry absent. Three-mechanism model (execution design §5). |
-| 10 | Run completion ≠ QA Pass | **C** | Projection states are orchestration-only; no quality verdict inferred (`reconcile.go`). QA Decision remains separate (new §1.10). |
-| 11 | Failure ≠ Defect | **N** | Neither entity persists today; separate tables, no auto-creation (design §1.8–1.9, Brief §10). |
-| 12 | QA Decision human-confirmed, exact scope | **N** | `qa_decisions` with exactly-one-scope CHECK + mandatory `decided_by` (ADR-006, design §1.10). |
-| 13 | Waiver independent, auditable | **N** | `waivers` (design §1.11), no mutation of Failure/Defect. |
-| 14 | Agent Team: humans + AI, explicit authority | **N** | Only individual `agents`/`agent_versions` (`013_agents.sql`). `agent_teams(_members)` (design §1.12). |
-| 15 | Published Workflow Versions immutable | **C** | `versions` + `reject_change` trigger (`002_registry.sql`); agent pins at publish. |
-| 16 | Evidence at most precise scope | **E** | `artifacts` exist but job-scoped only; no scope/policy. `evidence` entity with precise-scope validation (design §1.14). |
+| 1 | Task first-class, one Project | New | No `tasks` table (migrations 001–015 have none). Design §2. |
+| 2 | Cycle per Task, many Cycles | New | Design §3. |
+| 3 | Run binds Task + immutable Workflow Version | Existing (version) + New (Task) | Version binding exists (`runs` FK, `002/003`); Task binding new (design §2/§3). |
+| 4 | Run in 0..1 Cycle, assignable later incl. terminal runs | New | Append-only `run_cycle_assignments` events (ADR-003, PD-RC-1…8). |
+| 5 | Test Case/Suite persistent Project assets | New | Ephemeral typed outputs only today (`v4_types.go`, `step_outputs`). Design §4. |
+| 6 | Case versions immutable once used | New | Trigger-protected version rows + execution FK (design §4/§5). |
+| 7 | Test Execution binds case version ↔ run | New | Design §5, `UNIQUE(run,test_case)`. |
+| 8 | Attempt persisted; retry = new Attempt | New | Transient gateway `AttemptId` only today (`internal/fixture/gateway.go`). Design §5. |
+| 9 | Orchestration retry ≠ Attempt retry | Existing (Temporal) + New (Attempt retry) | Temporal retries exist (`dag.go:220`) and stay technical (PD-RS-5); automatic run-level retry removed (PD-RS-3/4, ADR-012). |
+| 10 | Run completion ≠ QA Pass | Existing | Projection states are orchestration-only; no quality inference anywhere in `reconcile.go`. QA Decision remains a separate new entity. |
+| 11 | Failure ≠ Defect | New | Both new, separate tables; no auto-Defect (PD-FD-5). |
+| 12 | QA Decision human-confirmed, exact scope | New | Drafts structurally separate; decisions immutable, human-only, exactly-one-scope CHECK (ADR-006/010, PD-QD-1…5). |
+| 13 | Waiver independent, auditable | New | Design §10, concrete scope model, `TestWaiverNeverMutatesTargets`. |
+| 14 | Agent Team: humans + AI, explicit authority | New | Workspace-scoped versioned registry pinned at publish; authority intersection (ADR-011, PD-AT-1…6). |
+| 15 | Published Workflow Versions immutable | Existing | `versions` + `reject_change` (`002_registry.sql`). Unchanged. |
+| 16 | Evidence at most precise scope | Extension → New entity | Artifacts exist but job-scoped with 7-day TTL; new `evidence` entity with resolver-enforced precision (PD-EV-7/8). |
 
 ## 2. FR coverage (PRD §6)
 
 | FR | Class | Notes |
 |---|---|---|
-| FR-01 Workspace/Project | **C** | Workspace/project/members/read-only viewer all implemented (`001/004 migrations`, `access.go`). Granular permissions: **E** (ADR-005). |
-| FR-02 Task management | **N** (+P) | Import/sync P1 needs Product decisions (integration design §6). |
-| FR-03 Workflow authoring/versioning | **C** | Draft revision CAS, validate, publish, immutable versions all present. Templates exist (`015`). |
-| FR-04 Workflow Run | **E** | Published-version-only start ✓, idempotency ✓, states ✓ (missing explicit Waiting-for-Human vs Approval disambiguation → execution design §9), cancel ✓ (add reason), timeout/retry policy fields **N**. |
-| FR-05 Test Cycle | **N** | All P0 items via API §2. |
-| FR-06 Test Case/Suite | **N** (+P) | Suite versioning strategy = ADR-007, needs Product confirmation (PRD §9.2). |
-| FR-07 Executions/Attempts | **N** | Outcomes/actor/timestamps/evidence refs per design §1.7; flaky detection P1 later. |
-| FR-08 Manual Test Activity | **N** | Only Approval gates exist today (`decide.go`). Distinct activity + no-decision completion (API §6). |
-| FR-09 Agent Teams | **N** | Builds on `agents`; authority intersection enforcement. |
-| FR-10 Evidence | **E** | Store exists; policy/scope/retention/override new (API §7, ADR-004; retention defaults **P**, PRD §9.7). |
-| FR-11 Failure analysis | **E** | `analysis-v1` + `failure-analyzer` step exist; persistence/history/confirm flow new (design §1.8). |
-| FR-12 Defect management | **N** | Internal entity + links + optional mapping (integration design). |
-| FR-13 QA Decision & Waiver | **N** | Supersession rules **P** (PRD §9.5) — append-only v1 proposed. |
-| FR-14 Reporting/metrics | **E** | Reports only as step outputs today; snapshot + numerator/denominator/N/A metrics new (API §13; formula sign-off **P** before freeze). |
-| FR-15 Audit & access | **E** | Audit table + server-side checks exist; actor_type + action filters + permissions extension (design §1.15). |
+| FR-01 Workspace/Project | Existing + Extension (grants) | Boundary/read-only viewer implemented; capability matrix extends (ADR-005). |
+| FR-02 Task management | New (+ Deferred import) | Import read-only, P1, no webhooks/write-back (Review §G). |
+| FR-03 Workflow authoring/versioning | Existing | Draft CAS, validate, publish, immutable versions all present (`drafts`, `publish.go`). No change. |
+| FR-04 Workflow Run | Existing + Extension | Published-only start, idempotency, states, cancel idempotent exist; Task gate, timeout+precedence, cancel reason new; **no automatic retry** (PD-RS-3/4). |
+| FR-05 Test Cycle | New | All P0 via design §3 incl. assignment events. |
+| FR-06 Test Case/Suite | New | Version-scoped approval (PD-TV-1/2); deterministic `latest_approved` (PD-TV-3); run-start resolution snapshot (ratified ADR-007). |
+| FR-07 Executions/Attempts | New | Lifecycle separated from outcome (ADR-009); deterministic projection with derivation exposed. |
+| FR-08 Manual Test Activity | New | Distinct from Approval (`waiting_kind`); completes without decision. |
+| FR-09 Agent Teams | New | ADR-011. |
+| FR-10 Evidence | Extension → New entity | ADR-004: no TTL inheritance; policy-or-infinity; full upload protocol (PD-EV-5/6). |
+| FR-11 Failure analysis | Extension (schema exists) → New (persistence) | `analysis-v1` + analyzer step exist; persistence/history/confirm new; creation rules PD-FD-2/3/4. |
+| FR-12 Defect management | New (+ Deferred mapping) | Internal entity + explicit confirm (PD-FD-6); external mapping P1 read-only. |
+| FR-13 QA Decision & Waiver | New | Append-only supersession events (ADR-010). Supersession/reopen semantics beyond the ratified append-only baseline: Product Decision. |
+| FR-14 Reporting/metrics | New | All nine metrics with full metadata; formula sign-off: Product Decision gate (Phase 5). |
+| FR-15 Audit & access | Existing + Extension | Audit table + server-side checks exist; actor types, filters, capability grants extend. |
 
 ## 3. Execution correctness (Brief §7)
 
 | Requirement | Class | Notes |
 |---|---|---|
-| Run binds immutable version | **C** | Existing FK + trigger. |
-| Execution binds immutable case version | **N** | New FK to trigger-protected version rows. |
-| Durable new Attempt on retry | **N** | `test_attempts` append-only. |
-| Outcome/classification queryable after restart | **N/C** | Postgres persistence design (ADR-002); reconcile already restores projection. |
-| Infra errors ≠ product Fail | **N** | `error` outcome + `error_kind` + metric exclusions. |
-| Idempotent, auditable cancellation | **C** | `cancel.go` verified idempotent + audited; reason field added. |
-| Duplicate delivery safety | **E** | Run/result idempotency exists; extend keys to attempts/defects/decisions (execution design §8). |
-| Retry-safe evidence upload | **E** | Digest dedup exists in artifact store; resumable upload via redelivery. |
-| Server-side state validation | **E** | Transition validator package (ADR-008). |
-| Server-side authorization | **C** | `authorize` on all routes; permission flags added. |
+| Run binds immutable version | Existing | FK + trigger. |
+| Execution binds immutable case version | New | Composite FK to trigger-protected rows. |
+| Durable new Attempt on retry | New | Append-only, UNIQUE(execution, attempt_no). |
+| Outcome/classification queryable after restart | New | Corrected from v1.0's N/C — nothing persists today (Review §4.10); all facts transactional in PostgreSQL (ADR-002). |
+| Infra errors ≠ product Fail | New | `error` + mandatory `error_kind`; excluded from all product-Fail metrics. |
+| Idempotent, auditable cancellation | Existing | Verified `cancel.go`; reason added. |
+| Duplicate delivery safety | Extension | Run/result idempotency existing; UNIQUE guards extended to attempts/defects/decisions. |
+| Retry-safe evidence upload | New | Digest-verified chunk protocol (contracts §7). |
+| Server-side state validation | New | Single transition-validator package (ADR-008). |
+| Server-side authorization | Existing + Extension | `authorize` + capability grants. |
 
 ## 4. Security & governance (Brief §8)
 
-Workspace/Project boundaries **C**; credential encryption + plaintext drop **C** (`011/012 migrations`); secrets never in payloads **C** (only hashes stored); viewer read-only **C**; Decision/Waiver explicit permissions **E** (ADR-005); scoped, auditable integration tokens **N** (Phase 6); actor-type audit **E** (`audit.actor_type`).
+Workspace/Project boundaries: Existing. Credential encryption + plaintext drop: Existing (`migrations/011/012`). Secrets never in payloads: Existing (hashes only). Viewer read-only: Existing. Decision/Waiver explicit permissions: New grants (`decision.confirm`, `waiver.approve` — QA Reviewer+). Scoped auditable integration tokens: Deferred (P1). Actor-type audit: Extension (design §14).
 
-## 5. Metrics (Brief §9 / Domain Model §7)
+## 5. Metrics — full specifications (Review §H)
 
-All nine metrics **N** — no metric endpoints exist. Design: every response carries value/numerator/denominator/scope/exclusions/time_window/calc_version; `N/A` (never 0) on insufficient data; `error` excluded from Pass Rate; unique-defect counting for Defect Yield (API §13, Phase 5). Formula sign-off is a **P** gate.
+All metrics: New. Every response carries `{value, numerator, denominator, scope, exclusions, time_window, calc_version}`; insufficient data (denominator 0 or required relationship missing) → `value:"N/A", insufficient_data:true` — never 0. `calc_version = "metrics-v1"`; bumps on any formula change. Formula sign-off from Product is a gate before Phase 5 completion.
 
-## 6. Requires Product decision (consolidated)
+| # | Metric | Formula (numerator / denominator) | Required data / relationships | Exclusions | Zero-denominator behavior |
+|---|---|---|---|---|---|
+| M1 | Requirement Design Coverage | Requirements with ≥1 linked Test Case / testable requirements in scope ×100 | case `content.requirement_links` (external refs) × distinct requirement ids; scope filter | non-testable requirements (marked so by case metadata) | N/A |
+| M2 | Requirement Execution Coverage | Requirements with ≥1 valid Test Execution / testable requirements in scope ×100 | M1 data + `test_executions` (≥1 completed attempt) | executions whose only attempts are non-completed | N/A |
+| M3 | Test Case Traceability | Test Cases linked to ≥1 requirement / all Test Cases in scope ×100 | `test_case_versions.content` latest approved + requirement_links | archived cases | N/A |
+| M4 | Test Execution Rate | Test Cases with ≥1 valid execution / eligible Test Cases in scope ×100 | latest approved versions × `test_executions` | archived/deprecated-only cases | N/A |
+| M5 | Pass Rate | final Pass cases / (final Pass + final Fail cases) ×100 | `test_executions.final_outcome` in ('passed','failed') | **outcome='error' executions entirely** (never product Fail), 'inconclusive'/'blocked'/'skipped' | N/A |
+| M6 | Evidence Completeness | results with all required evidence / results requiring evidence ×100 | attempts where case `evidence_policy='required'`, joined to `evidence(scope='attempt')` | cases with policy ≠ required | N/A |
+| M7 | Retry Recovery Rate | cases moved from valid Fail to Pass after retry / cases retried after valid Fail ×100 | attempt histories: execution had a completed 'failed' attempt, later a 'passed' attempt | retries after 'error'; non-completed attempts | N/A |
+| M8 | Flaky Test Rate | cases with inconsistent outcomes across comparable executions / cases with ≥2 comparable executions ×100 | executions of same case across runs within window; comparable = same version, completed | single-execution cases | N/A |
+| M9 | Defect Yield | **unique confirmed Defects** / executed Test Cases ×100 | `defects.confirmed_at IS NOT NULL` distinct count / distinct cases with ≥1 completed attempt | unconfirmed defects; duplicate-defect inflation impossible (unique count) | N/A |
 
-1. Task transition matrix & configurability (PRD §9.1).
-2. Suite versioning strategy (ADR-007 proposed; PRD §9.2).
-3. QA Decision supersession/reopen rules (PRD §9.5) — append-only proposed.
-4. Evidence retention defaults & legal deletion (PRD §9.7) — blocks ADR-004 follow-up only.
-5. Defect sync field authority + conflict policy (integration design §6.1).
-6. Task import: auto status mapping (proposed: none in v1).
-7. Metric formula sign-off before `calc_version` freeze.
-8. Personal vs Workspace Model Profiles (PRD §9.9) — deferred, not designed here.
-9. Native Requirement entity vs external refs (PRD §9.3) — v1 stores external refs in case content.
+Executable test cases (implementation plan Phase 5): zero denominators → N/A; Error exclusion (error-only execution never enters M5 denominators); retry recovery (M7 counts fail→pass, not error→pass); flakiness (M8 inconsistent outcomes detection); unique confirmed defect counting (M9 with one defect linked to many failures counts once; unconfirmed defect counts zero).
+
+## 6. Requires Product decision (consolidated, post-review)
+
+1. Metric formula sign-off before `metrics-v1` freezes (Phase 5 gate).
+2. Evidence retention **defaults** (unconfigured = no expiry is the v1.1 behavior; Product may choose a default TTL).
+3. QA Decision reopen/supersession refinements beyond the ratified append-only baseline (Domain Model §9.4 residue).
+4. Personal vs Workspace Model Profiles (PRD §9.9) — deferred, not designed here.
+5. Configurable Task transition matrices (PRD §9.1) — v1.1 fixes the exact matrix; configurability is future Product Decision.
 
 ## 7. Blocked by technical constraint
 
-**None.** No documented requirement is technically blocked by the current stack (ADR-001).
+None. Every requirement above is satisfiable within the current stack (ADR-001).
 
-## 8. Migration/backfill, API, risk, and test summary per gap
+## 8. Gap detail (change, migration impact, API impact, risk, tests)
 
-For every **N/E** row above, the proposed change, migration impact, API impact, risk, and test plan are specified in: `backend-domain-design.md` (§7–8 backfill), `backend-api-contracts.md` (per-endpoint error/idempotency/audit), `backend-execution-design.md` (§8 correctness checklist), and the phased `backend-implementation-plan.md` with its risk register and definition-of-done. No broad implementation begins before Product review of the architecture and API contracts (Brief §11).
+For each New/Extension row, the proposed change, DDL, migration identifier, API endpoints with AuthN/AuthZ/idempotency/concurrency/audit, risks and test plans are specified in:
+- `backend-domain-design.md` — entities, constraints, lifecycles, migrations `016`–`021`.
+- `backend-api-contracts.md` — per-endpoint schemas, error cases, idempotency, pagination, audit codes, upload protocol.
+- `backend-execution-design.md` — retry/timeout/cancellation correctness, attempt lifecycle, restart safety.
+- `backend-integration-design.md` — read-only import, shadow metadata, dedup, conflict visibility.
+- `backend-implementation-plan.md` — phases with dependencies, estimates, and the full test matrix (migration, API, concurrency, authorization, integration).
 
-## Deliverables index
-
-1. `backend-domain-mapping.md` — current ↔ canonical mapping with evidence.
-2. `backend-domain-design.md` — entities, constraints, lifecycles, migrations.
-3. `backend-api-contracts.md` — endpoints with AuthN/AuthZ/errors/idempotency/audit.
-4. `backend-execution-design.md` — Run/Execution/Attempt/retry/timeout/cancel/evidence.
-5. `backend-integration-design.md` — Defect mapping + Task import boundaries.
-6. `backend-implementation-plan.md` — 6 phases, dependencies, estimates, tests.
-7. `backend-adrs.md` — ADR-001…008.
+No implementation begins before Product approves this revised package (Review §7); the OpenAPI file is not edited in this milestone.

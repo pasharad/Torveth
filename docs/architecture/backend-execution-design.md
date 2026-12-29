@@ -1,101 +1,127 @@
 # Backend Execution Design — Torveth
-**Status:** Backend assignment — v1.0 (proposal, pending Product review)
+**Status:** Backend assignment — v1.1 (revised per Product review; pending second Product review)
 **Date:** 2026-12-29
 **Scope:** Run, Test Execution, Test Attempt, retry, timeout, cancellation, evidence persistence (Brief §3.4, §7)
+**Repository evidence base:** `origin/main` @ `e7f7846`
 
 ## 1. Execution flow end-to-end
 
 ```
-POST P/runs (task + version [+ cycle, timeout, retry_policy], Idempotency-Key)
-  → validate version immutable + task in project + cycle eligible
-  → insert runs row (task/cycle/timeout/retry_policy) + projection PENDING_START + audit
-  → dispatch Temporal RunDAGV4 (existing dispatch.go, reject-duplicate)
-  → activities execute nodes; typed outputs persisted (existing step_outputs)
-Test-producing nodes (test-executor / suite runner):
-  → ensure test_executions rows (bind case version snapshot; UNIQUE(run,test_case))
-  → create attempt_no=1, run job on runner (existing gateway lease) or manual activity
-  → record attempt outcome + evidence refs in same tx; recompute final_outcome
-Reconcile loop (existing) keeps projection aligned; product tables remain source of truth.
+POST P/runs (task + published version [+ cycle, timeout override], Idempotency-Key)
+  → validate: version immutable (existing), task run-eligible (PD-TL-2/3),
+              cycle same-task & planned|active (PD-RC-5), override permitted by workflow config
+  → insert runs row (task, timeout_seconds) + projection PENDING_START
+    + optional 'assigned' run_cycle_assignments event in the SAME transaction (PD-RC-1)
+    + audit run.start
+  → dispatch Temporal RunDAGV4 (existing dispatch.go, REJECT_DUPLICATE)
+  → plan snapshot (existing runs.plan jsonb) now freezes, per test-producing node:
+      test case id + concrete version (suite members resolved at start — PD-TV-5),
+      evidence policy, timeout source
+Test-producing nodes:
+  → ensure test_executions row (UNIQUE(run,test_case)) — first attempt created on
+    execution begin (Domain Model 4.9): attempt_no=1, status='queued', NO outcome
+  → job on runner (existing gateway lease) or manual activity
+  → attempt lifecycle transitions (§3); completion records outcome + recomputes the
+    execution's deterministic final projection in the same transaction
+Reconcile loop (existing internal/control/reconcile.go) keeps projections aligned;
+product tables remain the system of record (ADR-002).
 ```
-
-Key change: the **plan snapshot** computed at run start (already `runs.plan jsonb`) now also freezes, per test-producing node: test case id + version (or suite snapshot with concrete member versions), evidence policy, and retry policy defaults. This makes every historical execution reproducible against immutable versions (invariants 1–2).
 
 ## 2. Run ↔ Task/Cycle binding
 
-- `runs.task` NOT NULL for new runs; FK to tasks.
-- Cycle binding at start or via `run_cycle_assignments` later (see domain design §1.3). Never multiple simultaneous cycles (latest non-revoked assignment is the current; API 409 on second assignment without `replace:true`).
-- Task/Cycle status does **not** gate run start beyond the cycle eligibility rule (planned/active), keeping Task work-status and QA disposition separate (Domain Model 5.1).
+- `runs.task` is required for new runs and FK-checked (`016`); legacy runs keep `task=NULL`.
+- **Cycle membership is event-only** (resolves Review §4.1): no `runs.test_cycle` column; the current cycle derives from the latest `run_cycle_assignments` event (assignment/revocation rules in `backend-domain-design.md` §3). The immutable `runs` row is never mutated for membership (PD-RC-7).
+- Terminal Runs may be assigned to a Cycle (PD-RC-2) — grouping pre-Cycle runs is a first-class operation.
+- Cycle completion is blocked while any currently-assigned Run is non-terminal (PD-RC-6); the check runs in the completion transaction against the derived current-cycle view.
 
-## 3. Test Execution creation policy
+## 3. Attempt lifecycle (revised — resolves Review §4.5)
 
-- Executions are created lazily when a run's node begins executing a test case version (first attempt creation) — matching "the first attempt is created when execution begins" (Domain Model 4.9).
-- `UNIQUE(run,test_case)` — the same case re-run within the same run yields a new **Attempt**, never a second Execution.
-- The bound `test_case_version` is pinned at execution creation and can never change for that execution (FK to immutable versioned rows, both trigger-protected).
-- Suite nodes resolve `latest_approved` members **at run start** into the plan snapshot; the snapshot is what executes — historical contents never change (Domain Model 4.7).
+State machine: `queued → running → completed`; `queued|running → cancelled`.
 
-## 4. Attempt outcomes & final-outcome policy
+- **Creation/started require no outcome.** `outcome` is NULL until completion (DB CHECK: `status='completed' ⇔ outcome IS NOT NULL`).
+- Sanctioned updates while queued/running: `status, started_at, context, actor columns`. Completion additionally sets `outcome, error_kind, ended_at` (CHECK: `outcome='error' ⇔ error_kind IS NOT NULL`).
+- **Immutability point:** once `status` is `completed` or `cancelled`, the row is frozen by the `immutable_attempt_final` trigger; nothing about a terminal attempt is ever overwritten (Domain Model 4.10).
+- Full retry history preserved per attempt: retry reason, typed actor, timestamps, execution method, environment/runner context in `context`, evidence via `evidence(scope_kind='attempt')`.
+- Attempt state and outcome are **queryable after process restart** because every fact is committed to PostgreSQL transactionally before the caller is acknowledged (Brief §7); the existing reconcile loop restarts in-flight projections without losing completed attempts.
 
-- Outcomes: `passed | failed | blocked | skipped | inconclusive | error` (Domain Model 5.6).
-- **`error` is infrastructure/tooling only** — runner lease expiry, gateway errors, tool failures. It is recorded on the attempt with `error_kind`, creates a Failure with classification candidates (environment_dependency / runner_tool), and is **excluded from product Fail in every metric** (Pass Rate denominator = final passed + final failed only).
-- Final outcome of an Execution = **last terminal attempt** (terminal = any outcome; all attempts retained). Policy documented as `last_terminal_attempt_wins` (metrics `calc_version` embeds it). Each Execution detail response exposes the policy + all attempt outcomes so no history is hidden.
-- Evidence-incomplete flag: attempt records `evidence_incomplete=true` when case evidence_policy=`required` and no evidence attached; outcome still recorded (Domain Model 5.8). Override (permission + reason) clears the flag with an audit entry.
+## 4. Test Execution final outcome — deterministic projection
 
-## 5. Retry model — three distinct mechanisms
+- `final_outcome` = outcome of the highest-`attempt_no` **completed** attempt; `final_attempt` = that attempt. Rule id: `latest_completed_attempt_wins`, exported in every execution detail response together with the complete attempt list (`derivation` object in the API contract §5) so history is never hidden.
+- Non-completed (queued/running/cancelled) attempts never affect the projection. If no attempt is completed yet, `final_outcome` is NULL and the execution detail exposes `latest_active_attempt` separately (Review §B).
+- The projection columns on `test_executions` are updated only by the sanctioned attempt-completion transaction; the rule is deterministic and covered by table-driven tests (implementation plan Phase 2 tests).
 
-| Mechanism | Scope | What it does | Persistence |
-|---|---|---|---|
-| **Temporal activity retry** (existing, `MaximumAttempts:3`) | transient infrastructure calls inside a node | re-executes the activity; does **not** create Test Attempts | Temporal history + job/error records |
-| **Run-level retry policy** (`runs.retry_policy`, default `{"max_attempts":1}`) | orchestration-level automatic re-dispatch of a failed run, only if workflow config permits | creates a **new Run** (prior run immutable); intended for infra failures | new runs row, audit `run.retry` |
-| **Test Attempt retry** (`POST /test-executions/{e}/attempts`) | product-level re-execution of a logical execution | creates `attempt_no+1` under the same Execution and Run | durable `test_attempts` row, audit `attempt.retry` |
+## 5. Retry semantics (revised per PD-RS-1…7; resolves Review §4.11)
 
-The three are never conflated (invariant: workflow orchestration retry ≠ Test Attempt retry — Domain Model 5.6). Retrying a failed workflow step (Temporal) does not create a Test Attempt unless the test itself re-executes, in which case the runner callback records a new attempt via the normal path.
+| Mechanism | In v1? | Scope | Effect | Persistence |
+|---|---|---|---|---|
+| **Temporal activity retry** (existing `RetryPolicy{MaximumAttempts:3}`, `internal/fixture/dag.go:220`, `v4.go:170`) | ✔ unchanged | transient infrastructure calls inside a node | re-executes an activity; **never reported as a Test Attempt** (PD-RS-5) | Temporal history + job error records only |
+| **Test Attempt retry** (`POST /test-executions/{e}/attempts`) | ✔ | product-level re-execution of a logical execution | creates `attempt_no+1` under the same Execution and same Run (PD-RS-1) | durable immutable `test_attempts` row + audit `attempt.retry` |
+| **Full Workflow rerun** (`POST P/runs`, new Idempotency-Key) | ✔ | new execution of a workflow version | creates a **separate Workflow Run** (PD-RS-2); prior run untouched | new immutable `runs` row |
+| **Automatic Run-level retry creating a new Run** | ✘ out of scope (PD-RS-3/4) | — | removed from v1.0's design: no automatic child-Run behavior, no `runs.retry_policy` column | — |
 
-## 6. Timeout model
+Retrying a failed workflow step (Temporal activity retry) does not create a Test Attempt; a Test Attempt is created only when the test itself (re-)executes, via the normal execution path (Domain Model 5.6 invariant).
 
-- Node-level: existing `timeout_seconds` (1–30) for HTTP/triage; job lease `expires_at` for runner work; expired RUNNING jobs → `OUTCOME_UNKNOWN` (existing).
-- Run-level: new `runs.timeout_seconds` (≤86400). Enforced by the reconcile loop: if `now() > started_at + timeout` and state non-terminal → projection `FAILED` with `error_kind='timeout'` + Temporal cancel. Default from workflow config; override only where policy allows (422 otherwise).
-- Attempt-level: `started_at/ended_at` recorded; runner lease expiry already covers attempt-level enforcement; manual activities use optional `due` (P1 reminders).
+## 6. Timeout model and precedence (PD-RS-6)
+
+- **Node-level (existing):** per-node `timeout_seconds` (HTTP/triage), job lease `expires_at` with expiry sweep; expired RUNNING jobs → `OUTCOME_UNKNOWN` (`internal/control/jobs.go`, gateway heartbeat checks).
+- **Run-level (new, in scope):** `runs.timeout_seconds` (1–86400). Enforced by the reconcile loop: non-terminal projection past `started_at + timeout` → `FAILED` with an infrastructure-classified failure/error record and Temporal cancel.
+- **Precedence (documented, single rule):** explicit Run override > Workflow default (persisted in the immutable `versions.config` at publish) > system default (no timeout). Overrides are accepted only when the workflow configuration permits them (422 `run.override_denied` otherwise). The run detail reports the resolved value and its source.
 
 ## 7. Cancellation
 
-Existing behavior retained and extended (`internal/control/cancel.go`):
-1. Idempotent: re-cancel returns current state (CANCELLED/CANCELLING) — ✔ already compliant.
-2. Transactional: QUEUED jobs → CANCELLED; RUNNING jobs → OUTCOME_UNKNOWN; run_events row appended; projection → CANCELLING; Temporal cancel in reconcile; terminal CANCELLED recorded by reconcile.
-3. New: `reason` stored on run; actor + reason audited (`run.cancel` already audits actor).
-4. Cancellation never deletes attempts/executions — partial outcomes remain queryable with their evidence.
+Existing behavior retained (`internal/control/cancel.go` verified against commit `e7f7846`):
+1. Idempotent: re-cancel returns the current state (`CANCELLED`/`CANCELLING`) (Brief §7).
+2. Transactional: queued jobs → `CANCELLED`; running jobs → `OUTCOME_UNKNOWN`; `run_events` row appended; projection → `CANCELLING`; Temporal cancel in reconcile; terminal `CANCELLED` recorded by reconcile.
+3. New: optional `reason` stored on the run via the existing sanctioned update path; actor + reason audited (`run.cancel`).
+4. Attempts in `queued|running` at cancellation are transitioned to `status='cancelled'` (no outcome) — never deleted; completed outcomes and evidence remain queryable.
 
-## 8. Concurrency & idempotency correctness (Brief §7 checklist)
+## 8. Correctness checklist (Brief §7, revised)
 
-- Run start: `UNIQUE(workspace,request_key)` + Temporal `REJECT_DUPLICATE` (existing) ✔.
-- Attempt creation: `UNIQUE(test_execution,attempt_no)` — concurrent retry double-click produces exactly one winner ✔.
-- Runner result posts: existing duplicate-result detection (digest comparison) extended to record idempotently into attempts ✔.
-- Duplicate event delivery (Temporal activity replay, runner resends): all product-record writes are keyed (request/attempt/lease ids) with UNIQUE guards; replays return stored state without duplicating Defects/Decisions/Attempts ✔.
-- Evidence upload retry-safe: digest-addressed, `UNIQUE` dedup, resumable by redelivering missing parts ✔.
-- State transitions validated server-side in shared Go validators (single source, unit-tested) ✔.
-- Authorization enforced server-side (`authorize` + permission flags) ✔.
-- **Restart safety:** every product fact (attempt outcome, classification, evidence ref) is committed to PostgreSQL in the same transaction as the state change; after process restart, reconcile + these tables fully reconstruct queryable history. Temporal history is never the sole record (Brief §5).
+| Requirement | Verdict | Mechanism |
+|---|---|---|
+| Run binds immutable Workflow Version | Existing | `runs` FK + `versions` trigger (`003_runs.sql`, `002_registry.sql`) |
+| Test Execution binds immutable Test Case Version | New | composite FK to trigger-protected `test_case_versions` (`017`) |
+| Retry creates a durable new Attempt | New | append-only `test_attempts`, UNIQUE(execution, attempt_no) |
+| Attempt outcome/classification queryable after restart | New | all facts in PostgreSQL before ack (ADR-002); existing reconcile restarts projections (`internal/control/reconcile_test.go`, `internal/runtime/recovery_test.go` prove the loop discipline) |
+| Infrastructure errors ≠ product Fail | New | `error` outcome + mandatory `error_kind`; excluded from all product-Fail metrics |
+| Idempotent, auditable run cancellation | Existing | `cancel.go` + audit `run.cancel` |
+| Duplicate delivery must not duplicate Attempts/Defects/Decisions | New (guards) | idempotency keys + UNIQUE constraints on every creation path (§9) |
+| Retry-safe, resumable evidence upload | New | digest-verified chunk protocol (`backend-api-contracts.md` §7) |
+| Server-side state-transition validation | New | single transition-validator package (ADR-008) |
+| Server-side authorization | Existing + New grants | `authorize` + `member_grants` capability checks |
 
-## 9. Waiting for Human
+*(v1.0's "N/C" classification for restart-queryability is corrected here to **New**: no Test Execution/Failure data persists today — Review §4.10.)*
 
-- Existing `WAITING_APPROVAL` projection state + Temporal Update (`decide.go`) reused for **Approval gates**.
-- **Manual Test Activity** adds a parallel pause reason: node kind `manual-test` waiting for activity submission (API contracts §6). Projection gains `waiting_kind: approval|manual_activity` (report jsonb) so the UI distinguishes them (invariant 10). A manual activity may complete without any approval decision; an approval gate may exist without a manual activity.
+## 9. Concurrency & idempotency mechanics
 
-## 10. Evidence persistence during execution
+- Run start: `UNIQUE(workspace,request_key)` + Temporal `WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE` (existing `dispatch.go`).
+- Attempt creation: `UNIQUE(test_execution, attempt_no)` — concurrent duplicate retry produces exactly one `n+1` row; the loser receives the created attempt.
+- Runner result posts: existing duplicate-result detection (digest comparison, `internal/control/gateway.go`) extended to complete attempts idempotently; a replayed completion returns the stored outcome.
+- Event dedup: all writes from Temporal activities and runner callbacks carry attempt/lease-scoped idempotency keys; replay of an event finds its UNIQUE-guarded row and returns it without duplicating Attempts, Defects, or Decisions.
+- Decision confirmation and Waiver approval are state-idempotent (replay returns current; conflicting second actor → 409).
+- Evidence upload: chunk-level idempotency + final digest verification; orphan sessions GC'd at 24h without creating evidence rows.
 
-- Runner/agent paths attach evidence at attempt scope (`scope_kind='attempt'`) automatically for artifacts they produce (screenshots, logs) — the most precise scope known at that point (invariant 11).
-- Manual submissions attach at activity/attempt scope with declared kinds.
-- Broader-scope attachments are rejected (422) — never silently accepted.
-- Bytes live in the existing bounded artifact store (`artifact_objects`, 512 KiB parts) — larger files via multi-part rows or a follow-up object-store decision (flagged in ADR-004).
+## 10. Waiting for Human
 
-## 11. Failure & classification during execution
+- **Approval gates:** existing Temporal Update path (`internal/control/decide.go`), projection `WAITING_APPROVAL`.
+- **Manual Test Activities:** same projection wait, disambiguated by `waiting_kind:'manual_activity'` in the report; assignment/submission APIs in `backend-api-contracts.md` §6; a Manual Activity completes without any approval decision, and an Approval gate exists without a Manual Activity (invariant 10).
+- The workflow definition (step catalog) gains a `manual-test` node kind; the wait mechanism reuses the approval-signal pattern.
 
-- Failed/error/inconclusive terminal attempts auto-create a Failure row (scope: attempt) with `classification='inconclusive'` unless a classification is supplied by the executing path.
-- The `failure-analyzer` step (existing agent step type) writes a **proposal** classification row (agent actor) with rationale + evidence refs; human confirmation via API flips `confirmed=true` and mirrors latest (history preserved).
-- Run-step failures (non-test nodes) create node-scoped Failures (scope CHECK requires attempt or node).
+## 11. Evidence persistence during execution
 
-## 12. Sequencing with orchestration changes
+- Runner/agent paths attach evidence at **attempt** scope automatically (screenshots, logs, API captures) — the most precise scope known at that point.
+- Manual submissions attach at **manual_activity** scope (PD-EV-7); the submission transaction links the resulting attempt evidence too.
+- Retention: explicit workspace/project policy or no expiry (never the generic 7-day artifact TTL — PD-EV-2/3, `backend-domain-design.md` §7). Binary expiry keeps metadata + audit queryable.
+- Evidence-incomplete flagging (required evidence missing) lives on the attempt/activity; overrides need permission + reason and are audited.
 
-No changes to Temporal workflow code are required for Task/Cycle/TestExecutions (control-plane side only), except:
-- typed output persistence activities gain optional attempt-recording side effects (controlled, idempotent),
-- manual-test node support in the step catalog + a wait mechanism reusing the approval pattern.
-These are the only orchestration-touching work items; everything else is new control-plane tables + endpoints (risk note in the implementation plan).
+## 12. Failure persistence during execution
+
+Creation rules per domain design §8 (PD-FD-2/3/4): failed attempts auto-create a `product_failure` candidate; error attempts create a classified failure only when a diagnosable problem is recorded; inconclusive attempts never auto-create one. The existing `failure-analyzer` step writes agent **proposal** classifications (immutable history rows); human confirmation via the API mirrors the confirmed value. No automatic Defect creation ever occurs (PD-FD-5).
+
+## 13. Orchestration-touching changes (bounded)
+
+1. Typed-output persistence activity gains an optional, idempotent side effect: ensuring the `test_executions`/`test_attempts` rows for the node it just executed.
+2. `manual-test` step kind in the closed catalog (`internal/steps`) + a wait signal reusing the approval mechanism.
+3. Plan snapshot gains the resolved test-case/suite version list + evidence policy + timeout source (additive fields only; legacy plans remain valid — reconcile suite covers both shapes).
+
+Everything else (Tasks, Cycles, quality entities, grants, reports) is control-plane tables + endpoints only and does not touch Temporal code.
