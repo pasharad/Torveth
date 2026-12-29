@@ -1,5 +1,5 @@
 # Backend Final Report — Requirement Classification
-**Status:** Backend assignment — v1.1 (revised per Product review; pending second Product review)
+**Status:** Backend assignment — v1.2 (final specification corrections; pending Product implementation-readiness review)
 **Date:** 2026-12-29
 **Inputs:** Domain Model Specification v1.0, PRD v1.0, Backend Agent Brief v1.0, Backend Architecture Review v1.1
 **Repository evidence base:** `origin/main` @ `e7f7846`
@@ -36,12 +36,12 @@ Classification key (Review §7): **Existing** = implemented and compliant today 
 | FR-03 Workflow authoring/versioning | Existing | Draft CAS, validate, publish, immutable versions all present (`drafts`, `publish.go`). No change. |
 | FR-04 Workflow Run | Existing + Extension | Published-only start, idempotency, states, cancel idempotent exist; Task gate, timeout+precedence, cancel reason new; **no automatic retry** (PD-RS-3/4). |
 | FR-05 Test Cycle | New | All P0 via design §3 incl. assignment events. |
-| FR-06 Test Case/Suite | New | Version-scoped approval (PD-TV-1/2); deterministic `latest_approved` (PD-TV-3); run-start resolution snapshot (ratified ADR-007). |
-| FR-07 Executions/Attempts | New | Lifecycle separated from outcome (ADR-009); deterministic projection with derivation exposed. |
+| FR-06 Test Case/Suite | New | Immutable version content + append-only review events (Review v1.2 §1, ADR-013); deterministic `latest_approved` (PD-TV-3); run-start resolution snapshot (ratified ADR-007). |
+| FR-07 Executions/Attempts | New | Lifecycle separated from outcome (ADR-009); explicit finality model — `lifecycle`/`final_outcome`/latest-completed/latest-active fields exposed, retry never shows a prior outcome as final (Review v1.2 §2, ADR-015). |
 | FR-08 Manual Test Activity | New | Distinct from Approval (`waiting_kind`); completes without decision. |
 | FR-09 Agent Teams | New | ADR-011. |
 | FR-10 Evidence | Extension → New entity | ADR-004: no TTL inheritance; policy-or-infinity; full upload protocol (PD-EV-5/6). |
-| FR-11 Failure analysis | Extension (schema exists) → New (persistence) | `analysis-v1` + analyzer step exist; persistence/history/confirm new; creation rules PD-FD-2/3/4. |
+| FR-11 Failure analysis | Extension (schema exists) → New (persistence) | `analysis-v1` + analyzer step exist; persistence/history/confirm new; creation rules PD-FD-2/3/4 + Review v1.2 §3 (failed outcome never assumes `product_failure`; initial classification `inconclusive`; Outcome and Classification are separate types; no new classification values). |
 | FR-12 Defect management | New (+ Deferred mapping) | Internal entity + explicit confirm (PD-FD-6); external mapping P1 read-only. |
 | FR-13 QA Decision & Waiver | New | Append-only supersession events (ADR-010). Supersession/reopen semantics beyond the ratified append-only baseline: Product Decision. |
 | FR-14 Reporting/metrics | New | All nine metrics with full metadata; formula sign-off: Product Decision gate (Phase 5). |
@@ -80,17 +80,17 @@ All metrics: New. Every response carries `{value, numerator, denominator, scope,
 | M6 | Evidence Completeness | results with all required evidence / results requiring evidence ×100 | attempts where case `evidence_policy='required'`, joined to `evidence(scope='attempt')` | cases with policy ≠ required | N/A |
 | M7 | Retry Recovery Rate | cases moved from valid Fail to Pass after retry / cases retried after valid Fail ×100 | attempt histories: execution had a completed 'failed' attempt, later a 'passed' attempt | retries after 'error'; non-completed attempts | N/A |
 | M8 | Flaky Test Rate | cases with inconsistent outcomes across comparable executions / cases with ≥2 comparable executions ×100 | executions of same case across runs within window; comparable = same version, completed | single-execution cases | N/A |
-| M9 | Defect Yield | **unique confirmed Defects** / executed Test Cases ×100 | `defects.confirmed_at IS NOT NULL` distinct count / distinct cases with ≥1 completed attempt | unconfirmed defects; duplicate-defect inflation impossible (unique count) | N/A |
+| M9 | Defect Yield | **unique confirmed Defects** / executed Test Cases ×100 | distinct defects with an effective confirmation (`confirmed_at IS NOT NULL` and not rejected thereafter, per `defect_confirmation_history`) / distinct cases with ≥1 completed attempt | unconfirmed defects; rejected-after-confirm defects; duplicate-defect inflation impossible (unique count) | N/A |
 
 Executable test cases (implementation plan Phase 5): zero denominators → N/A; Error exclusion (error-only execution never enters M5 denominators); retry recovery (M7 counts fail→pass, not error→pass); flakiness (M8 inconsistent outcomes detection); unique confirmed defect counting (M9 with one defect linked to many failures counts once; unconfirmed defect counts zero).
 
 ## 6. Requires Product decision (consolidated, post-review)
 
 1. Metric formula sign-off before `metrics-v1` freezes (Phase 5 gate).
-2. Evidence retention **defaults** (unconfigured = no expiry is the v1.1 behavior; Product may choose a default TTL).
+2. Evidence retention **configured policy values, administrative controls and legal-deletion requirements** — the unconfigured behavior is settled (no automatic 7-day expiry, Review v1.2 §5); only what a configured policy should contain remains open.
 3. QA Decision reopen/supersession refinements beyond the ratified append-only baseline (Domain Model §9.4 residue).
 4. Personal vs Workspace Model Profiles (PRD §9.9) — deferred, not designed here.
-5. Configurable Task transition matrices (PRD §9.1) — v1.1 fixes the exact matrix; configurability is future Product Decision.
+5. Configurable Task transition matrices (PRD §9.1) — v1.2 fixes the exact matrix; configurability is future Product Decision.
 
 ## 7. Blocked by technical constraint
 

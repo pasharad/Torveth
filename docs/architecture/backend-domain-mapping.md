@@ -1,5 +1,5 @@
 # Backend Domain Mapping — Torveth
-**Status:** Backend assignment — v1.1 (revised per Product review; pending second Product review)
+**Status:** Backend assignment — v1.2 (final specification corrections; pending Product implementation-readiness review)
 **Date:** 2026-12-29
 **Input authority:** `00-Domain-Model-Specification.md`, `01-Product-Requirements-Document.md`, `03-Backend-Agent-Brief.md`, Backend Architecture Review v1.1
 **Repository evidence base:** `origin/main` @ `e7f7846` (recon @ `906a7f7`)
@@ -26,7 +26,7 @@ Classification key: **Existing** = implemented and compliant today · **Extensio
 | Test Cycle | None | New (design §3) |
 | Run–Cycle membership | None | New — append-only assignment events (design §3, ADR-003) |
 | Test Case | Ephemeral typed outputs only (`internal/fixture/v4_types.go`, `test-suite-v1.json`, `step_outputs`) | New (design §4); existing schemas reused as content format |
-| Test Case versioning/approval | None — no version persistence, no version-scoped approval | New (design §4; approval on the version — PD-TV-1) |
+| Test Case versioning/approval | None — no version persistence, no version-scoped approval | New (design §4; immutable version content + append-only review events — PD-TV-1, Review v1.2 §1/ADR-013) |
 | Test Suite | Ephemeral `TestSuiteOutput` only | New (design §4; immutable versions + run-start resolution snapshot — ratified ADR-007) |
 | Test Execution | Implicit in `jobs`/node reports; no logical execution entity | New (design §5) |
 | Test Attempt | Transient gateway `AttemptId` only (`internal/fixture/gateway.go`); no durable attempt rows | New (design §5; lifecycle split from outcome — ADR-009) |

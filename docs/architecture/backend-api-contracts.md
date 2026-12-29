@@ -1,5 +1,5 @@
 # Backend API Contracts — Torveth
-**Status:** Backend assignment — v1.1 (revised per Product review; pending second Product review)
+**Status:** Backend assignment — v1.2 (final specification corrections; pending Product implementation-readiness review)
 **Date:** 2026-12-29
 **Scope:** new endpoints layered onto the existing `docs/control.openapi.yaml` (v0.7.0) conventions: Bearer auth, `/v1` prefix, workspace/project path scoping, `X-Request-ID`, errors `{error, request_id}`, JSON bodies ≤1 MiB, HTTP 200 success. The live OpenAPI file is **not** edited in this milestone (Review §7); these contracts are the review artifact and the source for the eventual OpenAPI diff.
 
@@ -83,10 +83,11 @@ Adds `task`, `current_cycle` (derived from assignment events), `timeout_seconds`
 
 ### POST `P/runs/{run}/cycle` — assign/reassign Cycle (new)
 AuthZ: `task.manage`. Body: `{"cycle":"<id>","reason"?}`.
-Rules: cycle exists (404), belongs to the same Task (422 `cycle.task_mismatch`), cycle is planned|active else 409 `cycle.closed` (PD-RC-5). **Run may be in any state including terminal** (PD-RC-2). If the run currently has a cycle: a second `assigned` event without `"replace":true` → 409 `run.cycle_assigned`; with `replace:true` the transaction writes `revoked` (old) + `assigned` (new) (PD-RC-4). Audit: `run.cycle_assign` (or `run.cycle_reassign`).
+Rules: cycle exists (404), belongs to the same Task (422 `cycle.task_mismatch`), cycle is planned|active else 409 `cycle.closed` (PD-RC-5) — **both the source and target cycle of a reassignment must be open; a completed/cancelled Cycle can neither receive nor lose membership** (Review v1.2 §4). **Run may be in any state including terminal** (PD-RC-2). If the run currently has a cycle: a second `assigned` event without `"replace":true` → 409 `run.cycle_assigned`; with `replace:true` the transaction writes `revoked` (referencing the exact prior assignment event) + `assigned` atomically (PD-RC-4). Per-run advisory locking serializes concurrent assignment/reassignment calls; racing transactions see each other's events (409). Audit: `run.cycle_assign` (or `run.cycle_reassign`).
 
 ### POST `P/runs/{run}/cycle/revoke` — remove from current Cycle (new)
-AuthZ: `task.manage`. Body `{"reason"?}`. Writes a `revoked` event. 404/409 `run.no_cycle` if none. Audit: `run.cycle_revoke`.
+AuthZ: `task.manage`. Body `{"reason"?}`. Writes a `revoked` event referencing the exact current assignment event; rejected with 409 `cycle.closed` if the current cycle is completed/cancelled (frozen membership). 404/409 `run.no_cycle` if none. Audit: `run.cycle_revoke`.
+### GET `P/runs/{run}/cycle-history` — full append-only membership event stream (paginated, `Viewer+`).
 
 ### POST `P/runs/{run}/cancel` — cancel (existing, extended)
 Body now accepts `{"reason"?}` stored on the run via the existing CANCELLING update path. Idempotent (existing behavior preserved: re-cancel returns current state). Audit: `run.cancel` with actor + reason.
@@ -108,20 +109,22 @@ Query: `status` (version-level: draft/in_review/approved/rejected/deprecated/arc
 ### GET `P/test-cases/{case}/versions/{version}` — immutable content read (includes reviewer, approved_at).
 
 ### POST `P/test-cases/{case}/versions` — create next version (draft)
-AuthZ: `case.edit`. Body: `{"base_version":3,"content":{...},"note?"}`. `base_version` CAS: if a newer version exists → 409 `case.version_conflict`. The previous approved version stays approved (PD-TV-2). Audit: `case.version.create`.
+AuthZ: `case.edit`. Body: `{"base_version":3,"content":{...},"note?"}`. `base_version` CAS: if a newer version exists → 409 `case.version_conflict`. The previous approved version keeps its approval and remains usable (PD-TV-2). Audit: `case.version.create`.
 
-### POST `P/test-cases/{case}/versions/{version}/submit-review` — draft→in_review
-### POST `P/test-cases/{case}/versions/{version}/approve`
-AuthZ: `case.approve`. draft/in_review → approved; records reviewer + timestamp on the **version** (PD-TV-1). Audit: `case.version.approve`.
-### POST `P/test-cases/{case}/versions/{version}/reject` — body `{"reason"}`; → status `rejected` (stays in history; a follow-up draft version is created by normal editing).
-### POST `P/test-cases/{case}/versions/{version}/deprecate`, `.../archive` — version-level lifecycle; the parent case archive is `POST P/test-cases/{case}/archive`.
-All transitions server-validated (422 `case.invalid_transition`), audited.
+### Review actions — append-only events (Review v1.2 §1)
+Every review action appends a `case_review_events` row against a **concrete version** (content never changes; no status column is mutated):
+- `POST P/test-cases/{case}/versions/{version}/submit-review` — draft→in_review (appends `submit_review`). AuthZ: `case.edit`.
+- `POST P/test-cases/{case}/versions/{version}/approve` — in_review→approved. AuthZ: `case.approve` (QA Reviewer+). Appends `approve` with actor + timestamp. Audit: `case.version.approve`.
+- `POST P/test-cases/{case}/versions/{version}/reject` — body `{"reason"}`; in_review→rejected. Appends `reject`; content and any prior approval events remain in history. Audit: `case.version.reject`.
+- `POST .../deprecate`, `POST .../archive` — same event model, version-scoped; the parent case archive is `POST P/test-cases/{case}/archive`.
+Concurrency: each action locks the version row and re-derives effective status; invalid transition → 422 `case.invalid_review_transition`; racing actions → 409.
+`GET P/test-cases/{case}/versions/{version}/review-history` — append-only event list. Effective status and `latest_approved` are derived server-side (deterministic functions); responses include `effective_status` and the full history.
 
 ### POST `P/test-cases/from-step-output`
 AuthZ: `case.edit`. Body `{"run":"<id>","node":"<id>"}` → copies a `test-case-creator` typed output (`step_outputs`, migrations/014) into a new draft with `origin='generated'`. Never auto-approved. Audit: `case.import_from_output`.
 
 ### Suites — same pattern, one extra resolution endpoint
-`POST P/test-suites` / `GET` / `GET {suite}` / `POST {suite}/versions` (members: `[{"test_case":"<id>","case_version":7,"policy":"pinned"} | {"test_case":"<id>","policy":"latest_approved"}]`; digest computed) / `submit-review` / `approve` / `reject` / `deprecate` / `archive` — all version-scoped like cases.
+`POST P/test-suites` / `GET` / `GET {suite}` / `POST {suite}/versions` (members: `[{"test_case":"<id>","case_version":7,"policy":"pinned"} | {"test_case":"<id>","policy":"latest_approved"}]`; digest computed) / Suites use the identical version/event model with `suite_review_events` (same actions, same transition matrix, same concurrency rules).
 `GET P/test-suites/{suite}/versions/{version}/resolve` — **dry-run resolution** showing the concrete case versions `latest_approved` would resolve to today (the same deterministic resolver used at run start; PD-TV-3). AuthZ: workspace read.
 
 ## 5. Test Executions & Attempts
@@ -132,19 +135,24 @@ Items: `{id, test_case, test_case_version, final_outcome, final_attempt, attempt
 ### GET `P/test-executions/{execution}` — detail
 ```json
 {"id":"…","run":"…","test_case":"…","test_case_version":3,
- "final_outcome":"failed","final_attempt":"<attempt id>","attempt_count":2,
- "derivation":{"policy":"latest_completed_attempt_wins","calc_version":"exec-v1",
+ "lifecycle":"in_progress",                       // "in_progress" | "finalized" — authoritative finality flag
+ "final_outcome":null,                            // set iff lifecycle="finalized"
+ "final_attempt":null,"finalized_at":null,
+ "latest_completed_attempt":"<attempt id>","latest_completed_outcome":"failed",   // historical info only
+ "latest_active_attempt":"<attempt id>",          // queued/running retry, or null
+ "attempt_count":2,
+ "derivation":{"policy":"explicit_finality_v1","calc_version":"exec-v1",
                "attempts":[{"id","attempt_no":1,"status":"completed","outcome":"failed"},
-                            {"id","attempt_no":2,"status":"completed","outcome":"passed"}]}}
+                            {"id","attempt_no":2,"status":"running","outcome":null}]}}
 ```
-The derivation rule and full attempt list are always exposed (Review §B). AuthZ: workspace read.
+Finality is never inferred by Frontend: `lifecycle` + `final_outcome` are the explicit contract; while a retry is queued/running, `latest_completed_outcome` is exposed as historical information and `final_outcome` is null. Finalization rule (incl. cancelled-later-attempt handling) per domain design §5. AuthZ: workspace read.
 
 ### GET `P/test-executions/{execution}/attempts` — paginated attempt list
 Items include `status` (queued/running/completed/cancelled), `outcome`, `error_kind`, `actor_type`, timestamps, `retry_reason`, `execution_method`, `context` summary, `evidence_incomplete`.
 
 ### POST `P/test-executions/{execution}/attempts` — retry (create next Attempt)
 AuthZ: `run.start`. Body: `{"reason":"flaky suspicion","execution_method":"automated","context":{...}}`.
-Behavior: inserts `attempt_no = max+1` with `status='queued'`, no outcome (Review §B). Concurrent duplicate retry: UNIQUE(test_execution, attempt_no) lets exactly one winner create `n+1`; the loser receives the created attempt (200). Idempotency-Key replay returns the same attempt. Audit: `attempt.retry`.
+Behavior: inserts `attempt_no = max+1` with `status='queued'`, no outcome (Review §B); **if the execution was finalized, this transaction re-opens it to `lifecycle='in_progress'` (clearing final fields; prior finalization preserved in attempt history + audit)**. Concurrent duplicate retry: UNIQUE(test_execution, attempt_no) lets exactly one winner create `n+1`; the loser receives the created attempt (200). Idempotency-Key replay returns the same attempt. Audit: `attempt.retry`.
 
 ### Attempt lifecycle endpoints (executing paths only)
 `POST P/test-attempts/{attempt}/start` (queued→running, sets started_at; executing path or agent), `POST .../complete` (body: `{"outcome":"failed","error_kind":null,"context":{...}}` — validates outcome/error_kind pairing per CHECKs; updates the Execution's final projection transactionally), `POST .../cancel` (queued|running→cancelled). All server-side validated, audited (`attempt.start/complete/cancel`); human callers need `run.start`.
@@ -168,15 +176,15 @@ Effects (one transaction): insert immutable submission; if `test_execution` boun
 
 ### Upload protocol (three-phase, resumable — Review §I/PD-EV-5)
 
-**Limits (PD-EV-6):** supported kinds/media: images (png/jpeg/webp), video (mp4/webm), text logs (text/plain, application/json), generic file. Max total size **64 MiB** per evidence in v1. Chunk size 256 KiB–4 MiB. Above the limit → 413 `evidence.too_large`. Unsupported media → 415 `evidence.media_unsupported`.
+**Limits (PD-EV-6, corrected per Review v1.2 §5):** supported kinds/media: images (png/jpeg/webp), video (mp4/webm), text logs (text/plain, application/json), generic file. Max total size **64 MiB** per evidence in v1, enforced server-side at session initialization on `size_bytes` (413 `evidence.too_large`) and structurally by the parts bound (128 parts). **Chunk size is fixed at exactly 512 KiB (524288 bytes)** — the existing artifact pipeline's part limit (`internal/control/artifacts.go:19`, `migrations/008_evidence.sql`); no gateway subdivision adapter is claimed. Larger evidence is stored in dedicated `evidence_parts` rows following the proven `step_output_parts` pattern (`migrations/014_step_outputs.sql`). Above the limit → 413 `evidence.too_large`. Unsupported media → 415 `evidence.media_unsupported`.
 
 1. **Initialize:** `POST P/evidence/uploads`
-   Body: `{"kind":"screenshot","media_type":"image/png","size_bytes":524288,"declared_digest":"sha256:…","scope":{"kind":"attempt","id":"…"}}`
-   Server: precise-scope validation via the resolver (broader-than-known scope → 422 `evidence.scope_too_broad` + suggested scope, PD-EV-8); verifies workspace/project match; creates session `{id, chunk_size, received_chunks:0, status:'open'}`, `expires_at=now()+24h` (orphan GC only — **not** content TTL, PD-EV-3).
-   → 201 `{"upload_id":"…","chunk_size":262144,"chunks":2}`.
+   Body: `{"kind":"screenshot","media_type":"image/png","size_bytes":1048576,"declared_digest":"sha256:…","scope":{"kind":"attempt","id":"…"}}`
+   Server: precise-scope validation via the resolver (broader-than-known scope → 422 `evidence.scope_too_broad` + suggested scope, PD-EV-8); verifies workspace/project match; rejects `size_bytes > 67108864` (413); creates session `{id, chunk_size: 524288, received_chunks:0, status:'open'}`, `expires_at=now()+24h` (orphan GC only — **not** content TTL; unconfigured retention means no binary expiry, Review v1.2 §5).
+   → 201 `{"upload_id":"…","chunk_size":524288,"chunks":2}`.
 2. **Chunk upload:** `PUT P/evidence/uploads/{id}/chunks/{n}` with raw bytes. Idempotent per (upload, n); re-sending a received chunk returns 200 without change. Missing prior chunk → 409 `evidence.chunk_out_of_order`. Server stores chunk bytes keyed by digest-part; on all chunks received → auto-proceed.
 3. **Complete:** `POST P/evidence/uploads/{id}/complete`
-   Server: verifies concatenated digest == `declared_digest` (mismatch → 422 `evidence.digest_mismatch`, session stays open for re-upload of missing/corrupt chunks); writes bytes through the existing artifact store as a dedicated evidence artifact **with policy-or-infinity expiry** (PD-EV-2/3); creates the `evidence` row; sets session `committed`. → 201 evidence resource.
+   Server: verifies concatenated digest == `declared_digest` (mismatch → 422 `evidence.digest_mismatch`, session stays open for re-upload of missing/corrupt chunks); writes bytes as `evidence` + `evidence_parts` rows (512 KiB parts, following the proven `step_output_parts` pattern; single-blob ≤512 KiB evidence may alternatively wrap an existing artifact) **with policy-or-infinity expiry — never the generic 7-day artifact TTL** (PD-EV-2/3, Review v1.2 §5); creates the `evidence` provenance row; sets session `committed`. → 201 evidence resource.
    **Failure recovery:** any interrupted upload resumes by re-`PUT`ting missing chunks (server reports `{"received_chunks":[...]}` via `GET P/evidence/uploads/{id}`); sessions expire after 24h with no evidence row created. Digest verification makes retries safe.
 4. **Direct small-file path:** `POST P/evidence` with inline base64 content ≤1 MiB (existing JSON body limit) follows the same digest/scope validation and creates the evidence row directly.
 
@@ -188,7 +196,7 @@ AuthZ: workspace read. Content: expired → 410 `evidence.expired` with metadata
 
 ### POST `P/test-attempts/{attempt}/failures` — record failure
 AuthZ: `failure.propose` (or server-side execution path). Body: `{"node"?,"classification"?,"rationale","evidence":[…]}`.
-Auto-creation rules per domain design §8: `failed` attempt → auto-created `product_failure` candidate; `error` attempt → created only with a diagnosable classification; `inconclusive` → explicit-only. Manual creation on an inconclusive attempt requires rationale + evidence (PD-FD-2). Audit: `failure.record`.
+Auto-creation rules per domain design §8 (Review v1.2 §3): `failed` attempt → Failure **may** be auto-created with initial classification `inconclusive`, `confirmed=false` — never assumed `product_failure`; `error` attempt → created only with a diagnosable classification (`runner_tool_failure`/`environment_dependency_failure` + rationale); `inconclusive` → explicit-only, rationale + evidence required (PD-FD-2). Outcome and Classification are separate types; agent proposals and human confirmations are append-only history. Audit: `failure.record`.
 ### GET `P/test-attempts/{attempt}/failures`, `GET P/failures/{failure}` — reads. `GET P/runs/{run}/failures` — node-scoped failures list.
 ### POST `P/failures/{failure}/classification` — proposal/confirmation/reclassification
 AuthZ: humans with `failure.confirm` → `kind='confirmation'` (first) or `reclassification` (later, reason required); agents (server-side) → `kind='proposal'` (client callers cannot forge agent kind: the API always records the authenticated principal as human). Body: `{"classification":"environment_dependency_failure","rationale":"…","evidence":[…],"reason"?}`. Audit: `classification.propose|confirm|reclassify`.
@@ -201,7 +209,8 @@ AuthZ: `defect.manage` (default QA Operator+/Workflow Builder+; consistent acros
 ### GET `P/defects` — paginated; filters `status`, `severity`, `task`, `confirmed=true|false`.
 ### GET `P/defects/{defect}` — detail + links + external mappings (P1).
 ### PUT `P/defects/{defect}` — mutable fields update, CAS via `updated_at` (409 `defect.conflict`). Audit: `defect.update`.
-### POST `P/defects/{defect}/confirm` — establishes confirmed state (`status='confirmed'`, `confirmed_by`, `confirmed_at`). AuthZ: `defect.confirm` (QA Reviewer+). Idempotent by state; confirming an already-confirmed defect with a different actor → 409 `defect.already_confirmed`. Audit: `defect.confirm`. **This is the operation Defect Yield counts** (PD-FD-6).
+### POST `P/defects/{defect}/confirm` — establishes confirmed state (status `confirmed`, `confirmed_by`, `confirmed_at`) and appends to `defect_confirmation_history`. AuthZ: `defect.confirm` (QA Reviewer+). The creator may also confirm when they hold `defect.confirm` (grant-configurable separation of duties; default matrix gives Operators manage-only and Reviewers confirm-only). Idempotent by state; confirming an already-confirmed defect with a different actor → 409 `defect.already_confirmed`. Confirmation is revoked only via transition (`confirmed→rejected|deferred`, reason required, audited; history append-only — the prior confirmation remains queryable). Audit: `defect.confirm`. **This is the operation Defect Yield counts** (PD-FD-6, Review v1.2 §6).
+### GET `P/defects/{defect}/confirmation-history` — append-only confirm/unconfirm events.
 ### POST `P/defects/{defect}/transition` — status matrix (`open→rejected|deferred`; `confirmed→in_progress→resolved→closed`; `deferred→open`), 422 on invalid edge. Audit: `defect.transition`.
 ### POST `P/defects/{defect}/links` — body `{"target_kind":"failure","target":"<id>"}`; resolver validates same-project target (422 `defect.link_scope`). Audit: `defect.link`. `DELETE ...links/{target_kind}/{target}` — audit `defect.unlink`.
 

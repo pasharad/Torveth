@@ -1,5 +1,5 @@
 # Backend Domain Design — Torveth
-**Status:** Backend assignment — v1.1 (revised per Product review; pending second Product review)
+**Status:** Backend assignment — v1.2 (final specification corrections; pending Product implementation-readiness review)
 **Date:** 2026-12-29
 **Inputs:** Domain Model Specification v1.0, PRD v1.0, Backend Agent Brief v1.0, Backend Architecture Review (Required Revision v1.1)
 **Repository evidence base:** `origin/main` @ `e7f7846` (recon @ `906a7f7`)
@@ -40,9 +40,9 @@ This is compatible with existing tables: humans are `principals` (`migrations/00
 | Migration | Contents |
 |---|---|
 | `016_tasks_cycles.sql` | `tasks`, `test_cycles`, `run_cycle_assignments`, `runs` extensions (`task`, `timeout_seconds`), audit actor columns |
-| `017_test_assets.sql` | `test_cases`, `test_case_versions`, `test_suites`, `test_suite_versions`, `test_executions`, `test_attempts` |
-| `018_manual_evidence.sql` | `manual_activities`, `manual_activity_submissions`, `evidence`, `evidence_uploads` |
-| `019_quality.sql` | `failures`, `failure_classifications`, `defects`, `defect_links`, `qa_decision_drafts`, `qa_decisions`, `qa_decision_supersessions`, `waivers` |
+| `017_test_assets.sql` | `test_cases`, `test_case_versions`, `case_review_events`, `test_suites`, `test_suite_versions`, `suite_review_events`, `test_executions`, `test_attempts` |
+| `018_manual_evidence.sql` | `manual_activities`, `manual_activity_submissions`, `evidence`, `evidence_uploads`, `evidence_parts` |
+| `019_quality.sql` | `failures`, `failure_classifications`, `defects`, `defect_links`, `defect_confirmation_history`, `qa_decision_drafts`, `qa_decisions`, `qa_decision_supersessions`, `waivers` |
 | `020_teams_reports_grants.sql` | `agent_teams`, `agent_team_versions`, `versions.team_pins`, `member_grants`, `qa_reports` |
 | `021_integrations.sql` | `integrations`, `integration_jobs`, `task_external_mappings`, `task_external_changes`, `defect_external_mappings` (P1) |
 
@@ -134,6 +134,7 @@ CREATE TABLE run_cycle_assignments (
   run uuid NOT NULL,
   test_cycle uuid NOT NULL,
   event text NOT NULL CHECK(event IN ('assigned','revoked')),   -- PD-RC-8: two event kinds, no mutable flag
+  revoked_assignment uuid,                  -- revocation references the exact assignment event being revoked (Review v1.2 §4)
   reason text NOT NULL DEFAULT '',
   actor_type text NOT NULL CHECK(actor_type IN ('human','agent','system')),
   actor_principal uuid REFERENCES principals(id),
@@ -142,7 +143,9 @@ CREATE TABLE run_cycle_assignments (
   PRIMARY KEY(run, seq),
   FOREIGN KEY(workspace, project, run) REFERENCES runs(workspace, project, id),
   FOREIGN KEY(workspace, project, test_cycle) REFERENCES test_cycles(workspace, project, id),
+  FOREIGN KEY(run, revoked_assignment) REFERENCES run_cycle_assignments(run, seq),
   FOREIGN KEY(workspace, actor_agent) REFERENCES agents(workspace, id),
+  CHECK((event='revoked') = (revoked_assignment IS NOT NULL)),   -- only revocations carry a target
   CHECK (
     (actor_type='human' AND actor_principal IS NOT NULL AND actor_agent IS NULL) OR
     (actor_type='agent' AND actor_principal IS NULL AND actor_agent IS NOT NULL) OR
@@ -155,10 +158,20 @@ CREATE TRIGGER immutable_rca BEFORE UPDATE OR DELETE ON run_cycle_assignments
 
 Semantics:
 - **No `runs.test_cycle` column exists** (resolves Review §4.1). Membership never mutates the immutable `runs` row (PD-RC-7). Assignment at run creation is an `assigned` event inserted in the same transaction as the run.
-- **Current Cycle of a Run** = the `test_cycle` of the highest-`seq` event for that run, **iff** that event is `assigned`. Exactly one Cycle at a time (PD-RC-3); the view is `CREATE VIEW run_current_cycle AS SELECT run, test_cycle FROM run_cycle_assignments r WHERE event='assigned' AND seq = (SELECT max(seq) FROM run_cycle_assignments x WHERE x.run=r.run)`.
+- **Current Cycle of a Run** — deterministic derivation: the run's latest `assigned` event that is not referenced by any later `revoked` event. Exactly one Cycle at a time (PD-RC-3). Queryable via view:
+```sql
+CREATE VIEW run_current_cycle AS
+SELECT a.run, a.test_cycle FROM run_cycle_assignments a
+WHERE a.event='assigned'
+  AND NOT EXISTS (SELECT 1 FROM run_cycle_assignments v
+                  WHERE v.run=a.run AND v.event='revoked' AND v.revoked_assignment=a.seq)
+  AND a.seq = (SELECT max(x.seq) FROM run_cycle_assignments x WHERE x.run=a.run);
+```
+- **Each revocation references the exact assignment event being revoked** (`revoked_assignment`, NOT NULL iff `event='revoked'`, self-FK on `(workspace, project, run, seq)`). A single assignment can be revoked at most once — validated inside the assignment transaction (second revocation → 409 `assignment.already_revoked`).
 - **Terminal Runs may be assigned** (PD-RC-2) — no run-state restriction on assignment.
-- **Cycle eligibility:** assignment is rejected (409 `cycle.closed`) unless the Cycle status is `planned` or `active` (PD-RC-5). Revocation is permitted regardless of cycle state (it only removes membership).
-- **Reassignment** = `revoked` event for the current cycle followed by an `assigned` event for the new one, in one transaction, history fully preserved (PD-RC-4).
+- **Cycle eligibility (PD-RC-5 + Review v1.2 §4):** assignment to a completed or cancelled Cycle is rejected (409 `cycle.closed`), and **revocation/reassignment away from a completed or cancelled Cycle is likewise rejected** — a closed Cycle's membership is frozen at completion/cancellation, so it can neither receive nor lose membership through reassignment. Runs that must be regrouped must be revoked while the Cycle is still `planned`/`active`. This keeps completion summaries stable and derivable. (Both legs of a reassignment are therefore subject to the open-Cycle rule.)
+- **Concurrency and atomicity (Review v1.2 §4):** every membership operation (`assign`, `revoke`, reassign) takes a per-run transaction advisory lock (`pg_advisory_xact_lock`) before reading/writing events, so simultaneous assignments of one Run to multiple Cycles serialize: the second transaction observes the first's committed `assigned` event and returns 409 `run.cycle_assigned` (or, with `replace:true`, atomically performs its own revoke+assign). **Reassignment is one transaction**: insert `revoked(previous assignment)` + insert `assigned(new cycle)`, both or neither.
+- **Historical membership remains available**: an assignment is effective from its `occurred_at` until the `occurred_at` of the `revoked` event referencing it — the full append-only stream reconstructs membership at any time; cycle summaries and history views read the stream, never a mutated row.
 
 ### Run extensions (`016`)
 
@@ -191,14 +204,11 @@ CREATE TABLE test_cases (
   FOREIGN KEY(workspace, project) REFERENCES projects(workspace, id)
 );
 
-CREATE TABLE test_case_versions (
+CREATE TABLE test_case_versions (            -- identity + content only; NO review state on this row
   workspace uuid NOT NULL, project uuid NOT NULL,
   test_case uuid NOT NULL, version int NOT NULL CHECK(version >= 1),
   content jsonb NOT NULL,               -- spec-v1/test-suite-v1 compatible payload (internal/steps/schemas/)
   digest text NOT NULL,
-  status text NOT NULL DEFAULT 'draft'
-    CHECK(status IN ('draft','in_review','approved','rejected','deprecated','archived')),
-  reviewed_by uuid REFERENCES principals(id), reviewed_at timestamptz,
   created_by uuid NOT NULL REFERENCES principals(id),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(workspace, project, test_case, version),
@@ -206,12 +216,32 @@ CREATE TABLE test_case_versions (
 );
 CREATE TRIGGER immutable_tcv BEFORE UPDATE OR DELETE ON test_case_versions
   FOR EACH ROW EXECUTE FUNCTION reject_change();
+
+CREATE TABLE case_review_events (             -- append-only review history per concrete version
+  workspace uuid NOT NULL, project uuid NOT NULL,
+  test_case uuid NOT NULL, version int NOT NULL,
+  seq int NOT NULL CHECK(seq >= 1),
+  action text NOT NULL CHECK(action IN ('submit_review','approve','reject','deprecate','archive')),
+  actor uuid NOT NULL REFERENCES principals(id),
+  reason text NOT NULL DEFAULT '',
+  occurred_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(workspace, project, test_case, version, seq),
+  FOREIGN KEY(workspace, project, test_case, version)
+    REFERENCES test_case_versions(workspace, project, test_case, version)
+);
+CREATE TRIGGER immutable_cre BEFORE UPDATE OR DELETE ON case_review_events
+  FOR EACH ROW EXECUTE FUNCTION reject_change();
 ```
 
-- **Approval belongs to the version** (PD-TV-1): `test_case_versions.status='approved'` with reviewer/ timestamp. The parent `test_cases` row carries only identity, archive flag, origin, and evidence policy — review state lives exclusively on versions (resolves Review §4.6). `test_cases.status` from v1.0 is removed.
-- **Editing an approved version creates `version+1` with `status='draft'`**; the previously approved version remains `approved` and usable (PD-TV-2). Version rows are immutable from creation.
-- **`latest_approved` is deterministic** (PD-TV-3): `max(version) WHERE status='approved'` for the case. Resolution is one tested Go function (`resolveLatestApproved`) used by suite resolution, run-start snapshotting, and metrics.
-- Generated cases (`origin='generated'`) are created as draft versions and are never silently promoted (Domain Model 5.5).
+**Immutability vs review (Review v1.2 §1, ADR-007/013):** version rows hold immutable identity + content from creation (trigger-frozen); **review actions are separate append-only events**. This resolves the conflict between immutable versions and mutable `status`/reviewer columns — no review field is stored on the version row.
+
+- **Effective version status is derived** deterministically from the event stream: the `action` of the highest-`seq` event, defaulting to `draft` when no event exists. Mapping: `submit_review→in_review`, `approve→approved`, `reject→rejected`, `deprecate→deprecated`, `archive→archived`. One tested Go derivation function is shared by API, suite resolution, run-start snapshotting and metrics.
+- **Approval applies to a concrete version** (PD-TV-1) — the `approve` event references `(test_case, version)` exactly. The parent `test_cases` row carries only identity, archive flag, origin, and evidence policy (resolves Review §4.6). `test_cases.status` from v1.0 is removed.
+- **Rejecting does not modify content or rewrite history**: a `reject` event is appended; all prior events for that version remain in the stream. Effective status takes the latest event by sequence; the historical approval information stays queryable in the event history.
+- **Further editing creates a new Draft version** (`version+1` via the version-creation endpoint); the previously approved version keeps its approval events and remains approved and usable (PD-TV-2).
+- **`latest_approved` is deterministic** (PD-TV-3): `max(version)` among versions whose effective status is `approved` (latest event = `approve`). One tested resolver function, also used by the dry-run resolution endpoint.
+- **Transaction semantics:** each review action runs in one transaction: lock the version row (`SELECT ... FOR SHARE`), re-derive the effective status, validate the transition against the review matrix, insert the event, commit. Concurrent review actions serialize on the row lock; the second sees the first's event and receives 409. Valid review transitions (ADR-008 validator): `draft→submit_review`; `in_review→approve | reject`; `approved→deprecate | archive`; `rejected→archive`; `deprecated→archive`; no action modifies content.
+- Generated cases (`origin='generated'`) enter as draft versions and are never silently promoted (Domain Model 5.5).
 
 ```sql
 CREATE TABLE test_suites (
@@ -237,7 +267,7 @@ CREATE TRIGGER immutable_tsv BEFORE UPDATE OR DELETE ON test_suite_versions
   FOR EACH ROW EXECUTE FUNCTION reject_change();
 ```
 
-- Suite versions are immutable (PD-TV-4). Suite review/approval mirrors test cases: an `approved` state per suite version (`status` column identical to `test_case_versions.status`, added to the DDL above in `017`).
+- Suite versions are immutable (PD-TV-4) — identity + members only. **Suite review uses the same append-only event model as cases**: a parallel `suite_review_events` table (identical shape: `(workspace, project, test_suite, version, seq)` PK, same action set, same `reject_change` trigger) shares the single Go derivation function and transition matrix. No review state is stored on the version row.
 - **Run-start resolution snapshot** (PD-TV-5/6, ratified ADR-007): when a Run starts, every suite member is resolved to a concrete `(test_case, version)` — pinned versions as-is, `latest_approved` via the deterministic resolver — and the resolved list is persisted inside `runs.plan`. Later edits cannot change historical Run contents.
 
 ## 5. Test Execution and Test Attempt (`017`)
@@ -248,16 +278,21 @@ CREATE TABLE test_executions (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   run uuid NOT NULL,
   test_case uuid NOT NULL, test_case_version int NOT NULL,
-  -- deterministic projection of completed attempts (see below); updated only by the
-  -- sanctioned attempt-completion transaction:
+  -- lifecycle + finalized projection, updated only by the sanctioned
+  -- attempt-transition transactions (see below):
+  lifecycle text NOT NULL DEFAULT 'in_progress'
+    CHECK(lifecycle IN ('in_progress','finalized')),
   final_outcome text CHECK(final_outcome IN ('passed','failed','blocked','skipped','inconclusive','error')),
   final_attempt uuid,
+  finalized_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(workspace, project, id),
   FOREIGN KEY(workspace, project, run) REFERENCES runs(workspace, project, id),
   FOREIGN KEY(workspace, project, test_case, test_case_version)
     REFERENCES test_case_versions(workspace, project, test_case, version),
-  UNIQUE(run, test_case)
+  UNIQUE(run, test_case),
+  CHECK((lifecycle='finalized') = (final_outcome IS NOT NULL)),   -- finalized ⇔ outcome present
+  CHECK((lifecycle='finalized') = (finalized_at IS NOT NULL))
 );
 
 CREATE TABLE test_attempts (
@@ -298,7 +333,32 @@ CREATE INDEX attempts_execution ON test_attempts(test_execution, attempt_no);
 - Retry inserts `attempt_no+1` under the same Execution and Run (PD-RS-1); nothing is overwritten.
 - Full retry history is preserved: retry reason, actor (typed), timestamps, execution method, environment/runner context, evidence references via `evidence(scope_kind='attempt')`.
 
-**Deterministic final-outcome projection (Review §B):** `test_executions.final_outcome` = outcome of the highest-`attempt_no` **completed** attempt; `final_attempt` = that attempt. The rule is `latest_completed_attempt_wins`, fixed and versioned in metric `calc_version`. Non-completed attempts are ignored. Both values are updated transactionally on attempt completion and read back with their derivation (`policy`, attempt list) in the API.
+**Finality model (Review v1.2 §2, ADR-015) — replaces the plain `latest_completed_attempt_wins` projection:**
+
+The concepts, precisely defined:
+- **Latest completed Attempt** — highest `attempt_no` among attempts with `status='completed'`. Exposed as `latest_completed_attempt` + `latest_completed_outcome` (informational/historical).
+- **Latest active Attempt** — highest `attempt_no` among attempts with `status IN ('queued','running')`, or NULL. Exposed as `latest_active_attempt`.
+- **Current Test Execution lifecycle** — `test_executions.lifecycle`: `in_progress` while any attempt is `queued|running`, else `finalized`.
+- **Latest completed outcome** — the outcome of the latest completed attempt (may exist while the execution is still in progress; historical information only).
+- **Finalized Test Execution outcome** — `test_executions.final_outcome`, set **exactly once**, when the execution finalizes.
+
+**Exact finality conditions:** an Execution becomes `finalized` when its last remaining non-terminal attempt reaches a terminal status and no new attempt is created. Concretely, the sanctioned attempt-transition transaction re-derives state after every attempt `complete`/`cancel`:
+1. If any attempt is `queued` or `running` → `lifecycle='in_progress'`, `final_outcome` stays NULL. The previously completed outcome remains visible **only** as `latest_completed_outcome`, never as `final_outcome` — a retry in flight must never let a prior outcome appear final (Review v1.2 §2).
+2. If no attempt is `queued` or `running` → `lifecycle='finalized'`. **Cancelled attempts are skipped by the derivation**: a later cancelled attempt never overwrites an earlier completed attempt's outcome — e.g. attempts [1: completed/failed, 2: cancelled] finalize as `failed` from attempt 1.
+
+**The single finality rule (deterministic, tested):**
+```
+on attempt terminal transition, atomically:
+  if EXISTS(attempt IN queued|running):        lifecycle := in_progress;  final_outcome stays NULL
+  else:                                        lifecycle := finalized
+    final_attempt  := highest attempt_no with status='completed'   -- may be NULL
+    if final_attempt IS NULL (every attempt cancelled, none completed):
+        final_outcome := 'inconclusive'      -- documented derivation from absence of any completed result
+    else:
+        final_outcome := outcome(final_attempt)
+    finalized_at := now()
+```
+Rationale for the all-cancelled case: no observation exists to report; `'inconclusive'` (an existing outcome value — no new value added) is the only honest derivation and is excluded from product-Fail metrics by the existing M5 exclusions. Once finalized, a **new retry** is still permitted: creating a new attempt moves the execution back to `in_progress` (clearing `final_outcome/final_attempt/finalized_at` in the sanctioned create-attempt transaction) — the prior finalization remains in history via the attempt rows and audit trail, and re-finalization follows the same rule. API responses always carry `lifecycle`, `final_outcome`, `latest_completed_attempt/outcome`, and `latest_active_attempt` explicitly so Frontend never infers finality from attempt ordering (contracts §5).
 
 **Outcome semantics:** `failed` = product Fail; `error` = infrastructure/tooling with mandatory `error_kind` (never counted as product Fail in any metric); `inconclusive` is distinct from both. `skipped` is not a Failure classification (Domain Model 5.9.6).
 
@@ -357,7 +417,7 @@ CREATE TABLE evidence_uploads (          -- upload sessions (protocol in backend
   scope_id uuid NOT NULL,
   actor_type text NOT NULL CHECK(actor_type IN ('human','agent','system')),
   actor_principal uuid REFERENCES principals(id), actor_agent uuid,
-  chunk_size int NOT NULL CHECK(chunk_size BETWEEN 262144 AND 4194304),
+  chunk_size int NOT NULL CHECK(chunk_size = 524288),   -- fixed at the existing artifact part size (see below)
   received_chunks int NOT NULL DEFAULT 0,
   status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','committed','aborted')),
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -370,12 +430,12 @@ CREATE TABLE evidence (
   workspace uuid NOT NULL, project uuid NOT NULL,
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   upload uuid,                            -- provenance; evidence may also wrap an existing artifact
-  artifact uuid,                          -- bytes: existing artifacts/artifact_objects store (ADR-004)
+  artifact uuid,                          -- optional link when reusing an existing single-blob artifact
   kind text NOT NULL CHECK(kind IN ('screenshot','video','api_request','api_response','log',
                                     'browser_metadata','device_metadata','performance','note',
                                     'accessibility','security_repro','file')),
   source text NOT NULL DEFAULT 'upload' CHECK(source IN ('upload','runner','agent','manual')),
-  media_type text NOT NULL, digest text NOT NULL, size_bytes int NOT NULL,
+  media_type text NOT NULL, digest text NOT NULL, size_bytes int NOT NULL CHECK(size_bytes BETWEEN 1 AND 67108864),
   scope_kind text NOT NULL CHECK(scope_kind IN ('attempt','execution','manual_activity','failure','defect','qa_decision','run')),
   scope_id uuid NOT NULL,
   actor_type text NOT NULL CHECK(actor_type IN ('human','agent','system')),
@@ -389,9 +449,22 @@ CREATE TABLE evidence (
 CREATE INDEX evidence_scope ON evidence(workspace, project, scope_kind, scope_id);
 CREATE TRIGGER immutable_evidence BEFORE UPDATE OR DELETE ON evidence
   FOR EACH ROW EXECUTE FUNCTION permit_expiry_update();  -- only retention_state may be updated, by the retention sweep
+
+-- Multi-part byte storage for evidence above 512 KiB, following the proven
+-- step_output_parts pattern (migrations/014_step_outputs.sql). One provenance
+-- row (evidence) + N 512 KiB parts; parts removed on expiry, provenance kept.
+CREATE TABLE evidence_parts (
+  workspace uuid NOT NULL, project uuid NOT NULL, evidence uuid NOT NULL,
+  part int NOT NULL CHECK(part BETWEEN 1 AND 128),        -- 128 × 512 KiB = 64 MiB cap
+  content bytea NOT NULL CHECK(octet_length(content) BETWEEN 1 AND 524288),
+  PRIMARY KEY(workspace, project, evidence, part),
+  FOREIGN KEY(workspace, project, evidence) REFERENCES evidence(workspace, project, id) ON DELETE CASCADE
+);
 ```
 
-- **Retention (PD-EV-2/3, revised ADR-004):** Evidence **never** inherits the generic artifact 7-day TTL (`migrations/008_evidence.sql` default on `artifacts.expires_at`). The evidence insert sets the backing artifact's `expires_at` explicitly from the configured Workspace/Project evidence-retention policy, or to `'infinity'::timestamptz` when no policy is configured. Only the documented retention sweep may update `evidence.retention_state` (trigger `permit_expiry_update` whitelists exactly that column).
+- **Retention (PD-EV-2/3, revised ADR-004; Review v1.2 §5):** Evidence **never** inherits the generic artifact 7-day TTL (`migrations/008_evidence.sql` default on `artifacts.expires_at`). The evidence insert sets the backing artifact's `expires_at` explicitly from the configured Workspace/Project evidence-retention policy, or to `'infinity'::timestamptz` when no policy is configured. Only the documented retention sweep may update `evidence.retention_state` (trigger `permit_expiry_update` whitelists exactly that column). **The unconfigured behavior is settled: no automatic seven-day expiry.** The only remaining retention decision concerns *configured* policy values, administrative controls, and legal-deletion requirements (final report §6).
+- **Storage compatibility boundary (Review v1.2 §5, verified in repository @ `e7f7846`):** the existing evidence byte path is `artifacts` + `artifact_objects` — **one row, one content blob, hard cap 512 KiB (524288 bytes), no multi-part support** (`internal/control/artifacts.go:19` rejects `> 524288`; `migrations/008_evidence.sql` `CHECK(octet_length(content) BETWEEN 1 AND 524288)`; `UNIQUE(job,kind)`). The only proven multi-part pattern in the repo is `step_outputs`/`step_output_parts` (16×512 KiB parts, provenance row survives expiry — `migrations/014_step_outputs.sql`, `internal/control/stepoutputs.go:23` `stepPartSize = 524288`). Therefore: **client-facing upload chunks are fixed at exactly 512 KiB** — within the existing part limit, no gateway subdivision adapter is claimed. Larger evidence uses a dedicated `evidence_parts` table modeled on `step_output_parts` (new DDL below, following the proven in-repo pattern), with one provenance row per evidence object.
+- **Total limit:** the 64 MiB cap is retained and is enforceable safely: it is a server-side check on the declared `size_bytes` at session initialization (413 above 64 MiB) plus a parts-count bound — at 512 KiB parts, 64 MiB = 128 parts, within the same order as the existing 16-part step-output pattern and well within Postgres `bytea` per-row limits.
 - **Metadata and audit survive binary expiry** (PD-EV-4): expiry removes `artifact_objects` bytes only; the `evidence` row, its audit entry, and provenance remain queryable, and metrics keep counting the outcome with `retention_state='expired'`.
 - **Precise scope (PD-EV-8):** the scope set includes `manual_activity` (PD-EV-7). Precision is enforced by the Go resolver at attach time (§0 integrity strategy): broader-than-known scope → 422 with the suggested scope. No tautological SQL CHECK is claimed.
 - Evidence-incomplete marking lives on attempts/activities (not evidence): required-evidence missing → outcome recorded with `evidence_incomplete=true`; override requires permission + reason (Domain Model 5.8).
@@ -432,14 +505,15 @@ CREATE TRIGGER immutable_fc BEFORE UPDATE OR DELETE ON failure_classifications
   FOR EACH ROW EXECUTE FUNCTION reject_change();
 ```
 
-**Creation rules (PD-FD-2/3/4, resolves Review v1.0 ambiguity):**
-- `outcome='failed'` completed attempt → a Failure is created automatically with `classification='product_failure'` (candidate, `confirmed=false`).
+**Creation rules (PD-FD-2/3/4, corrected per Review v1.2 §3, ADR-014):**
+- `outcome='failed'` completed attempt → a Failure **may** be created automatically, with initial classification **`inconclusive`** and `confirmed=false` — **never `product_failure`**. A Failed outcome is an observation; whether it is a product failure vs a test-definition/data/environment/tooling problem is resolved by proposal and human confirmation, never assumed from the outcome. No new classification value is introduced: `inconclusive` is the documented unclassified initial state, using the existing Domain Model 5.9 vocabulary.
 - `outcome='error'` completed attempt → a Failure is created **only when a diagnosable problem is recorded** (the executing path supplies `error_kind` plus an initial classification `runner_tool_failure` or `environment_dependency_failure` with rationale). A bare tool error with no diagnosis produces no Failure.
-- `inconclusive` → **never auto-creates a Failure**. A human/agent may create one explicitly with rationale and evidence (the "specific identified problem" of PD-FD-2).
+- `inconclusive` → **never auto-creates a Failure**. A human/agent may create one explicitly with rationale and evidence.
+- **Metric implications (documented, no new values):** classifications never alter outcome-based metrics — Pass Rate, Retry Recovery and Flakiness count **outcomes**, not classifications; the initial `inconclusive` state has zero effect on any metric numerator/denominator; a Failure's confirmed classification becomes queryable quality data without changing execution-derived metrics.
 - **No automatic Defect creation** from any Failure (PD-FD-5); Defect creation/confirmation is a separate human action (§9).
 - `skipped` is not representable as a Failure (Domain Model 5.9.6).
 
-Hybrid classification flow: agent rows are `kind='proposal'` (never confirming); authorized humans confirm or reclassify (`kind='confirmation'` / `kind='reclassification'` with reason); full history retained in the append-only table; `failures.classification` mirrors the latest **confirmed** entry.
+Hybrid classification flow: agent rows are `kind='proposal'` (never confirming); authorized humans confirm or reclassify (`kind='confirmation'` / `kind='reclassification'` with reason); full history retained in the append-only table; `failures.classification` mirrors the latest **confirmed** entry (and stays `inconclusive` until one exists). **Test Execution Outcome and Failure Classification remain separate types** — an outcome change never implies a classification change, and a classification never rewrites an outcome.
 
 ## 9. Defect (`019`)
 
@@ -475,9 +549,30 @@ CREATE TRIGGER immutable_dl BEFORE UPDATE OR DELETE ON defect_links
 ```
 
 - **`defect_links` corrected** (Review §D): one row per (defect, kind, target); no nullable PK columns. The polymorphic target is validated at insert time by the Go resolver (§0) — including that the target belongs to the same `(workspace, project)` — so every link is provably within the correct Project.
-- **Confirmed state (PD-FD-6, resolves Review §4.12):** `status='open'` on creation (a recorded issue); `POST .../confirm` (permission `defect.confirm`) establishes confirmation — sets `status='confirmed'`, `confirmed_by`, `confirmed_at` in one audited transaction. Defect Yield's numerator counts unique defects with `confirmed_at IS NOT NULL` (§12 metric M9).
-- Transition matrix: `open→confirmed | rejected | deferred`; `confirmed→in_progress→resolved→closed`; `deferred→open`. Server-validated (ADR-008).
+- **Confirmation model (PD-FD-6 + Review v1.2 §6, consistent capability identifiers everywhere):**
+  - **Create:** any member with `defect.manage` (default: Workspace Owner, Workspace Admin, Workflow Builder, QA Operator — the same identifiers and matrix in ADR-005, contracts §9 and here). Created defects are `status='open'` — recorded but **not** confirmed.
+  - **Confirm:** requires `defect.confirm` (default: Workspace Owner, Workspace Admin, QA Reviewer). Confirmation sets `status='confirmed'`, `confirmed_by`, `confirmed_at` in one audited transaction (`defect.confirm` action).
+  - **Creator confirming own defect:** permitted by default when the creator holds `defect.confirm` (e.g. an Admin); a workspace may require separation of duties by granting `defect.manage` without `defect.confirm` (the default matrix already does this: QA Operator has manage-only, QA Reviewer confirm-only). No hard four-eyes rule in v1 — separation is a grant-configuration choice, not code.
+  - **Revocation/supersession:** confirmation is **append-only history, not a reversible flag.** Un-confirming is modeled as the defect transition `confirmed→rejected` or `deferred` (server-validated, audited, with reason) — the historical confirmation remains queryable in `defect_confirmation_history`. A re-confirmation after `deferred→open` is a new history event. No row is mutated backwards.
+  - **History storage:** `defect_confirmation_history` below — one append-only row per confirmation action; `defects.confirmed_at/confirmed_by` mirror the latest effective confirmation.
+  - **Defect Yield effect:** the M9 numerator counts unique defects whose latest confirmation event is effective (i.e. not followed by a rejection/deferral transition) — implemented as `confirmed_at IS NOT NULL AND status NOT IN ('rejected')`; the event history is the audit source. Tests cover: unconfirmed defect excluded; confirmed defect counted once regardless of linked failure count; rejected-after-confirm excluded again.
+- Transition matrix: `open→confirmed | rejected | deferred`; `confirmed→in_progress→resolved→closed`; `confirmed→rejected | deferred` (the un-confirm path); `deferred→open`. Server-validated (ADR-008).
 - A single Defect may explain multiple Failure observations; multiple Defects may link to one Task (Domain Model 5.10). External mappings are integration mappings only (`021`, P1).
+
+```sql
+CREATE TABLE defect_confirmation_history (      -- append-only; mirrors failure-classification pattern
+  workspace uuid NOT NULL, project uuid NOT NULL,
+  defect uuid NOT NULL, seq int NOT NULL CHECK(seq >= 1),
+  action text NOT NULL CHECK(action IN ('confirm','unconfirm_reject','unconfirm_defer')),
+  actor uuid NOT NULL REFERENCES principals(id),
+  reason text NOT NULL DEFAULT '',
+  occurred_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(workspace, project, defect, seq),
+  FOREIGN KEY(workspace, project, defect) REFERENCES defects(workspace, project, id)
+);
+CREATE TRIGGER immutable_dch BEFORE UPDATE OR DELETE ON defect_confirmation_history
+  FOR EACH ROW EXECUTE FUNCTION reject_change();
+```
 
 ## 10. QA Decision and Waiver (`019`)
 

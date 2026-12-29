@@ -1,5 +1,5 @@
 # Backend Integration Design — Torveth
-**Status:** Backend assignment — v1.1 (revised per Product review; pending second Product review)
+**Status:** Backend assignment — v1.2 (final specification corrections; pending Product implementation-readiness review)
 **Date:** 2026-12-29
 **Scope:** external Defect mapping, Task import/sync boundaries (Brief §3.5). **All P1, kept separate from the core P0 implementation** (Review §5).
 

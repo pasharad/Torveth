@@ -1,5 +1,5 @@
 # Backend Implementation Plan — Torveth
-**Status:** Backend assignment — v1.1 (revised per Product review; pending second Product review — **no implementation begins before approval**, Review §5)
+**Status:** Backend assignment — v1.2 (final specification corrections; pending Product implementation-readiness review — **no implementation begins before approval**, Review §5)
 **Date:** 2026-12-29
 
 ## 0. Milestone branching
@@ -13,9 +13,9 @@ Follows the existing `internal/control/migrations/NNN_name.sql` forward-only, ch
 | Migration | Phase | Contents |
 |---|---|---|
 | `016_tasks_cycles.sql` | 1 | tasks, test_cycles, run_cycle_assignments, runs extensions, audit actor columns, system principal |
-| `017_test_assets.sql` | 2 | test_cases, test_case_versions, test_suites, test_suite_versions, test_executions, test_attempts |
-| `018_manual_evidence.sql` | 3 | manual_activities, manual_activity_submissions, evidence, evidence_uploads |
-| `019_quality.sql` | 4 | failures, failure_classifications, defects, defect_links, qa_decision_drafts, qa_decisions, qa_decision_supersessions, waivers |
+| `017_test_assets.sql` | 2 | test_cases, test_case_versions, case_review_events, test_suites, test_suite_versions, suite_review_events, test_executions, test_attempts |
+| `018_manual_evidence.sql` | 3 | manual_activities, manual_activity_submissions, evidence, evidence_uploads, evidence_parts |
+| `019_quality.sql` | 4 | failures, failure_classifications, defects, defect_links, defect_confirmation_history, qa_decision_drafts, qa_decisions, qa_decision_supersessions, waivers |
 | `020_teams_reports_grants.sql` | 5 | agent_teams, agent_team_versions, versions.team_pins, member_grants, qa_reports |
 | `021_integrations.sql` | 6 (P1) | integrations, integration_jobs, task_external_mappings, task_external_changes, defect_external_mappings |
 
@@ -23,35 +23,35 @@ Migration numbering assumes `015_workflow_templates.sql` remains the last merged
 
 ## Phase 1 — Tasks, Cycles, Run binding (P0)
 
-**Scope:** migration `016`; Task CRUD/list/search/transition/reopen/archive endpoints + the exact transition validator (incl. `resumed_status` on-hold model — PD-TL-4/5); Cycle lifecycle incl. completion gate "no non-terminal assigned runs" (PD-RC-6); run start extended with Task eligibility (PD-TL-2/3), optional cycle-at-creation (PD-RC-1), timeout precedence (PD-RS-6), cancel reason; run-cycle assign/reassign/revoke event APIs (PD-RC-2/4/5/8); audit actor_type + system principal; seed transition table-tests.
+**Scope:** migration `016`; Task CRUD/list/search/transition/reopen/archive endpoints + the exact transition validator (incl. `resumed_status` on-hold model — PD-TL-4/5); Cycle lifecycle incl. completion gate "no non-terminal assigned runs" (PD-RC-6); run start extended with Task eligibility (PD-TL-2/3), optional cycle-at-creation (PD-RC-1), timeout precedence (PD-RS-6), cancel reason; run-cycle assign/reassign/revoke event APIs with revocation-reference integrity, per-run advisory locking and atomic reassignment (PD-RC-2/4/5/8, Review v1.2 §4); audit actor_type + system principal; seed transition table-tests.
 **Depends on:** second Product approval of this package.
 **Risks:** legacy `runs.task=NULL` grandfathering (documented; only new runs require Task); assignment-view performance (indexed events).
-**Estimate:** 5–7 days.
-**Tests:** migration test on a seeded dev DB; transition-matrix table tests (every valid/invalid edge incl. resume-from-hold and reopen); cycle completion gate test with live + terminal runs; run-start eligibility (each ineligible status); idempotency replay & 409; assignment event ordering (assign→revoke→assign derivation); authorization tests per capability; http tests for all endpoints; existing reconcile suite regression.
+**Estimate:** 6–8 days.
+**Tests:** migration test on a seeded dev DB; transition-matrix table tests (every valid/invalid edge incl. resume-from-hold and reopen); cycle completion gate test with live + terminal runs; run-start eligibility (each ineligible status); idempotency replay & 409; **assignment-event concurrency tests** (simultaneous assign to two cycles → exactly one wins, other 409; simultaneous reassignment + revocation race → serialized, no orphaned/duplicate membership; revocation of an already-revoked assignment → 409; reassignment across a completed Cycle → 409 both legs); assignment-event ordering (assign→revoke→assign derivation; current-cycle view correctness); authorization tests per capability; http tests for all endpoints incl. `cycle-history`; existing reconcile suite regression.
 
 ## Phase 2 — Test Cases/Suites, Executions, Attempts (P0)
 
-**Scope:** migration `017`; case/suite CRUD with version-scoped status incl. approve/reject (PD-TV-1/2); deterministic `latest_approved` resolver (PD-TV-3); suite version creation + dry-run resolution endpoint; run-start membership resolution snapshot persisted in plan (PD-TV-5/6); `test_executions` (UNIQUE(run,test_case)); attempt lifecycle (queued/running/completed/cancelled) separated from outcome (ADR-009); retry endpoint (PD-RS-1); final-outcome projection (`latest_completed_attempt_wins`); `from-step-output` generated-draft import.
+**Scope:** migration `017`; case/suite CRUD with immutable versions + append-only review events (`case_review_events`/`suite_review_events`) incl. approve/reject (PD-TV-1/2, Review v1.2 §1); deterministic effective-status + `latest_approved` derivation (PD-TV-3); suite version creation + dry-run resolution endpoint; run-start membership resolution snapshot persisted in plan (PD-TV-5/6); `test_executions` (UNIQUE(run,test_case)) with explicit `lifecycle` finality model (ADR-015); attempt lifecycle (queued/running/completed/cancelled) separated from outcome (ADR-009); retry endpoint with finalize-reopen semantics (PD-RS-1); `from-step-output` generated-draft import.
 **Depends on:** Phase 1.
 **Risks:** plan snapshot shape change — additive fields only, legacy plans validated by the reconcile suite; Typed-outputs activity gains the idempotent execution/attempt-ensure side effect (bounded orchestration touch).
-**Estimate:** 7–9 days.
-**Tests:** version-resolution tests (`latest_approved` ignores draft/rejected/newer versions — PD-TV-3); Run snapshot reproducibility (later case edits don't change prior run contents); retry concurrency (parallel duplicate retry → one winner); attempt lifecycle CHECKs (outcome required only when completed; error⇒error_kind); immutability trigger tests; projection derivation tests incl. incomplete attempts; migration + http + authorization tests.
+**Estimate:** 8–10 days.
+**Tests:** **version immutability + review event tests** (content never mutates on any review action; reject preserves prior approval history; `latest_approved` ignores draft/rejected/newer versions — PD-TV-3; concurrent review actions serialize → 409); Run snapshot reproducibility (later case edits don't change prior run contents); retry concurrency (parallel duplicate retry → one winner); attempt lifecycle CHECKs (outcome required only when completed; error⇒error_kind); **finality tests** (in-progress execution with completed prior attempt exposes latest-completed but not final; later-cancelled attempt doesn't overwrite earlier completed outcome; all-cancelled → `'inconclusive'` finalization; new retry re-opens a finalized execution and prior finalization stays in history); immutability trigger tests; migration + http + authorization tests.
 
 ## Phase 3 — Manual Activities & Evidence (P0)
 
-**Scope:** migration `018`; `manual-test` step kind + wait mechanism (reusing the approval signal path, disambiguated `waiting_kind`); activity assign/submit/cancel; submission→manual-attempt path; evidence upload protocol (init/chunk/complete with digest verification, resume, orphan GC — PD-EV-5), size/media limits (PD-EV-6), scope set incl. `manual_activity` (PD-EV-7), Go-resolver precise-scope validation (PD-EV-8); policy-or-infinity artifact expiry (PD-EV-2/3); evidence-incomplete flagging + override.
+**Scope:** migration `018` incl. `evidence_parts`; `manual-test` step kind + wait mechanism (reusing the approval signal path, disambiguated `waiting_kind`); activity assign/submit/cancel; submission→manual-attempt path; evidence upload protocol (init/chunk/complete with digest verification, resume, orphan GC — PD-EV-5) with **chunks fixed at 512 KiB and `evidence_parts` storage (ADR-016, Review v1.2 §5)**, size/media limits (PD-EV-6), scope set incl. `manual_activity` (PD-EV-7), Go-resolver precise-scope validation (PD-EV-8); policy-or-infinity binary expiry (PD-EV-2/3); evidence-incomplete flagging + override.
 **Depends on:** Phase 2.
-**Risks:** bounded artifact store chunking (512 KiB parts) for the 64 MiB cap; scope resolver strictness.
+**Risks:** 128-part bound at 64 MiB (within proven pattern scale); scope resolver strictness.
 **Estimate:** 6–8 days.
-**Tests:** upload protocol tests (digest mismatch, out-of-order chunk, resume after interruption, orphan expiry without evidence row); scope-rejection tests incl. suggested-scope response; TTL test (no inherited 7-day expiry; configured and unconfigured cases); override permission test; manual activity submission creating a manual attempt; http/authorization tests.
+**Tests:** upload protocol tests (digest mismatch, out-of-order chunk, resume after interruption, orphan expiry without evidence row, part-size CHECK rejection on oversize chunk); scope-rejection tests incl. suggested-scope response; TTL test (no inherited 7-day expiry; configured and unconfigured cases; metadata queryable after expiry); override permission test; manual activity submission creating a manual attempt; http/authorization tests.
 
 ## Phase 4 — Failures, Defects, QA Decisions, Waivers (P0)
 
-**Scope:** migration `019`; Failure creation rules (PD-FD-2/3/4: failed→auto candidate, error→diagnosed-only, inconclusive→explicit-only); classification proposal/confirm/reclassify history; analyzer agent proposal wiring; Defect CRUD + confirm (PD-FD-6) + links (resolver-validated); QA Decision drafts (agent path) + human confirm (PD-QD-1…5) + append-only supersession events (ADR-010); Waiver request/approve/revoke/lazy-expiry with concrete scope model.
+**Scope:** migration `019`; Failure creation rules (PD-FD-2/3/4 + Review v1.2 §3: failed→Failure with initial classification `inconclusive` — never `product_failure`; error→diagnosed-only; inconclusive→explicit-only); classification proposal/confirm/reclassify history; analyzer agent proposal wiring; Defect CRUD + confirm with append-only confirmation history (Review v1.2 §6) + links (resolver-validated); QA Decision drafts (agent path) + human confirm (PD-QD-1…5) + append-only supersession events (ADR-010); Waiver request/approve/revoke/lazy-expiry with concrete scope model.
 **Depends on:** Phase 3 (failures reference attempts; decisions reference evidence).
 **Risks:** supersession derivation queries; waiver authorization rules (approver-self revoke).
 **Estimate:** 7–9 days.
-**Tests:** failure auto-creation matrix (failed/error-diagnosed/error-bare/inconclusive); classification history immutability; agent-cannot-confirm test (draft ≠ decision, 403 on forged agent kind); exactly-one-scope 422; supersession event tests (history preserved, no row mutation); `TestWaiverNeverMutatesTargets` (asserts zero writes outside waivers/audit); defect confirm idempotency + 409; authorization tests incl. `defect.manage` default consistency; http tests.
+**Tests:** failure auto-creation matrix (failed → `inconclusive` initial classification, never `product_failure`; error-diagnosed/error-bare/inconclusive); classification history immutability + agent-proposal-never-confirms; agent-cannot-confirm test (draft ≠ decision, 403 on forged agent kind); exactly-one-scope 422; supersession event tests (history preserved, no row mutation); `TestWaiverNeverMutatesTargets` (asserts zero writes outside waivers/audit); defect confirm idempotency + 409; **confirmation history tests (unconfirm via reject/defer keeps history; re-confirm after deferred→open appends new event; creator-with-confirm-grant allowed)**; authorization tests incl. `defect.manage`/`defect.confirm` default consistency; http tests.
 
 ## Phase 5 — Agent Teams, Grants, Reports & Metrics (P0)
 
@@ -59,7 +59,7 @@ Migration numbering assumes `015_workflow_templates.sql` remains the last merged
 **Depends on:** Phases 2–4 (metrics read executions/attempts/failures/defects/decisions).
 **Risks:** metric formula sign-off is a **Product Decision gate** before `calc_version` freezes; query performance (indexes per design §12/§13).
 **Estimate:** 6–8 days.
-**Tests:** team version immutability + publish pinning (later edits don't alter published composition); authority intersection test (agent cannot exceed workflow config or grants); grant matrix authorization tests per capability; **metric tests (Review §H)**: zero denominators → N/A; `error` exclusion from Pass Rate; retry recovery (fail→pass after retry counted); flakiness (inconsistent outcomes across ≥2 comparable executions); unique **confirmed** defect counting (multiple failures, one defect; unconfirmed defect excluded); snapshot immutability; report generation E2E.
+**Tests:** team version immutability + publish pinning (later edits don't alter published composition); authority intersection test (agent cannot exceed workflow config or grants); grant matrix authorization tests per capability; **metric tests (Review §H + Review v1.2 §3)**: zero denominators → N/A; `error` exclusion from Pass Rate; retry recovery (fail→pass after retry counted; classification state never affects outcome metrics); flakiness (inconsistent outcomes across ≥2 comparable executions); unique **confirmed** defect counting (multiple failures, one defect; unconfirmed defect excluded; rejected-after-confirm excluded); snapshot immutability; report generation E2E.
 
 ## Phase 6 — External integrations (P1, separate from core)
 

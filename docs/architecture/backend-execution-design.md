@@ -1,5 +1,5 @@
 # Backend Execution Design — Torveth
-**Status:** Backend assignment — v1.1 (revised per Product review; pending second Product review)
+**Status:** Backend assignment — v1.2 (final specification corrections; pending Product implementation-readiness review)
 **Date:** 2026-12-29
 **Scope:** Run, Test Execution, Test Attempt, retry, timeout, cancellation, evidence persistence (Brief §3.4, §7)
 **Repository evidence base:** `origin/main` @ `e7f7846`
@@ -30,7 +30,7 @@ product tables remain the system of record (ADR-002).
 ## 2. Run ↔ Task/Cycle binding
 
 - `runs.task` is required for new runs and FK-checked (`016`); legacy runs keep `task=NULL`.
-- **Cycle membership is event-only** (resolves Review §4.1): no `runs.test_cycle` column; the current cycle derives from the latest `run_cycle_assignments` event (assignment/revocation rules in `backend-domain-design.md` §3). The immutable `runs` row is never mutated for membership (PD-RC-7).
+- **Cycle membership is event-only** (resolves Review §4.1): no `runs.test_cycle` column; the current cycle derives deterministically from the latest non-revoked `assigned` event (each revocation references the exact assignment event; per-run advisory locking serializes concurrent membership operations; reassignment is one atomic revoke+assign transaction; closed cycles neither receive nor lose membership — full rules in `backend-domain-design.md` §3). The immutable `runs` row is never mutated for membership (PD-RC-7).
 - Terminal Runs may be assigned to a Cycle (PD-RC-2) — grouping pre-Cycle runs is a first-class operation.
 - Cycle completion is blocked while any currently-assigned Run is non-terminal (PD-RC-6); the check runs in the completion transaction against the derived current-cycle view.
 
@@ -44,11 +44,16 @@ State machine: `queued → running → completed`; `queued|running → cancelled
 - Full retry history preserved per attempt: retry reason, typed actor, timestamps, execution method, environment/runner context in `context`, evidence via `evidence(scope_kind='attempt')`.
 - Attempt state and outcome are **queryable after process restart** because every fact is committed to PostgreSQL transactionally before the caller is acknowledged (Brief §7); the existing reconcile loop restarts in-flight projections without losing completed attempts.
 
-## 4. Test Execution final outcome — deterministic projection
+## 4. Test Execution finality (revised per Review v1.2 §2, ADR-015)
 
-- `final_outcome` = outcome of the highest-`attempt_no` **completed** attempt; `final_attempt` = that attempt. Rule id: `latest_completed_attempt_wins`, exported in every execution detail response together with the complete attempt list (`derivation` object in the API contract §5) so history is never hidden.
-- Non-completed (queued/running/cancelled) attempts never affect the projection. If no attempt is completed yet, `final_outcome` is NULL and the execution detail exposes `latest_active_attempt` separately (Review §B).
-- The projection columns on `test_executions` are updated only by the sanctioned attempt-completion transaction; the rule is deterministic and covered by table-driven tests (implementation plan Phase 2 tests).
+The plain `latest_completed_attempt_wins` projection from v1.1 is replaced by an explicit finality model so a previous outcome can never appear final while a retry is running:
+
+- **Latest completed Attempt / latest completed outcome:** highest `attempt_no` with `status='completed'` and its outcome — exposed as informational/historical fields.
+- **Latest active Attempt:** highest `attempt_no` with `status IN ('queued','running')`, or NULL.
+- **Execution lifecycle:** `test_executions.lifecycle` — `in_progress` while any attempt is queued/running, else `finalized`.
+- **Finalized outcome:** `final_outcome`, set exactly once per finalization per the single rule in `backend-domain-design.md` §5 (cancelled attempts are skipped; all-cancelled executions derive `'inconclusive'`; a new retry re-opens the execution to `in_progress` and prior finalization survives in attempt history + audit).
+- **API contract guarantee:** execution responses always carry `lifecycle`, `final_outcome`, `latest_completed_attempt`/`latest_completed_outcome`, and `latest_active_attempt` as explicit fields — Frontend never infers finality from attempt ordering (contracts §5).
+- While a retry is queued/running: previous attempt results are preserved and readable, the previous completed outcome is exposed **only** as latest-completed information, and `final_outcome` is NULL with `lifecycle='in_progress'`.
 
 ## 5. Retry semantics (revised per PD-RS-1…7; resolves Review §4.11)
 
@@ -116,7 +121,7 @@ Existing behavior retained (`internal/control/cancel.go` verified against commit
 
 ## 12. Failure persistence during execution
 
-Creation rules per domain design §8 (PD-FD-2/3/4): failed attempts auto-create a `product_failure` candidate; error attempts create a classified failure only when a diagnosable problem is recorded; inconclusive attempts never auto-create one. The existing `failure-analyzer` step writes agent **proposal** classifications (immutable history rows); human confirmation via the API mirrors the confirmed value. No automatic Defect creation ever occurs (PD-FD-5).
+Creation rules per domain design §8 (PD-FD-2/3/4, corrected by Review v1.2 §3): failed attempts may auto-create a Failure with initial classification `inconclusive` (never `product_failure`); error attempts create a classified failure only when a diagnosable problem is recorded; inconclusive attempts never auto-create one. The existing `failure-analyzer` step writes agent **proposal** classifications (immutable history rows); authorized humans confirm or reclassify via the API; Outcome and Classification remain separate types. No automatic Defect creation ever occurs (PD-FD-5).
 
 ## 13. Orchestration-touching changes (bounded)
 
