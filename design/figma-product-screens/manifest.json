@@ -1,0 +1,11 @@
+{
+  "name": "Torveth Product Screens",
+  "id": "7619250431876543210",
+  "api": "1.0.0",
+  "main": "code.js",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["none"]
+  }
+}
