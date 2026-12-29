@@ -7,13 +7,17 @@ function id() {
   return `mock:${nextId++}`;
 }
 
+// Only these node types implement ChildrenMixin in the real Figma API; leaf
+// nodes (TEXT, RECTANGLE, ELLIPSE, …) have no `children` property at all.
+const CONTAINERS = new Set(['DOCUMENT', 'PAGE', 'FRAME', 'GROUP', 'COMPONENT', 'COMPONENT_SET', 'INSTANCE', 'SECTION']);
+
 class Node {
   constructor(type) {
     this.id = id();
     this.type = type;
     this.name = type;
     this.parent = null;
-    this.children = [];
+    this.children = CONTAINERS.has(type) ? [] : undefined;
     this.x = 0;
     this.y = 0;
     this.width = 0;
@@ -53,6 +57,20 @@ class Node {
   }
   getPluginData(key) {
     return this._pluginData.get(key) || '';
+  }
+  get reactions() {
+    return this._reactions || [];
+  }
+  set reactions(v) {
+    this._reactions = v;
+  }
+  setReactionsAsync(reactions) {
+    this._reactions = reactions;
+    return Promise.resolve();
+  }
+
+  getReactionsAsync() {
+    return Promise.resolve(this._reactions || []);
   }
 }
 

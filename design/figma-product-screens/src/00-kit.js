@@ -5,7 +5,7 @@
 // ---------------------------------------------------------------------------
 const PAGE_NAME = '13 · Product screens';
 const GENERATOR = 'torveth-product-screens';
-const GENERATOR_VERSION = '1';
+const GENERATOR_VERSION = '2';
 
 const C = {
   canvas: '#f7f1e3',
@@ -208,6 +208,7 @@ function button(parent, x, y, w, h, label, kind, opt) {
     secondary: { fill: C.surface, fg: C.textHeading, stroke: C.border },
     sage: { fill: C.surfaceSubtle, fg: C.textHeading, stroke: C.border },
     disabled: { fill: C.surfaceMuted, fg: C.textMuted, stroke: C.border },
+    danger: { fill: C.errorSurface, fg: C.errorText, stroke: C.errorText },
   };
   const st = map[kind || 'secondary'];
   const b = makeFrame(parent, 'Button · ' + label, x, y, w, h, {
@@ -256,7 +257,8 @@ function labelValue(parent, x, y, w, label, value, opt) {
 
 function inputField(parent, x, y, w, label, value, opt) {
   opt = opt || {};
-  const h = opt.h || 36;
+  // 44px canonical input height (design-audit F-08).
+  const h = opt.h || 44;
   makeText(parent, label + ' label', label, x, y, w, 16, {
     size: 12,
     line: 16,
@@ -305,4 +307,235 @@ function hairlineText(parent, x, y, w, str, opt) {
     color: opt.color || C.textMuted,
     letterSpacing: opt.letterSpacing === undefined ? 0.2 : opt.letterSpacing,
   });
+}
+
+// ---------------------------------------------------------------------------
+// v2 primitives: modal dialogs, selects, switches, tooltips, prototype wiring.
+// All reuse the same tokens; no new visual language.
+// ---------------------------------------------------------------------------
+
+// Overlay + modal dialog. Height is computed from rows of body text.
+function modal(parent, name, x, y, w, title, body, actions, opt) {
+  opt = opt || {};
+  const bodyH = (opt.bodyLines || body.split('\n').length) * (opt.bodyLineH || 18) + (opt.bodyPad || 16);
+  const h = opt.h || (46 + 28 + bodyH + 18 + 52 + 20);
+  const overlay = makeFrame(parent, 'Overlay · ' + name, x, y, w, h, {
+    fill: C.navigation,
+    opacity: 0.32,
+    clip: true,
+  });
+  const dw = opt.dw || 460;
+  const dx = (w - dw) / 2;
+  const dy = Math.max(56, (h - (opt.dh || h - 112)) / 2 - 8);
+  const dh = opt.dh || (h - 112);
+  const dialog = makeFrame(overlay, 'Dialog · ' + name, dx, dy, dw, dh, {
+    fill: C.surface,
+    stroke: C.border,
+    radius: 14,
+  });
+  makeText(dialog, 'Dialog title', title, 20, 18, dw - 40, 26, {
+    size: 19,
+    line: 26,
+    weight: '700',
+    color: C.textHeading,
+  });
+  if (opt.tag) {
+    const tw = badgeWidth(opt.tag, { fs: 11, padX: 8 });
+    badge(dialog, dw - 20 - tw, 21, opt.tag, opt.tagTone || 'neutral', { h: 22, fs: 11, lh: 15 });
+  }
+  let by = 52;
+  const lines = body.split('\n');
+  lines.forEach(function (line, i) {
+    if (line === '') { by += (opt.bodyLineH || 18) / 2; return; }
+    makeText(dialog, 'Dialog body ' + (i + 1), line, 20, by, dw - 40, opt.bodyLineH || 18, {
+      size: opt.bodySize || 13,
+      line: opt.bodyLineH || 18,
+      weight: '400',
+      color: opt.bodyColor || C.textPrimary,
+    });
+    by += opt.bodyLineH || 18;
+  });
+  let ax = 20;
+  const ay = dh - 60;
+  (actions || []).forEach(function (a) {
+    button(dialog, ax, ay, a.w || 120, 42, a.label, a.kind || 'secondary');
+    ax += (a.w || 120) + 10;
+  });
+  return dialog;
+}
+
+// Select/dropdown control (canonical pattern, no raw glyph): value + chevron
+// drawn from frames, and a "▾" replaced by a small triangle mark rendered as a
+// rotated frame border — keep it simple: a small solid square rotated is not
+// available, so use a 8x5 trapezoid approximation with two rects.
+function selectControl(parent, x, y, w, label, value, opt) {
+  opt = opt || {};
+  const h = opt.h || 44;
+  if (label) {
+    makeText(parent, label + ' label', label, x, y, w, 16, {
+      size: 12,
+      line: 16,
+      weight: '600',
+      color: opt.labelColor || C.textPrimary,
+    });
+  }
+  const boxY = y + (label ? 19 : 0);
+  const box = makeFrame(parent, (label || 'Select') + ' select', x, boxY, w, h, {
+    fill: opt.fill || C.surface,
+    stroke: opt.stroke || C.border,
+    radius: 8,
+  });
+  makeText(box, 'Value', value, 12, 0, w - 44, h, {
+    size: opt.size || 13,
+    line: 18,
+    weight: opt.weight || '400',
+    color: opt.placeholder ? C.textMuted : (opt.color || C.textPrimary),
+  }, { valign: 'CENTER' });
+  // Dropdown mark: two rects forming a chevron.
+  const mk = makeFrame(box, 'Dropdown mark', w - 22, (h - 8) / 2, 10, 8, { fill: null });
+  makeRect(mk, 'Mark left', 0, 0, 5, 2, C.textMuted);
+  makeRect(mk, 'Mark right', 5, 0, 5, 2, C.textMuted);
+  makeRect(mk, 'Mark left 2', 1, 2, 3, 2, C.textMuted);
+  makeRect(mk, 'Mark right 2', 6, 2, 3, 2, C.textMuted);
+  makeRect(mk, 'Mark stem', 3, 4, 4, 2, C.textMuted);
+  if (opt.helper) {
+    makeText(parent, (label || 'Select') + ' helper', opt.helper, x, boxY + h + 4, w, opt.helperH || 16, {
+      size: 12,
+      line: 16,
+      weight: '400',
+      color: opt.helperColor || C.textMuted,
+    });
+  }
+  return box;
+}
+
+// Switch (on/off) with visible state label — color never the only indicator.
+function switchControl(parent, x, y, label, on, opt) {
+  opt = opt || {};
+  const w = opt.w || 40;
+  const h = opt.h || 22;
+  const track = makeFrame(parent, 'Switch · ' + label, x, y, w, h, {
+    fill: on ? C.selected : C.surfaceMuted,
+    stroke: on ? null : C.border,
+    radius: h / 2,
+  });
+  makeEllipse(track, 'Knob', on ? w - h + 2 : 2, 2, h - 4, on ? C.navigation : C.textMuted);
+  const lw = measure(label, 12, '600') + 4;
+  makeText(parent, 'Switch label', label, x + w + 8, y + (h - 16) / 2, lw, 16, {
+    size: 12,
+    line: 16,
+    weight: '600',
+    color: C.textPrimary,
+  }, { valign: 'CENTER' });
+  return track;
+}
+
+// Tooltip / explanatory note attached to a region.
+function tooltip(parent, x, y, w, text, opt) {
+  opt = opt || {};
+  const lines = text.split('\n');
+  const h = 14 + lines.length * 15;
+  const tip = makeFrame(parent, 'Tooltip', x, y, w, h, {
+    fill: C.navigation,
+    radius: 8,
+  });
+  lines.forEach(function (line, i) {
+    makeText(tip, 'Tooltip line ' + (i + 1), line, 10, 7 + i * 15, w - 20, 15, {
+      size: 11,
+      line: 15,
+      weight: '500',
+      color: C.onNavigation,
+    });
+  });
+  return tip;
+}
+
+// Yield to Figma's event loop so the plugin never blocks the UI long enough to
+// be killed as "unresponsive". Long synchronous runs are the top cause of
+// mid-build plugin aborts in Figma Desktop.
+function tick() {
+  return new Promise(function (resolve) {
+    if (typeof setTimeout === 'function') setTimeout(resolve, 0);
+    else resolve();
+  });
+}
+
+// Apply a single ON_CLICK -> navigate reaction to a node. Uses the modern
+// Reaction shape (actions[] array) that setReactionsAsync validates under
+// documentAccess:"dynamic-page". Per-call try/catch: one bad wire never stops the
+// rest of the pass.
+async function applyWire(node, destinationId, nav) {
+  var action = {
+    type: 'NODE',
+    destinationId: destinationId,
+    navigation: nav || 'NAVIGATE',
+    transition: null,
+    resetScrollPosition: true,
+  };
+
+  var reactionsModern = [
+    {
+      trigger: { type: 'ON_CLICK' },
+      actions: [action],
+    },
+  ];
+
+  var reactionsLegacy = [
+    {
+      action: action,
+      trigger: { type: 'ON_CLICK' },
+    },
+  ];
+
+  if (typeof node.setReactionsAsync === 'function') {
+    // Try the modern actions[] shape first (official API as of 2024/25).
+    try {
+      await node.setReactionsAsync(reactionsModern);
+      return;
+    } catch (e) {
+      // Fall through to legacy attempt below.
+    }
+    // Legacy fallback (single action field) for older API surfaces.
+    try {
+      await node.setReactionsAsync(reactionsLegacy);
+      return;
+    } catch (e) {
+      // Both async formats failed; give up on this node.
+      return;
+    }
+  }
+
+  // Non-async path (older API): guarded direct assignment.
+  try {
+    node.reactions = reactionsLegacy;
+  } catch (e) {
+    // Read-only reactions on this API version: skip wiring rather than fail.
+  }
+}
+
+// Prototype reaction helper. Under documentAccess:"dynamic-page" the
+// `reactions` property is read-only, so we cannot assign a reaction here.
+// Instead we record the intended destination in plugin data; the second pass
+// in 99-main.js resolves it to a real node id and applies it with
+// setReactionsAsync (or a guarded direct assignment on older API versions).
+function wire(node, targetName, opt) {
+  opt = opt || {};
+  try {
+    node.setPluginData('wireTo', targetName);
+    node.setPluginData('wireNav', opt.nav || 'NAVIGATE');
+  } catch (e) {
+    // Plugin data is best-effort; wiring is non-essential to the design.
+  }
+  return node;
+}
+
+// Find a node by name inside a frame (for wiring destinations).
+function findByName(root, name) {
+  if (root.name === name) return root;
+  const kids = root.children || [];
+  for (var i = 0; i < kids.length; i++) {
+    const found = findByName(kids[i], name);
+    if (found) return found;
+  }
+  return null;
 }
