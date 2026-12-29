@@ -11,7 +11,9 @@ Adds three implementation-aware screens and three interaction-state strips to th
 
 A Figma personal access token can **read** the file through `GET /v1/files/...`, but the public Figma REST API has no endpoint that writes canvas nodes. Figma's remote MCP endpoint requires OAuth. The officially supported non-destructive write path is therefore a local Figma plugin using the Plugin API, run inside the existing file.
 
-The plugin has been executed in Figma Desktop against the target file. Page `13 · Product screens` (node `111:2`) now contains the six generated frames, and the existing `Page 1` top-level frames are unchanged. The generator and mock harness in this folder also verify layout geometry, text fit, tokens, and idempotency outside Figma; re-running the plugin in Figma replaces only its six tagged frames.
+The plugin has been executed in Figma Desktop against the target file. Page `13 · Product screens` (node `111:2`) contains the generated frames, and the existing `Page 1` top-level frames are unchanged. The generator and mock harness in this folder also verify layout geometry, text fit, tokens, and idempotency outside Figma; re-running the plugin in Figma replaces only its tagged frames.
+
+**v2 (UX implementation round):** the frame set grew from 6 to 12 frames — the three primary screens were corrected to the v1.1/v1.2 Product decisions (QA Decision separated from task status, three equal activity types, waiting kinds, attempt finality, evidence completeness vs availability), and six supporting frames were added (task detail, inspector variants, publish/conflict dialogs, failure/decision flows, run dialogs) plus prototype wiring between primary navigation targets.
 
 ## Run it in Figma
 
@@ -27,12 +29,20 @@ The plugin has no UI, makes no network requests (`allowedDomains: ["none"]`), an
 
 | Frame | Size | Position | Purpose |
 |---|---|---|---|
-| `13.1 · Project workbench` | 1440×900 | 0, 0 | Project nav, task overview/list, 5-step task journey, task intake (type, title/description, acceptance criteria, attachments, related suites/cases, workflow + pinned version, execution config), recent activity |
-| `13.1S · Workbench states` | 1440×232 | 0, 980 | Empty, loading, error, disabled, success |
-| `13.2 · Workflow builder` | 1440×900 | 1520, 0 | Metadata and version/publication status, 9-category palette, canvas with parallel branches, selected Agent Team inspector, validation feedback, Save draft / Validate / Publish, version history |
-| `13.2S · Builder states` | 1440×232 | 1520, 980 | Empty canvas, validation errors, saving, published, published read-only |
-| `13.3 · Run workspace` | 1440×900 | 3040, 0 | Run summary and progress, final QA assessment, pinned task/workflow/test-cycle/execution context, timeline, test cases grouped by suite, attempts/retry history, contextual evidence, failure classification, defect reference, agent and human outputs |
-| `13.3S · Run states` | 1440×232 | 3040, 980 | Running, evidence unavailable, awaiting approval, no test cycle, completed assessment |
+| `13.1 · Project workbench` | 1440×900 | 0, 0 | Project nav, task table with separate TASK STATUS / QA DECISION columns, 5-step task journey, task intake (type, title/description, acceptance criteria, attachments, related suites/cases, workflow + published version, optional test cycle, environment), recent activity |
+| `13.1D · Task detail` | 1440×900 | 1520, 0 | Task status lifecycle stepper, independent QA decision badge, description & context, test cycles, runs, QA decision with supersession chain, activity with Human/Agent/System attribution, agent recommendation (never final) |
+| `13.1M · Start run dialog` | 1440×900 | 3040, 0 | Start-run confirmation: task, pinned workflow version, environment, run-outside-cycle option, run.start capability note |
+| `13.2 · Workflow builder` | 1440×900 | 0, 1080 | Three equal activity groups (Human / Agent / Automated), Approval ≠ Human Activity note, no mandatory manager agent, canvas with parallel branches, selected Agent Team inspector with authority + pinned-at-publish notes, severity-badged validation (Error/Warning/Info), version history with draft/published/immutable semantics |
+| `13.2V · Inspector variants` | 1440×900 | 1520, 1080 | Type-specific inspectors for the three equal activity types |
+| `13.2M · Publish & conflict dialogs` | 1440×900 | 3040, 1080 | Publish confirmation with warning acknowledgment; revision-conflict resolution (compare / keep mine / reload — never silent overwrite) |
+| `13.3 · Run workspace` | 1440×900 | 0, 2160 | Run state (orchestration) vs execution outcomes (quality) explicitly separated, progress with processed/executed split, pinned run context with mutable cycle, actor-attributed timeline, test cases with attempts/skip reasons, attempts & retry history with finality policy, evidence with policy + completeness vs availability, failure classification with agent proposal → human confirm, linked defect |
+| `13.3F · Failure & decision flows` | 1440×900 | 1520, 2160 | Failure → defect → decision separation rules, classification chips, proposal/confirm/reclassify history, QA decision record with supersession and waiver semantics |
+| `13.3M · Run dialogs` | 1440×900 | 3040, 2160 | Cancel-run destructive confirmation (pending activities marked cancelled, visible); record QA decision (single scope, recommendation reviewed then confirmed, immutability) |
+| `13.1S · Workbench states` | 1440×232 | 0, 3140 | Empty, loading, error, permission, success |
+| `13.2S · Builder states` | 1440×232 | 1520, 3140 | Empty canvas, validation errors, saving, revision conflict, published read-only |
+| `13.3S · Run states` | 1440×232 | 3040, 3140 | Running, waiting for human (waiting_kind: manual_activity), cancelled, failed, evidence unavailable |
+
+Prototype wiring between frames covers 9 flows: task row → task detail, Start run → confirmation dialog → run workspace, open run link → run workspace, open task → task detail, Publish → publish/conflict dialogs, record QA decision → decision dialog, create/link defect → failure & decision flows.
 
 Re-running the plugin replaces **only** frames tagged with plugin data `generator=torveth-product-screens` on `13 · Product screens`. Any other frame placed on that page, every other page, and existing styles/components are left untouched. To remove the result manually, delete the page `13 · Product screens` (or use Figma undo).
 

@@ -59,14 +59,20 @@ assert.deepEqual(existingPage.children.map((n) => n.name), ['08.1 · Create proj
 
 const page = mock.root.children[1];
 assert.equal(page.name, '13 · Product screens');
-assert.equal(page.children.length, 6);
+assert.equal(page.children.length, 12);
 const expected = [
   ['13.1 · Project workbench', 0, 0, 1440, 900],
-  ['13.1S · Workbench states', 0, 980, 1440, 232],
-  ['13.2 · Workflow builder', 1520, 0, 1440, 900],
-  ['13.2S · Builder states', 1520, 980, 1440, 232],
-  ['13.3 · Run workspace', 3040, 0, 1440, 900],
-  ['13.3S · Run states', 3040, 980, 1440, 232],
+  ['13.1D · Task detail', 1520, 0, 1440, 900],
+  ['13.1M · Start run dialog', 3040, 0, 1440, 900],
+  ['13.2 · Workflow builder', 0, 1080, 1440, 900],
+  ['13.2V · Inspector variants', 1520, 1080, 1440, 900],
+  ['13.2M · Publish & conflict dialogs', 3040, 1080, 1440, 900],
+  ['13.3 · Run workspace', 0, 2160, 1440, 900],
+  ['13.3F · Failure & decision flows', 1520, 2160, 1440, 900],
+  ['13.3M · Run dialogs', 3040, 2160, 1440, 900],
+  ['13.1S · Workbench states', 0, 3140, 1440, 232],
+  ['13.2S · Builder states', 1520, 3140, 1440, 232],
+  ['13.3S · Run states', 3040, 3140, 1440, 232],
 ];
 page.children.forEach((frame, i) => {
   const [name, x, y, w, h] = expected[i];
@@ -118,10 +124,27 @@ const sentinelIds = existingPage.children.map((n) => n.id);
 await mock.run(code);
 assert.equal(mock.root.children.length, 2);
 assert.deepEqual(existingPage.children.map((n) => n.id), sentinelIds, 'Existing page still untouched');
-assert.equal(page.children.length, 7, '6 regenerated + 1 user frame');
+assert.equal(page.children.length, 13, '12 regenerated + 1 user frame');
 assert.ok(page.children.some((n) => n.name === 'User added frame · must survive'));
 const tagged = page.children.filter((n) => n.getPluginData('generator') === 'torveth-product-screens');
-assert.equal(tagged.length, 6);
+assert.equal(tagged.length, 12);
 assert.equal(signature(tagged), sig1, 'Re-runs produce the same frames');
 
-console.log(`Verified: 2 pages, 6 generated frames, ${nodes} nodes, ${texts} text layers, idempotent re-run, tokens/typography/bounds clean.`);
+// Prototype wiring: reactions resolve to real destination frame ids ---------
+let wiredCount = 0;
+const idByName = new Map(page.children.map((n) => [n.id, n.name]));
+for (const frame of tagged) {
+  walk(frame, (n) => {
+    if (n.reactions && n.reactions.length) {
+      wiredCount++;
+      const r = n.reactions[0];
+      assert.equal(r.trigger.type, 'ON_CLICK');
+      assert.equal(r.action.type, 'NODE');
+      assert.ok(idByName.has(r.action.destinationId), 'wired destination is a real frame');
+      assert.ok(!r.action.destinationNodeName, 'placeholder name cleared after resolution');
+    }
+  });
+}
+assert.ok(wiredCount >= 3, 'prototype links exist: ' + wiredCount);
+
+console.log(`Verified: 2 pages, 12 generated frames, ${nodes} nodes, ${texts} text layers, ${wiredCount} prototype links, idempotent re-run, tokens/typography/bounds clean.`);

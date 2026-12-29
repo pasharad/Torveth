@@ -54,6 +54,12 @@ class Node {
   getPluginData(key) {
     return this._pluginData.get(key) || '';
   }
+  get reactions() {
+    return this._reactions || [];
+  }
+  set reactions(v) {
+    this._reactions = v;
+  }
 }
 
 class TextNode extends Node {
